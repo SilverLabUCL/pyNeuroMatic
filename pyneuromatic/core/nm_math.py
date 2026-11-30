@@ -2229,6 +2229,61 @@ def _r2(y: np.ndarray, y_fit: np.ndarray) -> float:
     return 1.0 - ss_res / ss_tot
 
 
+def _fit_held(
+    model,
+    x: np.ndarray,
+    y: np.ndarray,
+    names: list[str],
+    guesses: list[float],
+    hold: dict | None,
+    sigma: np.ndarray | None,
+    maxfev: int,
+) -> tuple[list[float], list[float], bool]:
+    """``curve_fit`` of *model* (``model(x, *params)``, params in *names*'
+    order) with the parameters in *hold* fixed at their values (#570).
+
+    Returns each parameter's value, its one-sigma error (NaN for a held
+    one) and whether the fit converged (if not: the guesses, NaN errors).
+
+    Raises:
+        ValueError: *hold* names a parameter not in *names*, or holds them all.
+    """
+    from scipy.optimize import curve_fit  # noqa: PLC0415
+
+    hold = hold or {}
+    unknown = [k for k in hold if k not in names]
+    if unknown:
+        raise ValueError("hold: %s not a parameter of %s"
+                         % (", ".join(map(repr, unknown)), ", ".join(names)))
+    free = [i for i, name in enumerate(names) if name not in hold]
+    if not free:
+        raise ValueError("hold: every parameter is held (%s): nothing to fit"
+                         % ", ".join(names))
+    full = [float(hold.get(name, guess)) for name, guess in zip(names, guesses)]
+
+    def _free_model(xv, *params):
+        values = list(full)
+        for i, v in zip(free, params):
+            values[i] = v
+        return model(xv, *values)
+
+    values, errors = list(full), [float("nan")] * len(names)
+    try:
+        popt, pcov = curve_fit(
+            _free_model, x, y,
+            p0=[full[i] for i in free],
+            sigma=sigma,
+            absolute_sigma=(sigma is not None),
+            maxfev=maxfev,
+        )
+    except RuntimeError:
+        return values, errors, False
+    perr = np.sqrt(np.maximum(0.0, np.diag(pcov)))
+    for i, v, e in zip(free, popt, perr):
+        values[i], errors[i] = float(v), float(e)
+    return values, errors, True
+
+
 def fit_line(
     yarray: np.ndarray,
     xstart: float = 0.0,
@@ -2238,6 +2293,7 @@ def fit_line(
     xend: float = math.inf,
     sigma: np.ndarray | None = None,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a straight line to *yarray*.
 
@@ -2258,6 +2314,10 @@ def fit_line(
                  provided weights are ``1/sigma`` and chi-squared uses sigma
                  in the denominator.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:    Parameters fixed at a value, not fitted (#570): ``"M"``
+                 (slope) and/or ``"B"`` (intercept), e.g. ``{"B": 0.0}``
+                 for a line through the origin. A held parameter's error
+                 is NaN.
 
     Returns:
         Dict with keys ``"slope"``, ``"intercept"``, ``"r2"``,
@@ -2273,7 +2333,22 @@ def fit_line(
     if n < 2:
         raise ValueError("fit_line: need at least 2 data points, got %d" % n)
 
-    if sigma is not None:
+    if hold:
+        if sigma is not None and len(sigma) != n:
+            raise ValueError(
+                "fit_line: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
+            )
+        (slope, intercept), (slope_err, intercept_err), _ok = _fit_held(
+            lambda xv, M, B: M * xv + B, x, y, ["M", "B"],
+            [0.0, float(np.mean(y))], hold, sigma, 10000)
+        y_fit = slope * x + intercept
+        r2 = _r2(y, y_fit)
+        residuals = y - y_fit
+        if sigma is not None:
+            chi_sqr = float(np.sum((residuals / np.asarray(sigma, dtype=float)) ** 2))
+        else:
+            chi_sqr = float(np.sum(residuals ** 2)) / n
+    elif sigma is not None:
         w = 1.0 / np.asarray(sigma, dtype=float)
         if len(w) != n:
             raise ValueError(
@@ -2328,6 +2403,7 @@ def fit_poly(
     degree: int = 2,
     sigma: np.ndarray | None = None,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a polynomial to *yarray*.
 
@@ -2345,6 +2421,8 @@ def fit_poly(
         degree:  Polynomial degree ≥ 1.
         sigma:   Per-point standard deviations for weighted fitting.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:    Coefficients fixed at a value, not fitted (#570): ``"C0"``
+                 … ``"Cn"``, e.g. ``{"C0": 0.0}``. A held one's error is NaN.
 
     Returns:
         Dict with keys ``"coefficients"`` (list, ascending order),
@@ -2372,19 +2450,25 @@ def fit_poly(
                 "fit_poly: sigma length (%d) != windowed data length (%d)" % (len(w), n)
             )
 
-    # polyfit returns coefficients highest-order first — reverse to ascending
-    try:
-        coeffs_desc, cov = np.polyfit(x, y, degree, w=w, cov=True)
-        # cov[0,0] = variance of highest-degree coeff; cov[degree,degree] = constant
-        coef_errors_asc = [
-            float(np.sqrt(max(0.0, cov[degree - k, degree - k])))
-            for k in range(degree + 1)
-        ]
-    except np.linalg.LinAlgError:
-        coeffs_desc = np.polyfit(x, y, degree, w=w)
-        coef_errors_asc = [float("nan")] * (degree + 1)
-
-    coeffs_asc = list(reversed([float(c) for c in coeffs_desc]))
+    if hold:  # some coefficients fixed (#570): the others by least squares
+        names = ["C%d" % k for k in range(degree + 1)]
+        coeffs_asc, coef_errors_asc, _ok = _fit_held(
+            lambda xv, *c: np.polyval(list(reversed(c)), xv), x, y, names,
+            [float(np.mean(y))] + [0.0] * degree, hold, sigma, 10000)
+        coeffs_desc = list(reversed(coeffs_asc))
+    else:
+        # polyfit returns coefficients highest-order first — reverse to ascending
+        try:
+            coeffs_desc, cov = np.polyfit(x, y, degree, w=w, cov=True)
+            # cov[0,0] = variance of highest-degree coeff; cov[degree,degree] = constant
+            coef_errors_asc = [
+                float(np.sqrt(max(0.0, cov[degree - k, degree - k])))
+                for k in range(degree + 1)
+            ]
+        except np.linalg.LinAlgError:
+            coeffs_desc = np.polyfit(x, y, degree, w=w)
+            coef_errors_asc = [float("nan")] * (degree + 1)
+        coeffs_asc = list(reversed([float(c) for c in coeffs_desc]))
     y_fit = np.polyval(coeffs_desc, x)
     r2 = _r2(y, y_fit)
     residuals = y - y_fit
@@ -2419,6 +2503,7 @@ def fit_exp(
     sigma: np.ndarray | None = None,
     maxfev: int = 10000,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a single exponential to *yarray*.
 
@@ -2453,6 +2538,9 @@ def fit_exp(
         sigma:     Per-point standard deviations for weighted fitting.
         maxfev:    Maximum function evaluations for the optimizer. Default 10000.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:      Parameters fixed at a value, not fitted (#570), e.g.
+                   ``{"Y0": 0.0}``; keys as *p0*'s. A held parameter's
+                   error is NaN.
 
     Returns:
         Dict with keys:
@@ -2473,8 +2561,6 @@ def fit_exp(
     Raises:
         ValueError: Fewer than 3 data points, or *sigma* length mismatch.
     """
-    from scipy.optimize import curve_fit  # noqa: PLC0415
-
     x, y = _extract_xy_window(yarray, xstart, xdelta, xarray, xbgn, xend, ignore_nans)
     n = len(x)
     if n < 3:
@@ -2485,7 +2571,7 @@ def fit_exp(
             "fit_exp: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = p0 or {}
+    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
     # Use short-window medians at each end to resist outliers/noise
     _win = max(1, n // 10)
     _y_start = float(np.nanmedian(y[:_win]))
@@ -2498,22 +2584,8 @@ def fit_exp(
     def _model(xv: np.ndarray, A: float, B: float, Y0: float) -> np.ndarray:
         return A * np.exp(-(xv - x_origin) / B) + Y0
 
-    converged = True
-    try:
-        popt, pcov = curve_fit(
-            _model, x, y,
-            p0=[A0, B0, Y0_0],
-            sigma=sigma,
-            absolute_sigma=(sigma is not None),
-            maxfev=maxfev,
-        )
-        A_fit, B_fit, Y0_fit = float(popt[0]), float(popt[1]), float(popt[2])
-        perr = np.sqrt(np.maximum(0.0, np.diag(pcov)))
-        A_err, B_err, Y0_err = float(perr[0]), float(perr[1]), float(perr[2])
-    except RuntimeError:
-        A_fit, B_fit, Y0_fit = A0, B0, Y0_0
-        A_err = B_err = Y0_err = float("nan")
-        converged = False
+    (A_fit, B_fit, Y0_fit), (A_err, B_err, Y0_err), converged = _fit_held(
+        _model, x, y, ["A", "Tau", "Y0"], [A0, B0, Y0_0], hold, sigma, maxfev)
 
     y_fit = _model(x, A_fit, B_fit, Y0_fit)
     r2 = _r2(y, y_fit)
@@ -2552,6 +2624,7 @@ def fit_gauss(
     sigma: np.ndarray | None = None,
     maxfev: int = 10000,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a Gaussian to *yarray*.
 
@@ -2572,6 +2645,9 @@ def fit_gauss(
                  ``"Mu"``, ``"Sigma"``, ``"Y0"``.
         sigma:   Per-point standard deviations for weighted fitting.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:      Parameters fixed at a value, not fitted (#570), e.g.
+                   ``{"Y0": 0.0}``; keys as *p0*'s. A held parameter's
+                   error is NaN.
 
     Returns:
         Dict with keys ``"A"``, ``"Mu"``, ``"Sigma"``, ``"Y0"``, ``"r2"``,
@@ -2580,8 +2656,6 @@ def fit_gauss(
     Raises:
         ValueError: Fewer than 4 data points, or *sigma* length mismatch.
     """
-    from scipy.optimize import curve_fit  # noqa: PLC0415
-
     x, y = _extract_xy_window(yarray, xstart, xdelta, xarray, xbgn, xend, ignore_nans)
     n = len(x)
     if n < 4:
@@ -2592,7 +2666,7 @@ def fit_gauss(
             "fit_gauss: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = p0 or {}
+    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
     i_peak = int(np.argmax(np.abs(y - np.mean(y))))
     A0     = p0_dict.get("A",     float(y[i_peak]))
     mu0    = p0_dict.get("Mu",    float(x[i_peak]))
@@ -2603,27 +2677,9 @@ def fit_gauss(
     def _model(xv: np.ndarray, A: float, mu: float, sg: float, Y0: float) -> np.ndarray:
         return A * np.exp(-0.5 * ((xv - mu) / sg) ** 2) + Y0
 
-    converged = True
-    try:
-        popt, pcov = curve_fit(
-            _model, x, y,
-            p0=[A0, mu0, sigma0, Y0_0],
-            sigma=sigma,
-            absolute_sigma=(sigma is not None),
-            maxfev=maxfev,
-        )
-        A_fit   = float(popt[0])
-        mu_fit  = float(popt[1])
-        sg_fit  = float(popt[2])
-        Y0_fit  = float(popt[3])
-        perr = np.sqrt(np.maximum(0.0, np.diag(pcov)))
-        A_err, mu_err, sg_err, Y0_err = (
-            float(perr[0]), float(perr[1]), float(perr[2]), float(perr[3])
-        )
-    except RuntimeError:
-        A_fit, mu_fit, sg_fit, Y0_fit = A0, mu0, sigma0, Y0_0
-        A_err = mu_err = sg_err = Y0_err = float("nan")
-        converged = False
+    (A_fit, mu_fit, sg_fit, Y0_fit), (A_err, mu_err, sg_err, Y0_err), converged = (
+        _fit_held(_model, x, y, ["A", "Mu", "Sigma", "Y0"],
+                  [A0, mu0, sigma0, Y0_0], hold, sigma, maxfev))
 
     y_fit = _model(x, A_fit, mu_fit, sg_fit, Y0_fit)
     r2 = _r2(y, y_fit)
@@ -2664,6 +2720,7 @@ def fit_exp2(
     sigma: np.ndarray | None = None,
     maxfev: int = 10000,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a double exponential to *yarray*.
 
@@ -2694,6 +2751,9 @@ def fit_exp2(
         sigma:     Per-point standard deviations for weighted fitting.
         maxfev:    Maximum function evaluations for the optimizer. Default 10000.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:      Parameters fixed at a value, not fitted (#570), e.g.
+                   ``{"Y0": 0.0}``; keys as *p0*'s. A held parameter's
+                   error is NaN.
 
     Returns:
         Dict with keys:
@@ -2708,8 +2768,6 @@ def fit_exp2(
     Raises:
         ValueError: Fewer than 5 data points, or *sigma* length mismatch.
     """
-    from scipy.optimize import curve_fit  # noqa: PLC0415
-
     x, y = _extract_xy_window(yarray, xstart, xdelta, xarray, xbgn, xend, ignore_nans)
     n = len(x)
     if n < 5:
@@ -2720,7 +2778,7 @@ def fit_exp2(
             "fit_exp2: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = p0 or {}
+    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
     _win = max(1, n // 10)
     _y_start = float(np.nanmedian(y[:_win]))
     _y_end   = float(np.nanmedian(y[-_win:]))
@@ -2735,27 +2793,15 @@ def fit_exp2(
     def _model(xv, A1, B1, A2, B2, Y0):
         return A1 * np.exp(-(xv - x_origin) / B1) + A2 * np.exp(-(xv - x_origin) / B2) + Y0
 
-    converged = True
-    try:
-        popt, pcov = curve_fit(
-            _model, x, y,
-            p0=[A1_0, Tau1_0, A2_0, Tau2_0, Y0_0],
-            sigma=sigma,
-            absolute_sigma=(sigma is not None),
-            maxfev=maxfev,
+    (A1_f, B1_f, A2_f, B2_f, Y0_f), (A1_e, B1_e, A2_e, B2_e, Y0_e), converged = (
+        _fit_held(_model, x, y, ["A1", "Tau1", "A2", "Tau2", "Y0"],
+                  [A1_0, Tau1_0, A2_0, Tau2_0, Y0_0], hold, sigma, maxfev))
+    # Sort so Tau1 <= Tau2, unless a component is held (it keeps its name)
+    held = set(hold or {})
+    if converged and B1_f > B2_f and not held & {"A1", "Tau1", "A2", "Tau2"}:
+        A1_f, B1_f, A1_e, B1_e, A2_f, B2_f, A2_e, B2_e = (
+            A2_f, B2_f, A2_e, B2_e, A1_f, B1_f, A1_e, B1_e
         )
-        A1_f, B1_f, A2_f, B2_f, Y0_f = [float(v) for v in popt]
-        perr = np.sqrt(np.maximum(0.0, np.diag(pcov)))
-        A1_e, B1_e, A2_e, B2_e, Y0_e = [float(v) for v in perr]
-        # Sort so Tau1 <= Tau2
-        if B1_f > B2_f:
-            A1_f, B1_f, A1_e, B1_e, A2_f, B2_f, A2_e, B2_e = (
-                A2_f, B2_f, A2_e, B2_e, A1_f, B1_f, A1_e, B1_e
-            )
-    except RuntimeError:
-        A1_f, B1_f, A2_f, B2_f, Y0_f = A1_0, Tau1_0, A2_0, Tau2_0, Y0_0
-        A1_e = B1_e = A2_e = B2_e = Y0_e = float("nan")
-        converged = False
 
     y_fit = _model(x, A1_f, B1_f, A2_f, B2_f, Y0_f)
     r2 = _r2(y, y_fit)
@@ -2798,6 +2844,7 @@ def fit_boltzmann(
     sigma: np.ndarray | None = None,
     maxfev: int = 10000,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a Boltzmann sigmoid to *yarray*.
 
@@ -2827,6 +2874,9 @@ def fit_boltzmann(
         sigma:     Per-point standard deviations for weighted fitting.
         maxfev:    Maximum function evaluations for the optimizer. Default 10000.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:      Parameters fixed at a value, not fitted (#570), e.g.
+                   ``{"Y0": 0.0}``; keys as *p0*'s. A held parameter's
+                   error is NaN.
 
     Returns:
         Dict with keys:
@@ -2840,8 +2890,6 @@ def fit_boltzmann(
     Raises:
         ValueError: Fewer than 4 data points, or *sigma* length mismatch.
     """
-    from scipy.optimize import curve_fit  # noqa: PLC0415
-
     x, y = _extract_xy_window(yarray, xstart, xdelta, xarray, xbgn, xend, ignore_nans)
     n = len(x)
     if n < 4:
@@ -2853,7 +2901,7 @@ def fit_boltzmann(
             % (len(sigma), n)
         )
 
-    p0_dict = p0 or {}
+    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
     y_min = float(np.nanmin(y))
     y_max = float(np.nanmax(y))
     x_span = float(x[-1] - x[0])
@@ -2870,22 +2918,9 @@ def fit_boltzmann(
     def _model(xv, A, X50, K, Y0):
         return A / (1.0 + np.exp(-(xv - X50) / K)) + Y0
 
-    converged = True
-    try:
-        popt, pcov = curve_fit(
-            _model, x, y,
-            p0=[A0, X50_0, K0, Y0_0],
-            sigma=sigma,
-            absolute_sigma=(sigma is not None),
-            maxfev=maxfev,
-        )
-        A_f, X50_f, K_f, Y0_f = [float(v) for v in popt]
-        perr = np.sqrt(np.maximum(0.0, np.diag(pcov)))
-        A_e, X50_e, K_e, Y0_e = [float(v) for v in perr]
-    except RuntimeError:
-        A_f, X50_f, K_f, Y0_f = A0, X50_0, K0, Y0_0
-        A_e = X50_e = K_e = Y0_e = float("nan")
-        converged = False
+    (A_f, X50_f, K_f, Y0_f), (A_e, X50_e, K_e, Y0_e), converged = _fit_held(
+        _model, x, y, ["A", "X50", "K", "Y0"], [A0, X50_0, K0, Y0_0],
+        hold, sigma, maxfev)
 
     y_fit = _model(x, A_f, X50_f, K_f, Y0_f)
     r2 = _r2(y, y_fit)

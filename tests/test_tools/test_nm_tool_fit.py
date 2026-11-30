@@ -9,8 +9,11 @@ acquiring and simulating electrophysiology data.
 import math
 import unittest
 
+from unittest.mock import patch
+
 import numpy as np
 
+import pyneuromatic.core.nm_history as nmh
 from pyneuromatic.tools.nm_tool_fit import NMToolFit, NMToolFitConfig
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_folder import NMFolder
@@ -113,7 +116,7 @@ class TestNMToolFitDefaults(unittest.TestCase):
         self.assertTrue(self.tool.ignore_nans)
 
     def test_overwrite_default(self):
-        self.assertTrue(self.tool.overwrite)
+        self.assertFalse(self.tool.overwrite)  # as Main, Stats and Spike (#570)
 
     def test_results_to_history_default(self):
         self.assertFalse(self.tool.results_to_history)
@@ -531,14 +534,16 @@ class TestNMToolFitOutputArrays(unittest.TestCase):
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
         self.assertIn("Fit_Gauss_0", folder.toolfolders)
 
-    def test_epoch_names_array_written(self):
+    def test_data_names_array_written(self):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(1.0, 0.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        en = tf.data.get("FT_epoch_names")
-        self.assertIsNotNone(en)
-        self.assertEqual(str(en.nparray[0]), "recordA0")
+        self.assertNotIn("FT_epoch_names", tf.data)  # FT_data_names now (#570)
+        names = tf.data.get("FT_data_names")
+        self.assertIsNotNone(names)
+        self.assertEqual(str(names.nparray[0]).rsplit(".", 1)[-1], "recordA0")
+        self.assertNotIn("FT_epoch_num", tf.data)  # not a data series
 
     def test_output_array_notes_contain_func_name(self):
         tool = NMToolFit()
@@ -1265,6 +1270,185 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         cfg = NMToolFitConfig()
         cfg.func_name = "boltzmann"
         self.assertEqual(cfg.func_name, "boltzmann")
+
+
+
+# ---------------------------------------------------------------------------
+# Core ready for the GUI (#570): registered, rows, units, Hold, failed fits
+# ---------------------------------------------------------------------------
+
+def _nm_series():
+    """nm with data series Record, channel A: an exp decay per epoch
+    (A = 10 + epoch, Tau = 5 ms, Y0 = -70 mV); Set1 = E1, E3."""
+    nm = NMManager(quiet=True)
+    folder = nm.folders.new("Demo")
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=5, n_points=200)
+    x = np.arange(200) * 0.25
+    for i, d in enumerate(series.channels["A"].data):
+        d.nparray = (10.0 + i) * np.exp(-x / 5.0) - 70.0
+        d.xscale.delta, d.xscale.units, d.yscale.units = 0.25, "ms", "mV"
+    series.epochs.sets.add("Set1", ["E1", "E3"])
+    return nm, folder, series
+
+
+class TestNMToolFitCore(unittest.TestCase):
+
+    def test_registered_as_nm_fit(self):
+        nm = NMManager(quiet=True)
+        self.assertIsInstance(nm.fit, NMToolFit)
+        self.assertEqual(NMToolFit.TOOLFOLDER_PREFIX, "Fit_")
+
+    def test_rows_line_up_with_an_epoch_set(self):
+        nm, folder, series = _nm_series()
+        nm.fit.func_name = "exp"
+        nm.fit.run_selection(series, channel="A", epochs="Set1")
+        tf = folder.toolfolders["Fit_Exp_Record_A_S1_0"]
+        names = [str(p).rsplit(".", 1)[-1] for p in tf.data["FT_data_names"].nparray]
+        self.assertEqual(names, ["RecordA1", "RecordA3"])
+        self.assertEqual(list(tf.data["FT_epoch_num"].nparray), [1, 3])
+        self.assertEqual(tf.data["FT_epoch_num"].nparray.dtype.kind, "i")
+        np.testing.assert_allclose(tf.data["FT_A"].nparray, [11.0, 13.0], rtol=1e-4)
+        for name in ("FT_Tau", "FT_Y0", "FT_R2", "FT_Converged"):
+            self.assertEqual(len(tf.data[name].nparray), 2)
+        self.assertTrue(tf.notes[0]["note"].startswith("NMFit: Record, channel A"))
+
+    def test_units(self):
+        nm, folder, series = _nm_series()
+        nm.fit.func_name = "exp"
+        nm.fit.results_errors = True
+        nm.fit.run_selection(series, channel="A", epochs="all")
+        data = folder.toolfolders["Fit_Exp_Record_A_All_0"].data
+        units = {n: data[n].yscale.units for n in
+                 ("FT_A", "FT_Tau", "FT_X0", "FT_Y0", "FT_err_Tau", "FT_R2")}
+        self.assertEqual(units, {"FT_A": "mV", "FT_Tau": "ms", "FT_X0": "ms",
+                                 "FT_Y0": "mV", "FT_err_Tau": "ms", "FT_R2": ""})
+
+    def test_units_of_a_slope_and_coefficients(self):
+        from pyneuromatic.tools.nm_tool_fit import _param_units
+        self.assertEqual(_param_units("M", "ms", "mV"), "mV/ms")
+        self.assertEqual(_param_units("B", "ms", "mV"), "mV")
+        self.assertEqual(_param_units("C2", "ms", "mV"), "mV/ms^2")
+        self.assertEqual(_param_units("Sigma", "ms", "mV"), "ms")
+        self.assertEqual(_param_units("A", "", ""), "")
+
+    def test_hold_exp_y0(self):
+        tool = NMToolFit()
+        tool.func_name = "exp"
+        tool.hold = {"Y0": 5.0}  # the data's Y0 is 0: A and Tau still fitted
+        tool.results_errors = True
+        folder = _run(tool, [_make_exp_data(100.0, 10.0, 5.0)])
+        data = folder.toolfolders["Fit_Exp_0"].data
+        self.assertEqual(float(data["FT_Y0"].nparray[0]), 5.0)
+        self.assertTrue(math.isnan(data["FT_err_Y0"].nparray[0]))
+        self.assertAlmostEqual(float(data["FT_Tau"].nparray[0]), 10.0, places=3)
+        self.assertFalse(math.isnan(data["FT_err_Tau"].nparray[0]))
+        self.assertIn("hold={'Y0': 5.0}", data["FT_A"].notes[0]["note"])
+        self.assertIn("hold Y0=5", folder.toolfolders["Fit_Exp_0"].notes[0]["note"])
+
+    def test_hold_gauss_y0(self):
+        tool = NMToolFit()
+        tool.func_name = "gauss"
+        tool.hold = {"Y0": 0.0}
+        folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
+        data = folder.toolfolders["Fit_Gauss_0"].data
+        self.assertEqual(float(data["FT_Y0"].nparray[0]), 0.0)
+        self.assertAlmostEqual(float(data["FT_Mu"].nparray[0]), 50.0, places=3)
+        self.assertAlmostEqual(float(data["FT_Sigma"].nparray[0]), 10.0, places=3)
+
+    def test_hold_line_through_the_origin(self):
+        tool = NMToolFit()
+        tool.func_name = "line"
+        tool.hold = {"B": 0.0}
+        folder = _run(tool, [_make_linear_data(2.0, 0.0)])
+        data = folder.toolfolders["Fit_Line_0"].data
+        self.assertAlmostEqual(float(data["FT_M"].nparray[0]), 2.0, places=6)
+        self.assertEqual(float(data["FT_B"].nparray[0]), 0.0)
+
+    def test_hold_poly_c0(self):
+        tool = NMToolFit()
+        tool.func_name = "poly2"
+        tool.hold = {"C0": 0.0}
+        folder = _run(tool, [_make_poly_data([0.0, 1.5, -0.02])])
+        data = folder.toolfolders["Fit_Poly2_0"].data
+        self.assertEqual(float(data["FT_C0"].nparray[0]), 0.0)
+        self.assertAlmostEqual(float(data["FT_C1"].nparray[0]), 1.5, places=5)
+        self.assertAlmostEqual(float(data["FT_C2"].nparray[0]), -0.02, places=6)
+
+    def test_hold_exp2_y0(self):
+        tool = NMToolFit()
+        tool.func_name = "exp2"
+        tool.hold = {"Y0": 2.0}
+        folder = _run(tool, [_make_exp2_data(50.0, 3.0, 30.0, 20.0, 2.0)])
+        data = folder.toolfolders["Fit_Exp2_0"].data
+        self.assertEqual(float(data["FT_Y0"].nparray[0]), 2.0)
+        self.assertAlmostEqual(float(data["FT_Tau1"].nparray[0]), 3.0, places=2)
+        self.assertAlmostEqual(float(data["FT_Tau2"].nparray[0]), 20.0, places=2)
+
+    def test_holding_everything_is_refused(self):
+        tool = NMToolFit()
+        tool.func_name = "exp"
+        tool.hold = {"A": 1.0, "Tau": 2.0, "Y0": 0.0}
+        folder = NMFolder(NM, name="TestFolder")
+        targets, _ = _make_targets([_make_exp_data(1.0, 2.0, 0.0)], folder=folder)
+        with self.assertRaisesRegex(ValueError, "every parameter of exp is held"):
+            tool.run_all(targets)
+        self.assertEqual(len(folder.toolfolders), 0)  # refused before any fit
+
+    def test_hold_a_parameter_the_function_lacks_is_refused(self):
+        tool = NMToolFit()
+        tool.func_name = "exp"
+        tool.hold = {"X0": 0.0}
+        targets, _ = _make_targets([_make_exp_data(1.0, 2.0, 0.0)])
+        with self.assertRaisesRegex(ValueError, "X0 is set by x_origin"):
+            tool.run_all(targets)
+
+    def test_hold_type_errors(self):
+        tool = NMToolFit()
+        with self.assertRaises(TypeError):
+            tool.hold = [("Y0", 0.0)]
+        with self.assertRaises(TypeError):
+            tool.hold = {"Y0": "0"}
+        with self.assertRaises(ValueError):
+            tool.hold = {"Y0": math.nan}
+        tool.hold = {}
+        self.assertIsNone(tool.hold)
+
+    def test_a_failed_fit_gives_nan_and_a_warning(self):
+        tool = NMToolFit()
+        tool.func_name = "exp"
+        tool.results_fit_array = True
+        good = _make_exp_data(100.0, 10.0, 0.0, name="recordA0")
+        short = NMData(NM, name="recordA1", nparray=np.array([1.0, 2.0]),
+                       xscale={"start": 0.0, "delta": 1.0})  # too few points
+        with patch.object(nmh, "history") as history:
+            folder = _run(tool, [good, short])
+        data = folder.toolfolders["Fit_Exp_0"].data
+        a = data["FT_A"].nparray
+        self.assertAlmostEqual(float(a[0]), 100.0, places=2)
+        self.assertTrue(math.isnan(a[1]))
+        self.assertEqual(list(data["FT_Converged"].nparray), [1.0, 0.0])
+        self.assertIn("Fit_recordA0", data)
+        self.assertNotIn("Fit_recordA1", data)  # no curve for a failed fit
+        warnings = [c[0][0] for c in history.call_args_list
+                    if c[1].get("title") == "ALERT"]
+        self.assertTrue(any(w.startswith("recordA1: the exp fit failed") for w in warnings))
+
+    def test_no_convergence_gives_nan(self):
+        tool = NMToolFit()
+        tool.func_name = "exp"
+        tool.maxfev = 1  # gives up at once
+        folder = _run(tool, [_make_exp_data(100.0, 10.0, 0.0)])
+        data = folder.toolfolders["Fit_Exp_0"].data
+        self.assertTrue(math.isnan(data["FT_A"].nparray[0]))
+        self.assertEqual(float(data["FT_Converged"].nparray[0]), 0.0)
+
+    def test_overwrite_off_makes_a_new_subfolder(self):
+        nm, folder, series = _nm_series()
+        nm.fit.func_name = "exp"
+        nm.fit.run_selection(series, channel="A", epochs="all")
+        nm.fit.run_selection(series, channel="A", epochs="all")
+        self.assertIn("Fit_Exp_Record_A_All_0", folder.toolfolders)
+        self.assertIn("Fit_Exp_Record_A_All_1", folder.toolfolders)
 
 
 if __name__ == "__main__":

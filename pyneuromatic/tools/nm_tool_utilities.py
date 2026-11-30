@@ -393,6 +393,7 @@ def fit_nmdata(
     sigma: np.ndarray | None = None,
     maxfev: int = 10000,
     ignore_nans: bool = True,
+    hold: dict | None = None,
 ) -> dict:
     """Fit a curve to an NMData array.
 
@@ -414,6 +415,8 @@ def fit_nmdata(
                      optional keys specific to each model.
         sigma:       Per-point standard deviations for weighted fitting.
         ignore_nans: If True (default), exclude NaN values before fitting.
+        hold:        Parameters fixed at a value, not fitted (#570), e.g.
+                     ``{"Y0": 0.0}``.
 
     Returns:
         Result dict from the underlying ``nm_math.fit_*`` function.
@@ -425,7 +428,7 @@ def fit_nmdata(
     xdelta = data.xscale.delta if data.xscale.delta is not None else 1.0
     xarray = data.xarray
 
-    common = dict(xbgn=xbgn, xend=xend, ignore_nans=ignore_nans)
+    common = dict(xbgn=xbgn, xend=xend, ignore_nans=ignore_nans, hold=hold)
     if xarray is not None:
         common["xarray"] = xarray
     else:
