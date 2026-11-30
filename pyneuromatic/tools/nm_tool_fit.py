@@ -46,6 +46,54 @@ def _poly_degree(func_name: str) -> int:
     return int(func_name[4:])
 
 
+# Each function's parameters (#570), as named in its FT_ arrays and in
+# hold: the fitted ones, in order (exp's X0 is set by x_origin, not fitted)
+_FIT_PARAMS: dict[str, tuple[str, ...]] = {
+    "line": ("M", "B"),
+    "exp": ("A", "Tau", "Y0"),
+    "exp2": ("A1", "Tau1", "A2", "Tau2", "Y0"),
+    "gauss": ("A", "Mu", "Sigma", "Y0"),
+    "boltzmann": ("A", "X50", "K", "Y0"),
+}
+_X_PARAMS = frozenset({"Tau", "Tau1", "Tau2", "Mu", "Sigma", "X50", "K", "X0"})
+
+
+def fit_params(func_name: str) -> tuple[str, ...]:
+    """*func_name*'s fitted parameters, e.g. ``("A", "Tau", "Y0")`` for
+    ``"exp"``; ``("C0", ..., "Cn")`` for ``"polyN"``."""
+    if func_name.startswith("poly"):
+        return tuple("C%d" % k for k in range(_poly_degree(func_name) + 1))
+    return _FIT_PARAMS[func_name]
+
+
+def _param_units(param: str, xunits: str, yunits: str) -> str:
+    """The units of a parameter's FT_ array (#570): y units (A, Y0, B, C0),
+    x units (Tau, Mu, Sigma, X50, K, X0), y/x for a slope (M, C1) and
+    y/x^k for a coefficient Ck; "" when the data have none."""
+    if param in _X_PARAMS:
+        return xunits
+    power = 1 if param == "M" else (int(param[1:]) if param[0] == "C" and param[1:].isdigit()
+                                    else 0)
+    if power == 0:
+        return yunits
+    if not xunits:
+        return yunits
+    per = xunits if power == 1 else "%s^%d" % (xunits, power)
+    return "%s/%s" % (yunits, per) if yunits else "1/%s" % per
+
+
+def _result_values(func_name: str, result: dict) -> dict[str, tuple[float, float]]:
+    """A fit's parameters: name -> (value, one-sigma error)."""
+    if func_name == "line":
+        return {"M": (result["slope"], result["slope_err"]),
+                "B": (result["intercept"], result["intercept_err"])}
+    if func_name.startswith("poly"):
+        return {"C%d" % k: (c, e) for k, (c, e) in
+                enumerate(zip(result["coefficients"], result["coef_errors"]))}
+    return {name: (result[name], result.get(name + "_err", math.nan))
+            for name in _FIT_PARAMS[func_name]}
+
+
 def _eval_model(func_name: str, result: dict, x: np.ndarray) -> np.ndarray:
     """Evaluate the fitted model at *x* using parameters from *result*.
 
@@ -87,7 +135,7 @@ class NMToolFitConfig(NMToolConfig):
         maxfev: Maximum function evaluations for nonlinear fits. Default 10000.
         ignore_nans: If True (default), exclude NaN values before fitting.
         overwrite: Reuse existing toolfolder instead of creating a new one.
-            Default True.
+            Default False, as Main, Stats and Spike: ``_0``, ``_1``... (#570).
         results_to_history: Print fit results to history log. Default False.
         results_to_cache: Save results dict to folder.toolresults. Default True.
         results_to_numpy: Write FT_ NMData arrays to a toolfolder. Default True.
@@ -101,7 +149,7 @@ class NMToolFitConfig(NMToolConfig):
         "xend":                 {"type": float, "default":  math.inf},
         "maxfev":             {"type": int,   "default": 10000, "min": 1},
         "ignore_nans":        {"type": bool,  "default": True},
-        "overwrite":          {"type": bool,  "default": True},
+        "overwrite":          {"type": bool,  "default": False},
         "results_to_history":  {"type": bool,  "default": False},
         "results_to_cache":    {"type": bool,  "default": True},
         "results_to_numpy":    {"type": bool,  "default": True},
@@ -161,12 +209,18 @@ class NMToolFit(NMTool):
             generates a uniformly-spaced grid from x[0] to x[-1].
         x_origin: Fixed x-offset (X0) for the ``exp`` model: ``A*exp(-(x-X0)/Tau)+Y0``.
             Default 0.0. Has no effect on other fit functions.
+        hold: Parameters fixed at a value instead of fitted (#570), e.g.
+            ``{"Y0": 0.0}``; names as :func:`fit_params`. A held
+            parameter's ``FT_`` array is its value, its ``FT_err_`` NaN.
+            Not TOML-serializable.
         param_names: Optional dict remapping default parameter names to
             user-defined names for output arrays.  Keys are default names
             (e.g. ``"A"``, ``"B"``, ``"Tau"``, ``"Y0"``, ``"Mu"``, ``"Sigma"``);
             values are replacement names.  Partial overrides are supported.
             Not TOML-serializable.
     """
+
+    TOOLFOLDER_PREFIX = "Fit_"  # its results subfolders (#570)
 
     def __init__(self) -> None:
         super().__init__(name="fit")
@@ -192,12 +246,18 @@ class NMToolFit(NMTool):
 
         # Function-specific / not TOML-serializable — not in config
         self.__p0: dict | None = None
+        self.__hold: dict | None = None
         self.__sigma: np.ndarray | None = None
         self.__param_names: dict | None = None
 
-        # Internal run state — reset by run_init()
-        self._fit_results: list[dict] = []
+        # Internal run state — reset by run_init(). A row per array fitted
+        # (#570): its fit (None: failed), path, and epoch number
+        self._fit_results: list[dict | None] = []
         self._epoch_names: list[str] = []
+        self._data_paths: list[str] = []
+        self._epoch_numbers: list[int | None] = []
+        self._xunits = ""
+        self._yunits = ""
         self._toolfolder: NMToolFolder | None = None
 
     # ------------------------------------------------------------------
@@ -257,6 +317,29 @@ class NMToolFit(NMTool):
         self.__p0 = value
         nmh.history("set p0=%r" % self.__p0, quiet=nmc.QUIET)
         nmch.add_nm_command("%s.p0 = %r" % (self._name, self.__p0))
+
+    @property
+    def hold(self) -> dict | None:
+        """Parameters fixed at a value, not fitted (#570), e.g.
+        ``{"Y0": 0.0}``; None: all fitted."""
+        return self.__hold
+
+    @hold.setter
+    @nmch.records_command
+    def hold(self, value: dict | None) -> None:
+        if value is not None and not isinstance(value, dict):
+            raise TypeError(nmu.type_error_str(value, "hold", "dict or None"))
+        for key, v in (value or {}).items():
+            if not isinstance(key, str):
+                raise TypeError(nmu.type_error_str(key, "hold key", "string"))
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise TypeError(nmu.type_error_str(v, "hold[%r]" % key, "float"))
+            if not math.isfinite(v):
+                raise ValueError("hold[%r] must be finite, got %r" % (key, v))
+        self.__hold = ({k: float(v) for k, v in value.items()} or None
+                       if value is not None else None)
+        nmh.history("set hold=%r" % self.__hold, quiet=nmc.QUIET)
+        nmch.add_nm_command("%s.hold = %r" % (self._name, self.__hold))
 
     @property
     def sigma(self) -> np.ndarray | None:
@@ -380,11 +463,33 @@ class NMToolFit(NMTool):
     # Lifecycle
 
     def run_init(self) -> bool:
-        """Reset internal state before the run loop."""
+        """Reset internal state before the run loop; a hold that doesn't fit
+        the function is refused before any fit (#570)."""
+        self._check_hold()
         self._fit_results = []
         self._epoch_names = []
+        self._data_paths = []
+        self._epoch_numbers = []
+        self._xunits = self._yunits = ""
         self._toolfolder = None
         return True
+
+    def _check_hold(self) -> None:
+        """Refused: a held parameter the function doesn't have (e.g. X0,
+        set by x_origin), or every parameter held."""
+        if not self.__hold:
+            return
+        params = fit_params(self.__func_name)
+        unknown = [k for k in self.__hold if k not in params]
+        if unknown:
+            extra = (" (X0 is set by x_origin)" if "X0" in unknown
+                     and self.__func_name in ("exp", "exp2") else "")
+            raise ValueError("hold: %s not a parameter of %s (%s)%s"
+                             % (", ".join(map(repr, unknown)), self.__func_name,
+                                ", ".join(params), extra))
+        if all(p in self.__hold for p in params):
+            raise ValueError("hold: every parameter of %s is held: nothing to fit"
+                             % self.__func_name)
 
     def run(self) -> bool:
         """Fit the active function to the current NMData array.
@@ -399,21 +504,40 @@ class NMToolFit(NMTool):
             return True
 
         degree = _poly_degree(self.__func_name) if self.__func_name.startswith("poly") else 2
-        result = fit_nmdata(
-            data,
-            func_name=self.__func_name,
-            xbgn=self._xbgn,
-            xend=self._xend,
-            degree=degree,
-            x_origin=self.__x_origin,
-            p0=self.__p0,
-            sigma=self.__sigma,
-            maxfev=self.__maxfev,
-            ignore_nans=self._ignore_nans,
-        )
+        try:
+            result = fit_nmdata(
+                data,
+                func_name=self.__func_name,
+                xbgn=self._xbgn,
+                xend=self._xend,
+                degree=degree,
+                x_origin=self.__x_origin,
+                p0=self.__p0,
+                sigma=self.__sigma,
+                maxfev=self.__maxfev,
+                ignore_nans=self._ignore_nans,
+                hold=self.__hold,
+            )
+        except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
+            result = None
+            self._warn_failed(data, str(error))
+        if result is not None and not result.get("converged", True):
+            result = None
+            self._warn_failed(data, "it didn't converge")
+        if not self._xunits and not self._yunits:  # the FT_ arrays' units (#570)
+            self._xunits = data.xscale.units or ""
+            self._yunits = data.yscale.units or ""
+        epoch = self.epoch if self.dataseries is not None else None
         self._fit_results.append(result)
         self._epoch_names.append(data.name)
+        self._data_paths.append(data.path_str)
+        self._epoch_numbers.append(epoch.number if epoch is not None else None)
         return True
+
+    def _warn_failed(self, data: NMData, why: str) -> None:
+        """A failed fit (#570): its row is NaN, and the run carries on."""
+        nmh.history("%s: the %s fit failed (%s): its row is NaN"
+                    % (data.name, self.__func_name, why), title="ALERT", red=True)
 
     def run_finish(self) -> bool:
         """Persist results via enabled output sinks.
@@ -448,7 +572,24 @@ class NMToolFit(NMTool):
             parts.append("ignore_nans=False")
         if self.__p0 is not None:
             parts.append("p0=%r" % self.__p0)
+        if self.__hold:
+            parts.append("hold=%r" % self.__hold)
         return ", ".join(parts) + ")"
+
+    def _run_note(self) -> str:
+        """How the run was made, for its results folder (#570), e.g.
+        "NMFit: Record, channel A, epochs all (n=3); exp, x 0 to 50;
+        hold Y0=0; 1 failed"."""
+        parts = ["NMFit: " + self._run_scope(len(self._epoch_names)),
+                 "%s, x %g to %g" % (self.__func_name, self._xbgn, self._xend)]
+        if self.__func_name in ("exp", "exp2"):
+            parts.append("x_origin %g" % self.__x_origin)
+        if self.__hold:
+            parts.append("hold " + ", ".join("%s=%g" % kv for kv in self.__hold.items()))
+        failed = sum(r is None for r in self._fit_results)
+        if failed:
+            parts.append("%d failed" % failed)
+        return "; ".join(parts)
 
     def _add_note(self, data: NMData, text: str) -> None:
         notes = getattr(data, "notes", None)
@@ -469,10 +610,20 @@ class NMToolFit(NMTool):
         * **line**: ``FT_M`` (slope), ``FT_B`` (intercept), ``FT_R2``,
           ``FT_ChiSqr``
         * **poly2–poly9**: ``FT_C0`` … ``FT_Cn``, ``FT_R2``, ``FT_ChiSqr``
-        * **exp**: ``FT_A``, ``FT_B``, ``FT_X0``, ``FT_Y0``, ``FT_R2``,
+        * **exp**: ``FT_A``, ``FT_Tau``, ``FT_X0``, ``FT_Y0``, ``FT_R2``,
           ``FT_ChiSqr``, ``FT_Converged``
+        * **exp2**: ``FT_A1``, ``FT_Tau1``, ``FT_A2``, ``FT_Tau2``,
+          ``FT_X0``, ``FT_Y0``, ``FT_R2``, ``FT_ChiSqr``, ``FT_Converged``
         * **gauss**: ``FT_A``, ``FT_Mu``, ``FT_Sigma``, ``FT_Y0``,
           ``FT_R2``, ``FT_ChiSqr``, ``FT_Converged``
+        * **boltzmann**: ``FT_A``, ``FT_X50``, ``FT_K``, ``FT_Y0``,
+          ``FT_R2``, ``FT_ChiSqr``, ``FT_Converged``
+
+        A row per array fitted, as Stats' (#476, #570): ``FT_data_names``
+        (the arrays' paths) and, for a data series, ``FT_epoch_num`` (their
+        epoch numbers). A failed fit's row is NaN (Converged 0). Parameter
+        arrays have units (:func:`_param_units`), e.g. Tau in ms, A in mV.
+        The subfolder's note says how the run was made.
 
         All parameter array names pass through ``param_names`` so they can be
         customised (e.g. ``param_names={"A": "amplitude", "Y0": "baseline"}``).
@@ -495,98 +646,47 @@ class NMToolFit(NMTool):
         prefix = "Fit_" + self.__func_name.capitalize()
         self._toolfolder = self._make_toolfolder(prefix, overwrite=self._overwrite)
         f = self._toolfolder
+        f.notes.add(self._run_note(), readonly=True)  # how the results were made
         note = self._note_str()
         epoch_scale = {"start": 0.0, "delta": 1.0, "units": "epoch"}
+        func = self.__func_name
+        results = self._fit_results
+        nan = math.nan
 
         p = self._pname  # shorthand; applied to parameter names, not metadata
 
-        def _write(name: str, values: list[float]) -> NMData:
+        def _write(name: str, values: list[float], units: str = "") -> NMData:
             d = f.data.new("FT_" + name,
                            nparray=np.array(values, dtype=float),
-                           xscale=epoch_scale)
+                           xscale=epoch_scale,
+                           yscale={"units": units} if units else None)
             self._add_note(d, note)
             return d
 
-        if self.__func_name == "line":
-            _write(p("M"),      [r["slope"]     for r in self._fit_results])
-            _write(p("B"),      [r["intercept"] for r in self._fit_results])
-            _write("R2",        [r["r2"]        for r in self._fit_results])
-            _write("ChiSqr",    [r["chi_sqr"]   for r in self._fit_results])
-            if self.__results_errors:
-                _write("err_" + p("M"), [r["slope_err"]     for r in self._fit_results])
-                _write("err_" + p("B"), [r["intercept_err"] for r in self._fit_results])
+        # A row per array fitted (#570); a failed fit's row is NaN
+        rows = [_result_values(func, r) if r is not None else None for r in results]
+        params = list(fit_params(func))
+        if func in ("exp", "exp2"):
+            params.insert(-1, "X0")  # set, not fitted: before Y0, as before
+        for name in params:
+            units = _param_units(name, self._xunits, self._yunits)
+            if name == "X0":
+                _write(p("X0"), [r["X0"] if r is not None else nan for r in results],
+                       units)
+                continue
+            _write(p(name), [row[name][0] if row else nan for row in rows], units)
+        _write("R2", [r["r2"] if r is not None else nan for r in results])
+        _write("ChiSqr", [r["chi_sqr"] if r is not None else nan for r in results])
+        if func not in ("line",) and not func.startswith("poly"):
+            _write("Converged", [float(r is not None) for r in results])
+        if self.__results_errors:
+            for name in fit_params(func):
+                _write("err_" + p(name), [row[name][1] if row else nan for row in rows],
+                       _param_units(name, self._xunits, self._yunits))
 
-        elif self.__func_name.startswith("poly"):
-            degree = _poly_degree(self.__func_name)
-            for k in range(degree + 1):
-                _write(p("C%d" % k), [r["coefficients"][k] for r in self._fit_results])
-            _write("R2",     [r["r2"]      for r in self._fit_results])
-            _write("ChiSqr", [r["chi_sqr"] for r in self._fit_results])
-            if self.__results_errors:
-                for k in range(degree + 1):
-                    _write("err_" + p("C%d" % k),
-                           [r["coef_errors"][k] for r in self._fit_results])
-
-        elif self.__func_name == "exp":
-            _write(p("A"),      [r["A"]   for r in self._fit_results])
-            _write(p("Tau"),    [r["Tau"] for r in self._fit_results])
-            _write(p("X0"),     [r["X0"]  for r in self._fit_results])
-            _write(p("Y0"),     [r["Y0"]  for r in self._fit_results])
-            _write("R2",        [r["r2"]        for r in self._fit_results])
-            _write("ChiSqr",    [r["chi_sqr"]   for r in self._fit_results])
-            _write("Converged", [float(r["converged"]) for r in self._fit_results])
-            if self.__results_errors:
-                _write("err_" + p("A"),   [r["A_err"]   for r in self._fit_results])
-                _write("err_" + p("Tau"), [r["Tau_err"] for r in self._fit_results])
-                _write("err_" + p("Y0"),  [r["Y0_err"]  for r in self._fit_results])
-
-        elif self.__func_name == "exp2":
-            _write(p("A1"),     [r["A1"]   for r in self._fit_results])
-            _write(p("Tau1"),   [r["Tau1"] for r in self._fit_results])
-            _write(p("A2"),     [r["A2"]   for r in self._fit_results])
-            _write(p("Tau2"),   [r["Tau2"] for r in self._fit_results])
-            _write(p("X0"),     [r["X0"]   for r in self._fit_results])
-            _write(p("Y0"),     [r["Y0"]   for r in self._fit_results])
-            _write("R2",        [r["r2"]        for r in self._fit_results])
-            _write("ChiSqr",    [r["chi_sqr"]   for r in self._fit_results])
-            _write("Converged", [float(r["converged"]) for r in self._fit_results])
-            if self.__results_errors:
-                _write("err_" + p("A1"),   [r["A1_err"]   for r in self._fit_results])
-                _write("err_" + p("Tau1"), [r["Tau1_err"] for r in self._fit_results])
-                _write("err_" + p("A2"),   [r["A2_err"]   for r in self._fit_results])
-                _write("err_" + p("Tau2"), [r["Tau2_err"] for r in self._fit_results])
-                _write("err_" + p("Y0"),   [r["Y0_err"]   for r in self._fit_results])
-
-        elif self.__func_name == "gauss":
-            _write(p("A"),      [r["A"]     for r in self._fit_results])
-            _write(p("Mu"),     [r["Mu"]    for r in self._fit_results])
-            _write(p("Sigma"),  [r["Sigma"] for r in self._fit_results])
-            _write(p("Y0"),     [r["Y0"]    for r in self._fit_results])
-            _write("R2",        [r["r2"]        for r in self._fit_results])
-            _write("ChiSqr",    [r["chi_sqr"]   for r in self._fit_results])
-            _write("Converged", [float(r["converged"]) for r in self._fit_results])
-            if self.__results_errors:
-                _write("err_" + p("A"),     [r["A_err"]     for r in self._fit_results])
-                _write("err_" + p("Mu"),    [r["Mu_err"]    for r in self._fit_results])
-                _write("err_" + p("Sigma"), [r["Sigma_err"] for r in self._fit_results])
-                _write("err_" + p("Y0"),    [r["Y0_err"]    for r in self._fit_results])
-
-        elif self.__func_name == "boltzmann":
-            _write(p("A"),   [r["A"]   for r in self._fit_results])
-            _write(p("X50"), [r["X50"] for r in self._fit_results])
-            _write(p("K"),   [r["K"]   for r in self._fit_results])
-            _write(p("Y0"),  [r["Y0"]  for r in self._fit_results])
-            _write("R2",        [r["r2"]        for r in self._fit_results])
-            _write("ChiSqr",    [r["chi_sqr"]   for r in self._fit_results])
-            _write("Converged", [float(r["converged"]) for r in self._fit_results])
-            if self.__results_errors:
-                _write("err_" + p("A"),   [r["A_err"]   for r in self._fit_results])
-                _write("err_" + p("X50"), [r["X50_err"] for r in self._fit_results])
-                _write("err_" + p("K"),   [r["K_err"]   for r in self._fit_results])
-                _write("err_" + p("Y0"),  [r["Y0_err"]  for r in self._fit_results])
-
+        fitted = [(name, r) for name, r in zip(self._epoch_names, results) if r is not None]
         if self.__results_residuals:
-            for name, result in zip(self._epoch_names, self._fit_results):
+            for name, result in fitted:
                 d = f.data.new(
                     "FT_resid_" + name,
                     nparray=np.array(result["residuals"], dtype=float),
@@ -595,11 +695,11 @@ class NMToolFit(NMTool):
                 self._add_note(d, note)
 
         if self.__results_fit_array:
-            for name, result in zip(self._epoch_names, self._fit_results):
+            for name, result in fitted:
                 x_src = np.array(result["x"], dtype=float)
                 if self.__results_fit_npts > 0:
                     x_fit = np.linspace(x_src[0], x_src[-1], self.__results_fit_npts)
-                    y_fit = _eval_model(self.__func_name, result, x_fit)
+                    y_fit = _eval_model(func, result, x_fit)
                 else:
                     x_fit = x_src
                     y_fit = np.array(result["yfit"], dtype=float)
@@ -610,10 +710,11 @@ class NMToolFit(NMTool):
                 )
                 self._add_note(d, note)
 
-        f.data.new(
-            "FT_epoch_names",
-            nparray=np.array(self._epoch_names, dtype=object),
-        )
+        # The rows, as Stats' (#476, #570): the arrays' paths and, for a
+        # data series, their epoch numbers
+        f.data.new("FT_data_names", nparray=np.array(self._data_paths, dtype=object))
+        if self._epoch_numbers and all(n is not None for n in self._epoch_numbers):
+            f.data.new("FT_epoch_num", nparray=np.array(self._epoch_numbers, dtype=int))
         return f
 
     def _write_results_to_cache(self) -> None:
@@ -629,4 +730,7 @@ class NMToolFit(NMTool):
     def _write_results_to_history(self) -> None:
         """Print fit results to the history log."""
         for name, result in zip(self._epoch_names, self._fit_results):
-            nmh.history("fit: %s: %s R²=%.4f" % (name, self.__func_name, result["r2"]))
+            if result is None:
+                nmh.history("fit: %s: %s failed" % (name, self.__func_name))
+            else:
+                nmh.history("fit: %s: %s R²=%.4f" % (name, self.__func_name, result["r2"]))

@@ -34,9 +34,9 @@ DEFAULT_TOOL_REGISTRY: dict[str, tuple[str, str]] = {
     "main": ("pyneuromatic.tools.nm_tool_main", "NMToolMain"),
     "stats": ("pyneuromatic.tools.nm_tool_stats", "NMToolStats"),
     "spike": ("pyneuromatic.tools.nm_tool_spike", "NMToolSpike"),
+    "fit": ("pyneuromatic.tools.nm_tool_fit", "NMToolFit"),
     # Future tools (uncomment when implemented):
     # "event": ("pyneuromatic.tools.nm_tool_event", "NMToolEvent"),
-    # "fit": ("pyneuromatic.tools.nm_tool_fit", "NMToolFit"),
     # "art": ("pyneuromatic.tools.nm_tool_fit", "NMToolArt"),
     # "roi": ("pyneuromatic.tools.nm_tool_fit", "NMToolROI"),
     # "pulse": ("pyneuromatic.tools.nm_tool_pulse", "NMToolPulse"),
