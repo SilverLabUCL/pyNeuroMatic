@@ -841,7 +841,7 @@ def test_x_scale_only_operations_arent_permanent(app):
     tab = app.main
     tab.function_combo.setCurrentText("Align")
     assert tab.function_info.text().startswith("X scale only: shift the x")
-    assert tab.function_info.text().endswith("The values aren't changed.")
+    assert tab.function_info.text().endswith("The y-values aren't changed.")
     tab.function_combo.setCurrentText("Resample")
     assert tab.function_info.text().startswith("Permanent operation")
     asked = []
@@ -1015,6 +1015,65 @@ def test_arithmetic_by_array_lists_only_arrays_as_long(app):
     tab.refresh()
     assert form.control("ref").count() == 0
     assert form.note("ref").startswith("the selected arrays differ in length")
+
+
+def test_arithmetic_by_array_a_value_per_array(app):
+    """A value per array (#566): its Array lists only Stats results with a
+    row per selected array (channel A's, not B's); each epoch gets its own
+    row's value, e.g. its baseline mean subtracted."""
+    folder, series = app.folder, app.series
+    for channel, means in (("A", [1.0, 2.0, 3.0]), ("B", [7.0, 8.0, 9.0])):
+        sub = folder.toolfolders.new(name=f"Stats_Record_{channel}_All_0")
+        paths = [series.get_data(channel, f"E{i}").path_str for i in (2, 0, 1)]
+        sub.data.new("ST_data_names", nparray=np.array(paths, dtype=object))
+        sub.data.new("ST_epoch_num", nparray=np.array([2, 0, 1]))
+        sub.data.new("ST_w0_mean_y", nparray=np.array(means))
+        for suffix in ("i0", "n", "nans", "infs", "x", "var"):  # not y measures
+            sub.data.new(f"ST_w0_mean_{suffix}", nparray=np.array(means))
+        sub.data.new("ST_w0_mean_std", nparray=np.array(means))
+    tab = app.main
+    _select(app, channel=series.channels["A"], epoch_set="All")
+    tab.function_combo.setCurrentText("Arithmetic by Array")
+    form = tab.form()
+    combo = form.control("ref")
+    assert "Stats_Record_A_All_0/ST_w0_mean_y" not in [
+        combo.itemText(i) for i in range(combo.count())]  # point by point: 3 != 4
+    form.control("apply").setCurrentIndex(1)  # a value per array
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Stats_Record_A_All_0/ST_w0_mean_y", "Stats_Record_A_All_0/ST_w0_mean_std"]
+    assert form.note("ref") == "Stats results with a row per selected array"
+    _operate(app, "Arithmetic by Array", apply="arrays", op="-",
+             ref="Stats_Record_A_All_0/ST_w0_mean_y")
+    assert tab.status_label.text() == "Complete"
+    assert np.allclose(series.get_data("A", "E2").nparray, np.arange(4.0) + 19)  # - 1
+    assert np.allclose(series.get_data("A", "E0").nparray, np.arange(4.0) - 2)
+    assert np.allclose(_a1(app), np.arange(4.0) + 7)  # 10.. - 3
+    _select(app, all_channels=True, epoch_set="All")  # no rows for both channels
+    assert combo.count() == 0
+    assert form.note("ref") == "no Stats results with a row per selected array"
+
+
+def test_arithmetic_by_array_lists_a_new_stats_window(app):
+    """A Stats run's new ST_ arrays (e.g. window w1) are listed on coming
+    back to Main, without changing Apply (#566)."""
+    folder, series = app.folder, app.series
+    sub = folder.toolfolders.new(name="Stats_Record_A_All_0")
+    paths = [series.get_data("A", f"E{i}").path_str for i in range(3)]
+    sub.data.new("ST_data_names", nparray=np.array(paths, dtype=object))
+    sub.data.new("ST_w0_mean_y", nparray=np.array([1.0, 2.0, 3.0]))
+    app.show()
+    tab = app.main
+    _select(app, channel=series.channels["A"], epoch_set="All")
+    tab.function_combo.setCurrentText("Arithmetic by Array")
+    form = tab.form()
+    form.control("apply").setCurrentIndex(1)  # a value per array
+    combo = form.control("ref")
+    assert combo.count() == 1
+    app.tool_rail.select_tool("Stats")
+    sub.data.new("ST_w1_max_y", nparray=np.array([4.0, 5.0, 6.0]))  # Stats, w1
+    app.tool_rail.select_tool("Main")
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Stats_Record_A_All_0/ST_w0_mean_y", "Stats_Record_A_All_0/ST_w1_max_y"]
 
 
 def test_inequality_outputs_a_series_in_a_main_subfolder(app):

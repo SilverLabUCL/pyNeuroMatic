@@ -102,6 +102,11 @@ class ParamForm(QtWidgets.QWidget):
         # At the left, whatever its width (macOS centres a form's rows)
         form.setFormAlignment(QtCore.Qt.AlignmentFlag.AlignLeft
                               | QtCore.Qt.AlignmentFlag.AlignTop)
+        # An array picker takes the row's width, for long names (subfolder/
+        # name, e.g. Stats_Record_A_All_0/ST_w0_mean_y): macOS keeps fields
+        # at their size hint; only expanding fields grow (the others as before)
+        form.setFieldGrowthPolicy(
+            QtWidgets.QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         for param in self.params:
             control = self._control(param)
             if param.kind == BOOLEAN:
@@ -173,6 +178,10 @@ class ParamForm(QtWidgets.QWidget):
             self._controls[param.name] = combo
             if param.kind == ARRAY:  # a note (set_note) goes under it
                 row = QtWidgets.QWidget(self)
+                # Wide, not tall: the form's spare height stays below its
+                # last row (e.g. Align's "Align to" kept under Reference x)
+                row.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
+                                  QtWidgets.QSizePolicy.Policy.Maximum)
                 column = QtWidgets.QVBoxLayout(row)
                 column.setContentsMargins(0, 0, 0, 0)
                 column.setSpacing(2)

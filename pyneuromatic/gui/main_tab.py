@@ -33,7 +33,8 @@ from pyneuromatic.gui.selection_model import epoch_scope_label, scoped_epoch_nam
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_main import NMToolMain
-from pyneuromatic.tools.nm_main_op import array_names, find_array
+from pyneuromatic.tools.nm_main_op import (
+    array_names, find_array, row_of, stats_rows)
 from pyneuromatic.tools.nm_main_op import (
     NMMainOpAlign, NMMainOpInterpolate, NMMainOpResample, NMMainOpRescaleX,
     NMMainOpSetXStart, NMMainOpArithmeticByArray, NMMainOpHistogram,
@@ -413,8 +414,10 @@ FUNCTIONS = {
 OPERATIONS = {
     "Arithmetic": ("apply an arithmetic operation to the selected arrays, e.g. + 1 or * 2",
                    NMMainOpArithmetic),
-    "Arithmetic by Array": ("apply an array to the selected arrays, point by "
-                            "point, e.g. subtract an average", NMMainOpArithmeticByArray),
+    "Arithmetic by Array": ("apply a reference array to the selected arrays, "
+                            "point by point (e.g. subtract an average) or a "
+                            "value per array (e.g. subtract each array's Stats "
+                            "baseline mean)", NMMainOpArithmeticByArray),
     "Replace Values": ("replace a value in the selected arrays with another, "
                        "e.g. NaN with 0", NMMainOpReplaceValues),
     "Baseline": ("subtract a baseline window's mean", NMMainOpBaseline),
@@ -537,6 +540,25 @@ def is_same_length(data: NMData | None, size: int) -> bool:
     values = getattr(data, "nparray", None)
     return (isinstance(values, np.ndarray) and values.ndim == 1
             and values.dtype.kind in "biuf" and values.size == size)
+
+
+# Stats results in y units, to apply a value per array (#566): a value
+# (_y, e.g. ST_w0_mean_y, ST_w0_bsln_y), minus the baseline's (_dy), a
+# std or sem, a slope's intercept (_b); not x (_x, _dx), point numbers
+# (_i, _i0, _i1), counts (_n, _nans, _infs) or a variance (y units²)
+Y_MEASURES = ("_y", "_dy", "_std", "_sem", "_b")
+
+
+def is_row_per_array(folder, name: str, arrays: list) -> bool:
+    """Array *name* can be applied a value per array to *arrays* (#566): a
+    Stats y measure (:data:`Y_MEASURES`; numbers, 1-D, a value per row of
+    its subfolder's ST_data_names) with a row for each of them."""
+    if not name.endswith(Y_MEASURES) or not arrays:
+        return False
+    rows = stats_rows(folder, name)
+    if rows is None or not is_same_length(find_array(folder, name), len(rows)):
+        return False
+    return all(row_of(rows, d) is not None for d in arrays)
 
 
 def is_x_values(data: NMData | None, xunits: str) -> bool:
@@ -813,6 +835,8 @@ class MainToolTab(SelectionRunTab):
                 form.changed.connect(self.levels_changed)
             if name == "Resample":  # the number of points after, as typed
                 form.changed.connect(self._show_resample_note)
+            if name == "Arithmetic by Array":  # its Array list follows Apply (#566)
+                form.changed.connect(self._show_by_array_form)
             self.forms[name] = form
             self.form_stack.addWidget(form)
         main1.addWidget(self.form_stack)
@@ -924,16 +948,7 @@ class MainToolTab(SelectionRunTab):
         self.forms["Align"].set_array_names("values_array", [
             n for n in names if is_x_values(find_array(folder, n), xunits)])
         self.forms["Interpolate"].set_array_names("template_name", names)
-        # Arithmetic by Array: only arrays as long as the selected ones (#563)
-        sizes = sorted({int(d.nparray.size) for d in arrays
-                        if hasattr(d.nparray, "size")})
-        same = ([n for n in names if is_same_length(find_array(folder, n), sizes[0])]
-                if len(sizes) == 1 else [])
-        by_array = self.forms["Arithmetic by Array"]
-        by_array.set_array_names("ref", same)
-        by_array.set_note("ref", (
-            "" if not sizes else f"arrays of {sizes[0]} points" if len(sizes) == 1
-            else "the selected arrays differ in length: none can be used"))
+        self._show_by_array_form()
         xunits = sorted({d.xscale.units or "" for d in arrays})  # Set X Start's
         self.forms["Set X Start"].set_note(
             "value", xunits[0] if len(xunits) == 1 else "(mixed units)" if xunits else "")
@@ -943,6 +958,30 @@ class MainToolTab(SelectionRunTab):
                 "" if not units
                 else "currently " + ", ".join(u or "(none)" for u in units)))
         self._show_resample_note()
+
+    def _show_by_array_form(self) -> None:
+        """Arithmetic by Array's Array: point by point, only arrays as long
+        as the selected ones (#563); a value per array, only Stats results
+        with a row for each selected array (#566)."""
+        folder = self.selection.get("folder")
+        names = array_names(folder)
+        arrays = getattr(self, "_selected_arrays", [])
+        form = self.forms["Arithmetic by Array"]
+        if form.control("apply").currentData() == "arrays":
+            fits = [n for n in names if is_row_per_array(folder, n, arrays)]
+            form.set_array_names("ref", fits)
+            form.set_note("ref", (
+                "" if not arrays else "Stats results with a row per selected array"
+                if fits else "no Stats results with a row per selected array"))
+            return
+        sizes = sorted({int(d.nparray.size) for d in arrays
+                        if hasattr(d.nparray, "size")})
+        same = ([n for n in names if is_same_length(find_array(folder, n), sizes[0])]
+                if len(sizes) == 1 else [])
+        form.set_array_names("ref", same)
+        form.set_note("ref", (
+            "" if not sizes else f"arrays of {sizes[0]} points" if len(sizes) == 1
+            else "the selected arrays differ in length: none can be used"))
 
     def _show_resample_note(self) -> None:
         """Resample: the arrays' interval and number of points now, and
@@ -975,6 +1014,14 @@ class MainToolTab(SelectionRunTab):
         for view in (self.plot_view, self.table_view):
             if view.shown is not None:
                 view.show_selected(self._still_there(view.shown))
+
+    def showEvent(self, event) -> None:
+        """Back on the Main tab: its array pickers list the folder's arrays
+        now, e.g. a Stats run's new ST_ arrays (Align, Interpolate,
+        Arithmetic by Array, #566); another tool's run doesn't refresh it."""
+        super().showEvent(event)
+        if hasattr(self, "forms"):
+            self._show_xscale_forms()
 
     @staticmethod
     def _still_there(selected: Selected) -> Selected:
@@ -1057,7 +1104,7 @@ class MainToolTab(SelectionRunTab):
         elif name in FUNCTIONS:
             self.function_info.setText(f"{FUNCTIONS[name][0]}.")
         else:
-            info = (f"X scale only: {OPERATIONS[name][0]}. The values aren't changed."
+            info = (f"X scale only: {OPERATIONS[name][0]}. The y-values aren't changed."
                     if name in SCALE_ONLY
                     else f"Permanent operation: {OPERATIONS[name][0]}.")
             if name in ALSO_VIRTUAL:

@@ -307,6 +307,8 @@ def _style_color(name: str, default: str) -> QtGui.QColor:
 class PlotPanel(QtWidgets.QWidget):
     """Plot panel with a trace navigator for data and dataseries modes."""
 
+    SLIDER_WIDTH = 240  # the epoch slider's most, between < and > (#567)
+
     # The current epoch or data array was added to (or removed from) a set or group
     membership_changed = QtCore.pyqtSignal()
     # A note of the current epoch (or data array) was added, edited or deleted
@@ -362,14 +364,16 @@ class PlotPanel(QtWidgets.QWidget):
         self.trace_previous_button.setIconSize(QtCore.QSize(22, 22))
         navigator_layout.addWidget(self.trace_previous_button)
 
-        self.trace_index = QtWidgets.QSpinBox(self)
-        self.trace_index.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.trace_index.setFixedWidth(72)
-        self.trace_index.setRange(0, 0)
-        navigator_layout.addWidget(self.trace_index)
-
-        self.trace_count_label = QtWidgets.QLabel("of 0", self)
-        navigator_layout.addWidget(self.trace_count_label)
+        # A slider through the traces < > visit (#567), between < and >:
+        # quicker than < > with hundreds of epochs. Up to SLIDER_WIDTH, and
+        # it gives up its room first: the panel needs no more width than
+        # without it (TraceSlider)
+        self.trace_slider = TraceSlider(self)
+        self.trace_slider.setRange(0, 0)
+        self.trace_slider.setEnabled(False)
+        self.trace_slider.setToolTip("Drag through the epochs")
+        self.trace_slider.setMaximumWidth(self.SLIDER_WIDTH)
+        navigator_layout.addWidget(self.trace_slider, stretch=100)  # filled first
 
         self.trace_next_button = QtWidgets.QToolButton(self)
         self.trace_next_button.setIcon(_navigator_icon("next", self.palette()))
@@ -385,14 +389,14 @@ class PlotPanel(QtWidgets.QWidget):
         self.trace_last_button.setIconSize(QtCore.QSize(22, 22))
         navigator_layout.addWidget(self.trace_last_button)
 
-        # A slider through the traces < > visit (#567): quicker than < > with
-        # hundreds of epochs. It takes the row's spare room, and gives it up
-        # first: the panel needs no more width than without it (TraceSlider)
-        self.trace_slider = TraceSlider(self)
-        self.trace_slider.setRange(0, 0)
-        self.trace_slider.setEnabled(False)
-        self.trace_slider.setToolTip("Drag through the epochs")
-        navigator_layout.addWidget(self.trace_slider, stretch=1)
+        self.trace_index = QtWidgets.QSpinBox(self)
+        self.trace_index.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.trace_index.setFixedWidth(72)
+        self.trace_index.setRange(0, 0)
+        navigator_layout.addWidget(self.trace_index)
+
+        self.trace_count_label = QtWidgets.QLabel("of 0", self)
+        navigator_layout.addWidget(self.trace_count_label)
 
         # Epoch options, in a ⋯ menu beside the buttons: how far < > move,
         # whether they visit only the selected traces, and overlaid epochs
@@ -467,6 +471,7 @@ class PlotPanel(QtWidgets.QWidget):
         self.overlay_status_label = QtWidgets.QLabel("", self)
         navigator_layout.addSpacing(8)
         navigator_layout.addWidget(self.overlay_status_label)
+        navigator_layout.addStretch(1)  # the spare room: at the end (#567)
 
         # Set checkboxes (and, for epochs, a Group dropdown) for the current
         # epoch or data array, as in NeuroMatic

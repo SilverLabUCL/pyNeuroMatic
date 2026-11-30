@@ -55,6 +55,7 @@ from pyneuromatic.tools.nm_main_op import (
 )
 from pyneuromatic.tools.nm_tool_main import NMToolMain
 import pyneuromatic.core.nm_history as nmh
+from unittest.mock import patch
 
 NM = NMManager(quiet=True)
 
@@ -2042,6 +2043,74 @@ class TestNMMainOpArithmeticByArray(unittest.TestCase):
             op.run_all([(d, None)], folder=None)
         # error raised in run_init — data should be unchanged
         np.testing.assert_array_almost_equal(d.nparray, [1.0, 2.0])
+
+    # --- a value per array (#566) ------------------------------------------
+
+    def _stats_folder(self, rows, values):
+        """A folder with a Stats subfolder: ST_w0_mean_y (*values*), its
+        rows named by ST_data_names (*rows*)."""
+        folder = NMFolder(name="Folder1")
+        sub = folder.toolfolders.new(name="Stats_Record_A_All_0")
+        sub.data.new("ST_data_names", nparray=np.array(rows, dtype=object))
+        sub.data.new("ST_w0_mean_y", nparray=np.array(values, dtype=float))
+        return folder
+
+    def test_value_per_array_matched_by_name(self):
+        # Rows in another order than the arrays, by path or by name
+        folder = self._stats_folder(["nm.Folder1.RecordA1", "RecordA0"], [5.0, 2.0])
+        a0 = _make_data("RecordA0", [10.0, 11.0])
+        a1 = _make_data("RecordA1", [20.0, 21.0, 22.0])  # lengths needn't match
+        op = NMMainOpArithmeticByArray(
+            ref="Stats_Record_A_All_0/ST_w0_mean_y", op="-", apply="arrays")
+        op.run_all([(a0, "A"), (a1, "A")], folder=folder)
+        np.testing.assert_array_almost_equal(a0.nparray, [8.0, 9.0])
+        np.testing.assert_array_almost_equal(a1.nparray, [15.0, 16.0, 17.0])
+        self.assertIn("apply='arrays', value=2", a0.notes[-1]["note"])
+
+    def test_value_per_array_missing_row_refused_before_any_run(self):
+        folder = self._stats_folder(["RecordA0"], [2.0])
+        a0 = _make_data("RecordA0", [10.0])
+        b0 = _make_data("RecordB0", [30.0])
+        op = NMMainOpArithmeticByArray(
+            ref="Stats_Record_A_All_0/ST_w0_mean_y", op="-", apply="arrays")
+        with self.assertRaisesRegex(ValueError, "no row for RecordB0"):
+            op.run_all([(a0, "A"), (b0, "B")], folder=folder)
+        np.testing.assert_array_almost_equal(a0.nparray, [10.0])  # unchanged
+
+    def test_value_per_array_nan_row_left_unchanged(self):
+        folder = self._stats_folder(["RecordA0", "RecordA1"], [np.nan, 1.0])
+        a0 = _make_data("RecordA0", [10.0])
+        a1 = _make_data("RecordA1", [20.0])
+        op = NMMainOpArithmeticByArray(
+            ref="Stats_Record_A_All_0/ST_w0_mean_y", op="x", apply="arrays")
+        with patch.object(nmh, "history") as history:
+            op.run_all([(a0, "A"), (a1, "A")], folder=folder)
+        np.testing.assert_array_almost_equal(a0.nparray, [10.0])
+        np.testing.assert_array_almost_equal(a1.nparray, [20.0])
+        self.assertIn("RecordA0 left as it is", history.call_args[0][0])
+
+    def test_value_per_array_needs_stats_rows(self):
+        folder, _ = _make_folder_with_ref("Folder1", "RefArray", [1.0])
+        a0 = _make_data("RecordA0", [10.0])
+        op = NMMainOpArithmeticByArray(ref="RefArray", op="-", apply="arrays")
+        with self.assertRaisesRegex(ValueError, "no rows to match"):
+            op.run_all([(a0, "A")], folder=folder)
+
+    def test_value_per_array_np_ref_in_order(self):
+        a0 = _make_data("RecordA0", [10.0])
+        a1 = _make_data("RecordA1", [20.0])
+        op = NMMainOpArithmeticByArray(ref=np.array([1.0, 2.0]), op="+", apply="arrays")
+        op.run_all([(a0, None), (a1, None)], folder=None)
+        np.testing.assert_array_almost_equal(a1.nparray, [22.0])
+        with self.assertRaises(ValueError):  # a value per array: as many
+            NMMainOpArithmeticByArray(ref=np.array([1.0]), apply="arrays").run_all(
+                [(a0, None), (a1, None)], folder=None)
+
+    def test_apply_must_be_points_or_arrays(self):
+        with self.assertRaises(ValueError):
+            NMMainOpArithmeticByArray(apply="rows")
+        with self.assertRaises(TypeError):
+            NMMainOpArithmeticByArray(apply=1)
 
     def test_ref_rejects_non_array_non_string(self):
         with self.assertRaises(TypeError):

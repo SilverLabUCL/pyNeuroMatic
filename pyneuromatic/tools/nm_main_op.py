@@ -67,6 +67,34 @@ def array_names(folder: NMFolder | None) -> list[str]:
     return names
 
 
+def stats_rows(folder: NMFolder | None, name: str | None) -> list[str] | None:
+    """The rows of array *name* (``"subfolder/name"``) if it's in a Stats
+    subfolder (#566): the names of the arrays its rows came from, by the
+    subfolder's ST_data_names; None if it isn't, or has no such rows."""
+    if folder is None or not name or "/" not in name:
+        return None
+    sub_name = name.split("/", 1)[0]
+    if not sub_name.startswith("Stats_"):
+        return None
+    toolfolders = getattr(folder, "toolfolders", None)
+    sub = toolfolders.get(sub_name) if toolfolders is not None else None
+    names = sub.data.get("ST_data_names") if sub is not None else None
+    if names is None or not isinstance(names.nparray, np.ndarray):
+        return None
+    return [str(n) if n is not None else "" for n in names.nparray]
+
+
+def row_of(rows: list[str], data: NMData) -> int | None:
+    """*data*'s row in *rows* (ST_data_names: paths, e.g.
+    ``nm.Demo.RecordA0``, #566), by its path or its name; None if none."""
+    path = data.path_str
+    for i, row in enumerate(rows):
+        if row and (row == path or row == data.name
+                    or row.rsplit(".", 1)[-1] == data.name):
+            return i
+    return None
+
+
 def _write_pending(op: "NMMainOp", folder: NMFolder | None) -> None:
     """*op*'s outputs, made during the run (Inequality, Histogram, #563),
     written into *folder* (nm.main: a Main subfolder; alone: the data's
@@ -518,12 +546,21 @@ class NMMainOpArithmetic(NMMainOp):
 
 
 class NMMainOpArithmeticByArray(NMMainOp):
-    """Apply an element-wise arithmetic operation using a reference array.
+    """Apply an arithmetic operation using a reference array.
 
-    The operation is applied as ``data = data op ref`` element-by-element.
-    ``data`` and ``ref`` must have the same number of points: point by
-    point, strictly (#563); a run with one that doesn't is refused before
-    any array changes.
+    Point by point (``apply="points"``): ``data = data op ref`` element by
+    element; ``data`` and ``ref`` must have the same number of points,
+    strictly (#563).
+
+    A value per array (``apply="arrays"``, #566): each array with one value
+    of ``ref``, its own row, e.g. subtracting each epoch's baseline mean
+    (Stats2's ``ST_w0_mean_y``). Rows are matched to arrays by name, by
+    the Stats subfolder's ``ST_data_names`` (an ``np.ndarray`` ref: a
+    value per array, in order). A selected array without a row is refused;
+    a NaN row leaves its array as it is, with a warning.
+
+    Either way, a run that can't be done is refused before any array
+    changes.
 
     Parameters:
         ref: Reference operand — either an ``np.ndarray`` or a ``str`` data
@@ -531,24 +568,51 @@ class NMMainOpArithmeticByArray(NMMainOp):
             (``"subfolder/name"`` for a subfolder's, e.g. a Main output).
         op: Operation string — same choices as :class:`NMMainOpArithmetic`.
             Default is ``"x"``.
+        apply: ``"points"`` (point by point) or ``"arrays"`` (a value per
+            array).
     """
 
     name = "arithmetic_by_array"
+    APPLY = ("points", "arrays")
     PARAMS = (
+        NMParam("apply", CHOICE, "Apply", default="points",
+                choices=(("points", "point by point"), ("arrays", "a value per array")),
+                tip="Point by point: each selected array's point with the "
+                    "reference's point of the same number (e.g. subtract an "
+                    "average). A value per array: each selected array, with its "
+                    "own row of the reference, a Stats result (e.g. subtract "
+                    "each epoch's baseline mean)"),
         NMParam("op", CHOICE, "Operation", default="-",
                 choices=(("x", "× multiply"), ("/", "÷ divide"), ("+", "+ add"),
                          ("-", "− subtract"), ("=", "= set to"), ("**", "^ power")),
-                tip="Each point, with the array's point of the same number"),
-        NMParam("ref", ARRAY, "Array",
-                tip="The array to apply, point by point (e.g. an average to "
-                    "subtract); only arrays with the selected arrays' number "
-                    "of points are listed"),
+                tip="Each selected array, with the reference: point by point, "
+                    "or its row's value"),
+        NMParam("ref", ARRAY, "Reference",
+                tip="The array to apply. Point by point: only arrays with the "
+                    "selected arrays' number of points are listed. A value per "
+                    "array: only Stats results with a row for each selected array"),
     )
 
-    def __init__(self, ref: np.ndarray | str | None = None, op: str = "x") -> None:
+    def __init__(self, ref: np.ndarray | str | None = None, op: str = "x",
+                 apply: str = "points") -> None:
         self.ref = np.zeros(0) if ref is None else ref
         self.op = op
+        self.apply = apply
         self._resolved_ref: np.ndarray | None = None
+        self._values: dict[int, float] = {}  # a value per array: id(data) -> value
+
+    @property
+    def apply(self) -> str:
+        """``"points"`` (point by point) or ``"arrays"`` (a value per array)."""
+        return self._apply
+
+    @apply.setter
+    def apply(self, value: str) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "apply", "str"))
+        if value not in self.APPLY:
+            raise ValueError("apply must be one of %s, got %r" % (self.APPLY, value))
+        self._apply = value
 
     @property
     def ref(self) -> np.ndarray | str:
@@ -579,7 +643,8 @@ class NMMainOpArithmeticByArray(NMMainOp):
         self._op = value
 
     def run_init(self) -> None:
-        """Resolve the reference array before the per-item loop.
+        """Resolve the reference array before the per-item loop, and check
+        it fits every array (refused before any array changes).
 
         Reads ``self._folder`` (set by :meth:`NMMainOp.run_all`) to look up a
         string ref name.  Stores the resolved array in ``self._resolved_ref``.
@@ -598,6 +663,9 @@ class NMMainOpArithmeticByArray(NMMainOp):
             self._resolved_ref = ref_data.nparray.astype(float)
         else:
             self._resolved_ref = self._ref.astype(float)
+        if self._apply == "arrays":
+            self._match_rows(folder)
+            return
         ref_len = len(self._resolved_ref)
         for data, _ in self._data_items:
             if isinstance(data.nparray, np.ndarray) and len(data.nparray) != ref_len:
@@ -607,21 +675,75 @@ class NMMainOpArithmeticByArray(NMMainOp):
                     % (data.name, len(data.nparray), ref_len)
                 )
 
+    def _match_rows(self, folder: NMFolder | None) -> None:
+        """A value per array (#566): each array's value, from its row of the
+        ref (by the Stats subfolder's ST_data_names; an array ref: in order).
+        Refused, naming them, if any array has no row."""
+        ref = self._resolved_ref
+        items = [data for data, _ in self._data_items
+                 if isinstance(data.nparray, np.ndarray)]
+        self._values = {}
+        if isinstance(self._ref, str):
+            rows = stats_rows(folder, self._ref)
+            if rows is None:
+                raise ValueError(
+                    "%r has no rows to match to arrays: a value per array "
+                    "needs a Stats result (its subfolder's ST_data_names)"
+                    % self._ref)
+            if len(rows) != len(ref):
+                raise ValueError(
+                    "%r has %d values for %d rows (ST_data_names)"
+                    % (self._ref, len(ref), len(rows)))
+            missing = []
+            for data in items:
+                row = row_of(rows, data)
+                if row is None:
+                    missing.append(data.name)
+                else:
+                    self._values[id(data)] = float(ref[row])
+            if missing:
+                raise ValueError(
+                    "%r has no row for %s" % (self._ref, ", ".join(missing)))
+        else:
+            if len(ref) != len(items):
+                raise ValueError(
+                    "NMMainOpArithmeticByArray: %d values for %d arrays "
+                    "(a value per array, in order)" % (len(ref), len(items)))
+            for data, value in zip(items, ref):
+                self._values[id(data)] = float(value)
+
     def run(
         self,
         data: NMData,
         channel_name: str | None = None,
     ) -> None:
-        """Apply ref and op to data.nparray element-wise in-place."""
+        """Apply ref and op to data.nparray in-place: element-wise, or its
+        value (a value per array; a NaN value: left as it is, warned)."""
         if not isinstance(data.nparray, np.ndarray):
             return
         arr = data.nparray.astype(float)
+        if self._apply == "arrays":
+            value = self._values.get(id(data))
+            if value is None:
+                return
+            if math.isnan(value):
+                nmh.history(
+                    "%s left as it is: its row of %s is NaN"
+                    % (data.name, self._ref_str()),
+                    title="ALERT", red=True)
+                return
+            data.nparray = nm_math.apply_arithmetic(arr, value, self._op)
+            self._add_op_note(data, "%s, value=%.6g" % (self._op_params_str(), value))
+            return
         data.nparray = nm_math.apply_arithmetic(arr, self._resolved_ref, self._op)
         self._add_op_note(data, self._op_params_str())
 
+    def _ref_str(self) -> str:
+        return "%r" % self._ref if isinstance(self._ref, str) else "np.array([...])"
+
     def _op_params_str(self) -> str:
-        ref_repr = "%r" % self._ref if isinstance(self._ref, str) else "np.array([...])"
-        return "ref=%s, op=%r" % (ref_repr, self._op)
+        text = "ref=%s, op=%r" % (self._ref_str(), self._op)
+        return text + (", apply='arrays'" if self._apply == "arrays" else "")
 
 
 # =========================================================================
@@ -2144,10 +2266,11 @@ class NMMainOpAlign(NMMainOp):
                     "(e.g. Stats2's onset times); NaN: that array isn't aligned. "
                     "(To move every array by one value: Set X Start)"),
         NMParam("target", CHOICE, "Align to", default=0.0,
-                choices=((0.0, "x = 0"), ("mean", "their mean"),
-                         ("min", "their minimum"), ("max", "their maximum")),
+                choices=((0.0, "x = 0"), ("mean", "reference x mean"),
+                         ("min", "reference x minimum"),
+                         ("max", "reference x maximum")),
                 tip="Where the arrays' reference x values end up: x = 0, or "
-                    "the mean, minimum or maximum of them"),
+                    "the mean, minimum or maximum of the reference x values"),
     )
 
     def __init__(
