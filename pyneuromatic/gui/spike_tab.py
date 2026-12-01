@@ -38,6 +38,10 @@ SPIKE_CROSSINGS = (("rising", "level+"), ("falling", "level-"), ("any", "level")
 class SpikeToolTab(SelectionRunTab):
     """Spike1: set up spike detection and run it."""
 
+    RUN_TIP = ("Find spikes in each selected trace and save their times in "
+               "a Spike subfolder: SP_ arrays (e.g. SP_RX, SP_count). Esc or "
+               "Progress Cancel stops the run")
+
     # Its tab in the Plot and Table panels shows Spike2's plots and tables
     view_label = "Spike2"
     NO_RESULTS_TITLE = "No Spike2 results yet: Run in Spike1"

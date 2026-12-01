@@ -107,7 +107,7 @@ class TestNMToolFitDefaults(unittest.TestCase):
         self.assertIsNone(self.tool.p0)
 
     def test_maxfev_default(self):
-        self.assertEqual(self.tool.maxfev, 10000)
+        self.assertEqual(self.tool.maxfev, 1000)
 
     def test_sigma_default(self):
         self.assertIsNone(self.tool.sigma)
@@ -128,7 +128,7 @@ class TestNMToolFitDefaults(unittest.TestCase):
         self.assertTrue(self.tool.results_to_numpy)
 
     def test_results_errors_default(self):
-        self.assertFalse(self.tool.results_errors)
+        self.assertTrue(self.tool.results_errors)  # on (#571)
 
     def test_results_residuals_default(self):
         self.assertFalse(self.tool.results_residuals)
@@ -140,7 +140,7 @@ class TestNMToolFitDefaults(unittest.TestCase):
         self.assertIsNone(self.tool.param_names)
 
     def test_results_fit_array_default(self):
-        self.assertFalse(self.tool.results_fit_array)
+        self.assertTrue(self.tool.results_fit_array)  # on (#571)
 
     def test_results_fit_npts_default(self):
         self.assertEqual(self.tool.results_fit_npts, 0)
@@ -604,7 +604,7 @@ class TestNMToolFitConfig(unittest.TestCase):
         self.assertEqual(cfg.func_name, "line")
         self.assertEqual(cfg.xbgn, -math.inf)
         self.assertEqual(cfg.xend, math.inf)
-        self.assertEqual(cfg.maxfev, 10000)
+        self.assertEqual(cfg.maxfev, 1000)
 
     def test_degree_not_in_config(self):
         cfg = NMToolFitConfig()
@@ -691,12 +691,21 @@ class TestNMToolFitResultsToCache(unittest.TestCase):
 
 class TestNMToolFitResultsErrors(unittest.TestCase):
 
-    def test_line_errors_not_written_by_default(self):
+    def test_line_errors_written_by_default(self):  # on by default (#571)
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
         tf = folder.toolfolders.get("Fit_Line_0")
-        self.assertNotIn("FT_err_A", tf.data)
+        self.assertIn("FT_err_M", tf.data)
+        self.assertIn("FT_err_B", tf.data)
+
+    def test_line_errors_not_written_when_off(self):
+        tool = NMToolFit()
+        tool.func_name = "line"
+        tool.results_errors = False
+        folder = _run(tool, [_make_linear_data(2.0, 1.0)])
+        tf = folder.toolfolders.get("Fit_Line_0")
+        self.assertNotIn("FT_err_M", tf.data)
         self.assertNotIn("FT_err_B", tf.data)
 
     def test_line_errors_written_when_enabled(self):
@@ -728,9 +737,10 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         for k in range(3):
             self.assertIn("FT_err_C%d" % k, tf.data, msg="FT_err_C%d missing" % k)
 
-    def test_poly_errors_not_written_by_default(self):
+    def test_poly_errors_not_written_when_off(self):
         tool = NMToolFit()
         tool.func_name = "poly2"
+        tool.results_errors = False
         folder = _run(tool, [_make_poly_data([1.0, 0.0, 0.0])])
         tf = folder.toolfolders.get("Fit_Poly2_0")
         self.assertNotIn("FT_err_C0", tf.data)
@@ -775,7 +785,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        self.assertNotIn("FT_resid_recordA0", tf.data)
+        self.assertNotIn("Res_recordA0", tf.data)
 
     def test_residuals_written_when_enabled(self):
         tool = NMToolFit()
@@ -783,7 +793,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        self.assertIn("FT_resid_recordA0", tf.data)
+        self.assertIn("Res_recordA0", tf.data)
 
     def test_residuals_near_zero_for_exact_line(self):
         tool = NMToolFit()
@@ -791,7 +801,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        resid = tf.data["FT_resid_recordA0"].nparray
+        resid = tf.data["Res_recordA0"].nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-9)
 
     def test_residuals_correct_length(self):
@@ -800,7 +810,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        resid = tf.data["FT_resid_recordA0"].nparray
+        resid = tf.data["Res_recordA0"].nparray
         self.assertEqual(len(resid), _N)
 
     def test_residuals_xarray_set(self):
@@ -809,7 +819,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        d = tf.data["FT_resid_recordA0"]
+        d = tf.data["Res_recordA0"]
         self.assertIsNotNone(d.xarray)
         self.assertEqual(len(d.xarray), _N)
 
@@ -821,8 +831,8 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
         tf = folder.toolfolders.get("Fit_Line_0")
-        self.assertIn("FT_resid_recordA0", tf.data)
-        self.assertIn("FT_resid_recordA1", tf.data)
+        self.assertIn("Res_recordA0", tf.data)
+        self.assertIn("Res_recordA1", tf.data)
 
     def test_residuals_windowed_length(self):
         tool = NMToolFit()
@@ -832,7 +842,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
-        resid = tf.data["FT_resid_recordA0"].nparray
+        resid = tf.data["Res_recordA0"].nparray
         # x range [0, 50] with xdelta=0.5 → 101 points (0.0 to 50.0 inclusive)
         self.assertEqual(len(resid), 101)
 
@@ -842,7 +852,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 5.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Exp_0")
-        resid = tf.data["FT_resid_recordA0"].nparray
+        resid = tf.data["Res_recordA0"].nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-3)
 
 
@@ -852,9 +862,17 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
 
 class TestNMToolFitResultsFitArray(unittest.TestCase):
 
-    def test_fit_array_not_written_by_default(self):
+    def test_fit_array_written_by_default(self):  # on by default (#571)
         tool = NMToolFit()
         tool.func_name = "line"
+        folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
+        tf = folder.toolfolders.get("Fit_Line_0")
+        self.assertIn("Fit_recordA0", tf.data)
+
+    def test_fit_array_not_written_when_off(self):
+        tool = NMToolFit()
+        tool.func_name = "line"
+        tool.results_fit_array = False
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_0")
         self.assertNotIn("Fit_recordA0", tf.data)
@@ -1442,6 +1460,25 @@ class TestNMToolFitCore(unittest.TestCase):
         self.assertTrue(math.isnan(data["FT_A"].nparray[0]))
         self.assertEqual(float(data["FT_Converged"].nparray[0]), 0.0)
 
+    def test_weights_of_a_main_average_in_its_subfolder(self):
+        """Main's Average saves Stdv_Avg_RecordA beside Avg_RecordA in its
+        subfolder: Stdv_ + the array's name, found there (#571)."""
+        nm, folder, series = _nm_series()
+        nm.main.op = "average"
+        nm.main.op.compute_stdv = True
+        nm.main.run_selection(series, channel="A", epochs="all")
+        sub = next(f for name, f in folder.toolfolders.items() if name.startswith("Main_"))
+        self.assertIn("Stdv_Avg_RecordA", sub.data)
+        nm.fit.func_name = "exp"
+        nm.fit.weights_prefix = "Stdv_"
+        avg = sub.data["Avg_RecordA"]
+        weights = nm.fit.weights_for(avg, folder)
+        np.testing.assert_array_equal(weights, sub.data["Stdv_Avg_RecordA"].nparray)
+        nm.fit.weights_prefix = "SEM_"
+        with self.assertRaisesRegex(ValueError, "no weights array SEM_Avg_RecordA in "
+                                                "Main_.* or Demo"):
+            nm.fit.weights_for(avg, folder)
+
     def test_overwrite_off_makes_a_new_subfolder(self):
         nm, folder, series = _nm_series()
         nm.fit.func_name = "exp"
@@ -1453,3 +1490,51 @@ class TestNMToolFitCore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNMToolFitGuessCurve(unittest.TestCase):
+    """guess_curve: where a nonlinear fit starts (#571, Fit1's Show guess)."""
+
+    def setUp(self):
+        self.tool = NMToolFit()
+        self.tool.func_name = "exp"
+        self.data = _make_exp_data(50.0, 20.0, 5.0)  # x 0 to 99.5 ms
+
+    def test_the_guesses_curve_over_the_fit_window(self):
+        self.tool.xbgn, self.tool.xend = 10.0, 50.0
+        self.tool.p0 = {"A": 40.0, "Tau": 10.0, "Y0": 2.0}
+        x, y = self.tool.guess_curve(self.data)
+        self.assertEqual((x[0], x[-1], len(x)), (10.0, 50.0, 81))
+        np.testing.assert_allclose(y, 40.0 * np.exp(-x / 10.0) + 2.0)
+
+    def test_held_values_and_x0(self):
+        self.tool.p0 = {"A": 40.0, "Tau": 10.0}
+        self.tool.hold = {"Y0": 3.0}
+        self.tool.x_origin = 5.0
+        x, y = self.tool.guess_curve(self.data)
+        np.testing.assert_allclose(y, 40.0 * np.exp(-(x - 5.0) / 10.0) + 3.0)
+
+    def test_blank_guesses_come_from_the_data_as_the_fits(self):
+        from pyneuromatic.core import nm_math
+        x, y = self.tool.guess_curve(self.data)
+        start = nm_math._start_values("exp", x, self.data.nparray)
+        np.testing.assert_allclose(
+            y, start["A"] * np.exp(-x / start["Tau"]) + start["Y0"])
+        self.assertAlmostEqual(start["Tau"], 99.5 / 3.0)  # a third of the window
+
+    def test_every_nonlinear_function(self):
+        for func in ("exp2", "gauss", "boltzmann"):
+            self.tool.func_name = func
+            x, y = self.tool.guess_curve(self.data)
+            self.assertEqual(len(x), _N)
+            self.assertTrue(np.all(np.isfinite(y)), func)
+
+    def test_linear_fits_and_an_empty_window_are_refused(self):
+        for func in ("line", "poly2"):
+            self.tool.func_name = func
+            with self.assertRaisesRegex(ValueError, "don't start from guesses"):
+                self.tool.guess_curve(self.data)
+        self.tool.func_name = "exp"
+        self.tool.xbgn, self.tool.xend = 200.0, 300.0
+        with self.assertRaisesRegex(ValueError, "no data points"):
+            self.tool.guess_curve(self.data)

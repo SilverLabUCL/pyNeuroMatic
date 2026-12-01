@@ -421,14 +421,14 @@ class NMToolMain(NMTool):
     def _is_companion(self, name: str) -> bool:
         """An output written beside the function's own, this run: an
         Average's Stdv, Var or SEM, if it computed them (e.g.
-        MN_SEM_RecordA); not an earlier run's (with Overwrite)."""
+        SEM_Avg_RecordA, #571); not an earlier run's (with Overwrite)."""
         op = self._op
         if not isinstance(op, NMMainOpAverage):
             return False
         companions = [prefix for prefix, on in (("Stdv_", op.compute_stdv),
                                                 ("Var_", op.compute_var),
                                                 ("SEM_", op.compute_sem)) if on]
-        return any(name == main.replace(op.out_prefix, companion, 1)
+        return any(name == companion + main
                    for companion in companions for main in op.results.values())
 
     def _output_names(self) -> list[str]:

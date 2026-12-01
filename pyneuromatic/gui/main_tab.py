@@ -23,7 +23,7 @@ from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_manager import NMManager
 import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.gui.context_views import (
-    RAINBOW_COLORS, ChannelTableModel, ChannelTable, rainbow_color)
+    RAINBOW_COLORS, ChannelTableModel, ChannelTable, rainbow_color, spread_of)
 from pyneuromatic.core.nm_params import BOOLEAN, CHOICE, COLOR, NUMBER, NMParam, keywords
 from pyneuromatic.gui.param_form import ParamForm, XScale
 from pyneuromatic.gui.plot_levels import PlotLevel
@@ -636,16 +636,7 @@ class Main2Panel(ResultsPanel):
         prefix, rest = output_kind(name)
         if not rest.startswith("Avg_"):
             return None
-        def companion(kind_prefix):  # e.g. MN_SEM_RecordA, or SEM_RecordA
-            return folder.data.get(prefix + rest.replace("Avg_", kind_prefix, 1))
-        if kind == "sem":
-            sem = companion("SEM_")
-            return sem.nparray if sem is not None else None
-        stdv = companion("Stdv_")
-        if stdv is not None:
-            return stdv.nparray
-        var = companion("Var_")
-        return np.sqrt(var.nparray) if var is not None else None
+        return spread_of(folder, name, kind)  # e.g. SEM_Avg_RecordA (#571)
 
     def _errors(self, outputs) -> list:
         """The band of each of *outputs*, as chosen (± Stdv or ± SEM)."""
@@ -763,6 +754,11 @@ class MainToolTab(SelectionRunTab):
     """Main1: Display (plot or table the strip's selection) and Functions
     (Average, Sum…, run on it). Main2: their outputs, saved in Main
     subfolders."""
+
+    RUN_TIP = ("Run the function on the selected arrays: some change them "
+               "(e.g. Baseline, Filter), others save new arrays in a Main "
+               "subfolder (e.g. Average, Histogram). Esc or Progress Cancel "
+               "stops the run")
 
     # Its tab in the Plot and Table panels shows Main's plots and tables
     view_label = "Main2"

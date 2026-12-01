@@ -14,6 +14,8 @@ import sys
 from math import sin
 from pathlib import Path
 
+import numpy as np
+
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 try:
@@ -31,6 +33,8 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core.nm_settings import TRACE_LINES, TRACE_SYMBOLS, NMSettings
 from pyneuromatic.gui.context_views import (
     DATA_VIEW,
+    SPREAD_KINDS,
+    spread_of,
     ChannelToolBar,
     TablePanel,
     no_view_label as _no_view_label,
@@ -65,6 +69,7 @@ from pyneuromatic.gui.tier_actions import (
     SeriesActions,
 )
 from pyneuromatic.gui.stats_tab import StatsToolTab
+from pyneuromatic.gui.fit_tab import FitToolTab
 from pyneuromatic.gui.spike_tab import SpikeToolTab
 from pyneuromatic.gui.main_tab import MainToolTab
 from pyneuromatic.gui.tool_tab import ToolTabWidget
@@ -82,7 +87,8 @@ APP_NAME = "pyNeuroMatic"
 # The tool tabs, in the tool rail (None: a placeholder; the Browser is a tab
 # of the right-hand panel, Plot | Table | Browser, #537). The app
 # window registers each the same way: see ToolTabWidget and _register_tool_tab.
-TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Spike": SpikeToolTab}
+TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Spike": SpikeToolTab,
+             "Fit": FitToolTab}
 
 
 ICONS = Path(__file__).resolve().parent / "icons"
@@ -537,6 +543,18 @@ class PlotPanel(QtWidgets.QWidget):
         self.measures_action.setToolTip(
             "Show what the chosen tool measures on the trace (e.g. the Stats "
             "window's mean, or its max point)")
+        # The current trace with a band of its spread, as Main2's: ± its
+        # Stdv_ (or Var_) or SEM_ array, if its folder has one (#571)
+        self.spread_actions: dict[str, QtGui.QAction] = {}
+        for kind, label in SPREAD_KINDS.items():
+            action = self.graph_menu.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip(
+                f"Plot the current trace ± its {label[7:]} with a shaded band: "
+                f"the {label[7:]}_ array named after it in its folder (e.g. "
+                f"{label[7:]}_Avg_RecordA for Avg_RecordA)")
+            action.toggled.connect(lambda on, k=kind: self._on_spread_toggled(k, on))
+            self.spread_actions[kind] = action
         self.trace_style_action = self.graph_menu.addAction("Trace Style...")
         self.trace_style_action.setToolTip(
             "Colour, line and symbols of the traces (opens Settings at Plot)")
@@ -1139,6 +1157,7 @@ class PlotPanel(QtWidgets.QWidget):
         self.range_overlay.set_x(self._x_values(current_data) if current_data is not None
                                  and current_data.nparray is not None else None)
         self.range_overlay.redraw()
+        self._draw_spread(current_data, shown)
         self.level_overlay.set_data(shown)  # e.g. a level from its baseline
         self.level_overlay.redraw()
         self.mark_overlay.set_data(shown)  # measured as plotted (transformed)
@@ -1155,6 +1174,47 @@ class PlotPanel(QtWidgets.QWidget):
             self.overlay_status_label.setToolTip("")
         if self._transform_dialog is not None:
             self._transform_dialog.set_status(f"Can't apply to {error}" if error else "")
+
+    def spread_kind(self) -> str | None:
+        """The band chosen: "stdv", "sem" or None."""
+        return next((k for k, a in self.spread_actions.items() if a.isChecked()), None)
+
+    def _on_spread_toggled(self, kind: str, on: bool) -> None:
+        if on:  # one band at a time
+            for other, action in self.spread_actions.items():
+                if other != kind and action.isChecked():
+                    action.blockSignals(True)
+                    action.setChecked(False)
+                    action.blockSignals(False)
+        self._render_current_traces()
+
+    def _draw_spread(self, data, shown) -> None:
+        """The band of the current trace's spread, behind it, if chosen and
+        its folder has one; the menu's items say which it has."""
+        folder = getattr(data, "_parent", None)
+        name = getattr(data, "name", None)
+        spreads = {k: spread_of(folder, name, k) for k in self.spread_actions}
+        for kind, action in self.spread_actions.items():
+            action.setEnabled(spreads[kind] is not None or action.isChecked())
+        self.spread_drawn = None
+        error = spreads.get(self.spread_kind() or "")
+        if error is None or shown is None or shown.nparray is None:
+            return
+        y = np.asarray(shown.nparray, dtype=float)
+        n = min(len(y), len(error))
+        x = np.asarray(self._x_values(shown), dtype=float)[:n]
+        y, error = y[:n], error[:n]
+        clear = pg.mkPen((0, 0, 0, 0))  # no outline: only the band
+        upper = pg.PlotCurveItem(x, y + error, pen=clear)
+        lower = pg.PlotCurveItem(x, y - error, pen=clear)
+        color = _style_color(self._trace_style["plot_trace_color"],
+                             TRACE_STYLE_DEFAULTS["plot_trace_color"])
+        color.setAlpha(70)
+        band = pg.FillBetweenItem(upper, lower, brush=pg.mkBrush(color))
+        for item in (upper, lower, band):
+            item.setZValue(-10)  # behind the traces
+            self.plot_widget.addItem(item)
+        self.spread_drawn = (y - error, y + error)
 
     def set_range_mode(self, mode: str) -> None:
         """The tool ranges and levels: "on" (draggable), "frozen" or "off" (hidden)."""

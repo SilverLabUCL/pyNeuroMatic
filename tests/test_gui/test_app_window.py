@@ -185,7 +185,7 @@ def test_app_window_builds_shell(qtbot, nm):
     assert win.context_panel.currentWidget() is win.plot_widget
     assert win.plot_widget.view_tabs is win.table_panel.view_tabs is win.view_tabs
     assert isinstance(win.browser_widget, FolderBrowserWidget)
-    assert win.tool_rail.tool_names() == ["Main", "Stats", "Spike"]
+    assert win.tool_rail.tool_names() == ["Main", "Stats", "Spike", "Fit"]
     win.show()
     qtbot.waitUntil(lambda: win.workspace_splitter.width() > 0)
     workspace_width, plot_width = win.workspace_splitter.sizes()[1:]

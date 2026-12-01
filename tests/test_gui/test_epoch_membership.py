@@ -137,7 +137,7 @@ def test_graph_menu(app):
     menu = panel.graph_button.menu()
     texts = [a.text() for a in menu.actions() if a.text()]
     assert texts == ["Grid", "Rescale", "Tool Ranges && Levels", "Tool Measures",
-                     "Trace Style...",
+                     "Plot ± Stdv", "Plot ± SEM", "Trace Style...",
                      "Filter && Transform...", "Axes", "Export..."]  # shows "&"
     assert panel.overlay_count.isEnabled() and panel.overlay_count.value() == 0
     panel.overlay_count.setValue(2)

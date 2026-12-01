@@ -40,6 +40,31 @@ def rainbow_color(fraction: float) -> QtGui.QColor:
     return QtGui.QColor.fromHsvF(0.8 * min(max(fraction, 0.0), 1.0), 0.9, 0.85)
 
 
+# A band around a trace: its spread, by the rule Stdv_ (or SEM_) + its name,
+# e.g. Stdv_Avg_RecordA for Main's Avg_RecordA, Stdv_RecordA0 for RecordA0
+SPREAD_KINDS = {"stdv": "Plot ± Stdv", "sem": "Plot ± SEM"}
+
+
+def spread_of(folder: Any, name: str | None, kind: str) -> np.ndarray | None:
+    """Array *name*'s spread in *folder* (#571): ``"stdv"``, its Stdv_
+    array (or the root of its Var_ array); ``"sem"``, its SEM_ array.
+    None if *folder* has none."""
+    data = getattr(folder, "data", None)
+    if data is None or not name:
+        return None
+    if kind == "sem":
+        found = data.get("SEM_" + name)
+        return None if found is None or found.nparray is None else np.asarray(
+            found.nparray, dtype=float)
+    found = data.get("Stdv_" + name)
+    if found is not None and found.nparray is not None:
+        return np.asarray(found.nparray, dtype=float)
+    found = data.get("Var_" + name)
+    if found is not None and found.nparray is not None:
+        return np.sqrt(np.asarray(found.nparray, dtype=float))
+    return None
+
+
 class ChannelToolBar(QtWidgets.QTabBar):
     """Tab bar of channel views followed by tool views.
 
