@@ -290,12 +290,12 @@ def test_average_of_all_channels_in_one_subfolder(app):
     _select(app, all_channels=True, epoch_set="All")
     _run(app, "Average", compute_sem=True)
     folder = app.folder.toolfolders["Main_Record_AB_All_0"]
-    assert list(folder.data.keys()) == ["Avg_RecordA", "SEM_RecordA",
-                                        "Avg_RecordB", "SEM_RecordB"]
+    assert list(folder.data.keys()) == ["Avg_RecordA", "SEM_Avg_RecordA",
+                                        "Avg_RecordB", "SEM_Avg_RecordB"]
     assert np.allclose(folder.data["Avg_RecordB"].nparray, np.arange(4.0) + 110)
     series = folder.dataseries["Avg_Record"]
     assert list(series.channels.keys()) == ["A", "B"]
-    assert "SEM_Record" in folder.dataseries
+    assert "SEM_Avg_Record" in folder.dataseries
     assert folder.notes[0]["note"].startswith("NMMain: Average(")
     tab = app.main
     assert tab.mode_tabs.currentWidget() is tab.main2
@@ -465,14 +465,14 @@ def test_average_with_a_stdv_or_sem_band(app):
     stdv.setChecked(True)
     assert len(bands()) == 1
     group = tab.plot_view.shown.groups[0]
-    var = main2.toolfolder().data["Var_RecordA"].nparray
+    var = main2.toolfolder().data["Var_Avg_RecordA"].nparray
     assert np.allclose(group.errors[0], np.sqrt(var))
     assert tab.plot_view.title_label.text().endswith("Avg_Record ± Stdv")
     sem.setChecked(True)  # one band at a time
     assert not stdv.isChecked()
     assert np.allclose(tab.plot_view.shown.groups[0].errors[0],
-                       main2.toolfolder().data["SEM_RecordA"].nparray)
-    main2.select_array("SEM_RecordA")  # not an average: no band
+                       main2.toolfolder().data["SEM_Avg_RecordA"].nparray)
+    main2.select_array("SEM_Avg_RecordA")  # not an average: no band
     assert not sem.isEnabled() and not stdv.isEnabled()
     _run(app, "Average", compute_var=False, compute_sem=False)  # no band to make
     assert not stdv.isEnabled() and not sem.isEnabled()
@@ -554,7 +554,7 @@ def test_overwrite_shows_this_runs_outputs_not_an_earlier_stdv(app):
     tab.set_config_option("overwrite", True)
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average", compute_stdv=True)
-    assert tab._tool.outputs == ["Avg_RecordA", "Stdv_RecordA"]
+    assert tab._tool.outputs == ["Avg_RecordA", "Stdv_Avg_RecordA"]
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Max")
     assert tab._tool.outputs == ["Max_RecordA"]
@@ -576,7 +576,7 @@ def test_outputs_with_the_mn_prefix(app):
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average", compute_sem=True)
     folder = app.folder.toolfolders["Main_Record_A_All_0"]
-    assert list(folder.data.keys()) == ["MN_Avg_RecordA", "MN_SEM_RecordA"]
+    assert list(folder.data.keys()) == ["MN_Avg_RecordA", "SEM_MN_Avg_RecordA"]
     assert "MN_Avg_Record" in folder.dataseries
     main2 = tab.main2
     assert main2.selected_array() == "MN_Avg_RecordA"

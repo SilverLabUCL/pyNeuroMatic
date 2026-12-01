@@ -43,7 +43,7 @@ def test_menus(app):
     assert _texts(app.edit_menu) == ["Copy", "Paste"]
     assert app.copy_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy)
     assert app.paste_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Paste)
-    assert _texts(app.view_menu) == ["Main", "Stats", "Spike",
+    assert _texts(app.view_menu) == ["Main", "Stats", "Spike", "Fit",
                                      "Plot", "Table", "Browser", "History"]  # #537
     assert app.tool_view_actions["Stats"].shortcut() == QtGui.QKeySequence("Ctrl+2")
 

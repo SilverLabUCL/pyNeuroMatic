@@ -312,20 +312,20 @@ class TestNMMainOpAverage(unittest.TestCase):
     def test_compute_stdv_writes_array(self):
         self.op.compute_stdv = True
         folder = self._run()
-        self.assertIsNotNone(folder.data.get("Stdv_RecordA"))
+        self.assertIsNotNone(folder.data.get("Stdv_Avg_RecordA"))
 
     def test_compute_stdv_values(self):
         # [2,2,2], [4,4,4], [6,6,6] → stdv (ddof=1) = 2.0 at each point
         self.op.compute_stdv = True
         folder = self._run()
-        out = folder.data.get("Stdv_RecordA")
+        out = folder.data.get("Stdv_Avg_RecordA")
         self.assertIsNotNone(out)
         np.testing.assert_array_almost_equal(out.nparray, [2.0, 2.0, 2.0])
 
     def test_compute_var_values(self):
         self.op.compute_var = True
         folder = self._run()
-        out = folder.data.get("Var_RecordA")
+        out = folder.data.get("Var_Avg_RecordA")
         self.assertIsNotNone(out)
         np.testing.assert_array_almost_equal(out.nparray, [4.0, 4.0, 4.0])
 
@@ -333,7 +333,7 @@ class TestNMMainOpAverage(unittest.TestCase):
         import math
         self.op.compute_sem = True
         folder = self._run()
-        out = folder.data.get("SEM_RecordA")
+        out = folder.data.get("SEM_Avg_RecordA")
         self.assertIsNotNone(out)
         # stdv=2.0, n=3, sem=2/sqrt(3)
         expected = 2.0 / math.sqrt(3)
@@ -344,14 +344,14 @@ class TestNMMainOpAverage(unittest.TestCase):
         self.op.compute_var = True
         self.op.compute_sem = True
         folder = self._run()
-        self.assertIsNotNone(folder.data.get("Stdv_RecordA"))
-        self.assertIsNotNone(folder.data.get("Var_RecordA"))
-        self.assertIsNotNone(folder.data.get("SEM_RecordA"))
+        self.assertIsNotNone(folder.data.get("Stdv_Avg_RecordA"))
+        self.assertIsNotNone(folder.data.get("Var_Avg_RecordA"))
+        self.assertIsNotNone(folder.data.get("SEM_Avg_RecordA"))
 
     def test_stdv_note_on_output_array(self):
         self.op.compute_stdv = True
         folder = self._run({"RecordA0": [2.0, 2.0], "RecordA1": [4.0, 4.0], "RecordA2": [6.0, 6.0]})
-        out = folder.data.get("Stdv_RecordA")
+        out = folder.data.get("Stdv_Avg_RecordA")
         self.assertIsNotNone(out)
         self.assertEqual(len(out.notes), 1)
         note = out.notes[0]["note"]
@@ -2675,12 +2675,12 @@ class TestOverwriteAndPrefixAccumulate(unittest.TestCase):
         folder = NMFolder(name="folder0")
         d0 = folder.data.new("RecordA0", nparray=np.array([1.0, 2.0]))
         d1 = folder.data.new("RecordA1", nparray=np.array([3.0, 4.0]))
-        op.run_all([(d0, None), (d1, None)], folder)  # → Avg_RecordA_0, Stdv_RecordA_0
-        op.run_all([(d0, None), (d1, None)], folder)  # → Avg_RecordA_1, Stdv_RecordA_1
+        op.run_all([(d0, None), (d1, None)], folder)  # → Avg_RecordA_0, Stdv_Avg_RecordA_0
+        op.run_all([(d0, None), (d1, None)], folder)  # → Avg_RecordA_1, Stdv_Avg_RecordA_1
         self.assertIsNotNone(folder.data.get("Avg_RecordA_0"))
-        self.assertIsNotNone(folder.data.get("Stdv_RecordA_0"))
+        self.assertIsNotNone(folder.data.get("Stdv_Avg_RecordA_0"))
         self.assertIsNotNone(folder.data.get("Avg_RecordA_1"))
-        self.assertIsNotNone(folder.data.get("Stdv_RecordA_1"))
+        self.assertIsNotNone(folder.data.get("Stdv_Avg_RecordA_1"))
         self.assertIsNone(folder.data.get("Avg_RecordA"))  # bare name never created
 
 
@@ -4330,8 +4330,8 @@ class TestMainFunctionsInSubfolders(unittest.TestCase):
         sub = tool.toolfolder
         self.assertEqual(sub.name, "Main_Record_AB_All_0")
         self.assertEqual(list(sub.data.keys()),
-                         ["Avg_RecordA", "Var_RecordA", "Avg_RecordB", "Var_RecordB"])
-        self.assertEqual(sorted(sub.dataseries.keys()), ["Avg_Record", "Var_Record"])
+                         ["Avg_RecordA", "Var_Avg_RecordA", "Avg_RecordB", "Var_Avg_RecordB"])
+        self.assertEqual(sorted(sub.dataseries.keys()), ["Avg_Record", "Var_Avg_Record"])
         avg = sub.dataseries["Avg_Record"]
         self.assertEqual(list(avg.channels.keys()), ["A", "B"])
         self.assertIs(avg.get_data("B", "E0"), sub.data["Avg_RecordB"])
@@ -4402,7 +4402,7 @@ class TestMainFunctionRangeAndSources(unittest.TestCase):
         tool.op = NMMainOpAverage()
         tool.run_selection(self.series, channel="A", epochs="all")
         self.assertIs(tool.toolfolder, sub)
-        self.assertEqual(sorted(sub.sources), ["Avg_RecordA", "SEM_RecordA"])
+        self.assertEqual(sorted(sub.sources), ["Avg_RecordA", "SEM_Avg_RecordA"])
 
     def test_ignore_nans_from_the_config(self):
         self.assertTrue(self.nm.main.ignore_nans)

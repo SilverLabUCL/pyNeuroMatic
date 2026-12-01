@@ -2220,6 +2220,54 @@ def _extract_xy_window(
     return x, y
 
 
+def _start_values(
+    func_name: str,
+    x: np.ndarray,
+    y: np.ndarray,
+    p0: dict[str, float] | None = None,
+    hold: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """A nonlinear fit's starting values from the windowed *x*, *y*: each
+    parameter's guess (*p0*) or held value (*hold*), else one from the data.
+    The curve fit starts here; Fit1 draws it (#571)."""
+    given = {**(p0 or {}), **(hold or {})}  # held: its value
+    n = len(x)
+    x_span = float(x[-1] - x[0]) if n else 0.0
+    if func_name in ("exp", "exp2"):
+        # Short-window medians at each end, to resist outliers and noise
+        win = max(1, n // 10)
+        y_start = float(np.nanmedian(y[:win]))
+        y_end = float(np.nanmedian(y[-win:]))
+        if func_name == "exp":
+            return {"A": given.get("A", y_start - y_end),
+                    "Tau": given.get("Tau", x_span / 3.0 if x_span > 0 else 1.0),
+                    "Y0": given.get("Y0", y_end)}
+        half_amp = (y_start - y_end) / 2.0
+        return {"A1": given.get("A1", half_amp),
+                "Tau1": given.get("Tau1", x_span / 5.0 if x_span > 0 else 1.0),
+                "A2": given.get("A2", half_amp),
+                "Tau2": given.get("Tau2", x_span / 2.0 if x_span > 0 else 2.0),
+                "Y0": given.get("Y0", y_end)}
+    if func_name == "gauss":
+        i_peak = int(np.argmax(np.abs(y - np.mean(y))))
+        return {"A": given.get("A", float(y[i_peak])),
+                "Mu": given.get("Mu", float(x[i_peak])),
+                "Sigma": given.get("Sigma", x_span / 4.0 if x_span > 0 else 1.0),
+                "Y0": given.get("Y0", float(np.mean(y)))}
+    if func_name == "boltzmann":
+        y_min, y_max = float(np.nanmin(y)), float(np.nanmax(y))
+        Y0 = given.get("Y0", y_min)
+        A = given.get("A", y_max - y_min)
+        half = Y0 + A / 2.0  # x closest to half-maximum
+        X50 = given.get("X50", float(x[int(np.argmin(np.abs(y - half)))]))
+        # Sign of K: positive for rising, negative for falling sigmoid
+        k_mag = x_span / 10.0 if x_span > 0 else 1.0
+        rising = float(np.nanmean(y[n // 2:])) >= float(np.nanmean(y[:n // 2]))
+        return {"A": A, "X50": X50, "K": given.get("K", k_mag if rising else -k_mag),
+                "Y0": Y0}
+    raise ValueError("no starting values for %r (a linear fit needs none)" % func_name)
+
+
 def _r2(y: np.ndarray, y_fit: np.ndarray) -> float:
     """Coefficient of determination R²."""
     ss_res = float(np.sum((y - y_fit) ** 2))
@@ -2571,15 +2619,8 @@ def fit_exp(
             "fit_exp: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
-    # Use short-window medians at each end to resist outliers/noise
-    _win = max(1, n // 10)
-    _y_start = float(np.nanmedian(y[:_win]))
-    _y_end   = float(np.nanmedian(y[-_win:]))
-    A0  = p0_dict.get("A",  _y_start - _y_end)
-    x_span = float(x[-1] - x[0])
-    B0  = p0_dict.get("Tau",  x_span / 3.0 if x_span > 0 else 1.0)
-    Y0_0 = p0_dict.get("Y0", _y_end)
+    start = _start_values("exp", x, y, p0, hold)
+    A0, B0, Y0_0 = start["A"], start["Tau"], start["Y0"]
 
     def _model(xv: np.ndarray, A: float, B: float, Y0: float) -> np.ndarray:
         return A * np.exp(-(xv - x_origin) / B) + Y0
@@ -2666,13 +2707,8 @@ def fit_gauss(
             "fit_gauss: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
-    i_peak = int(np.argmax(np.abs(y - np.mean(y))))
-    A0     = p0_dict.get("A",     float(y[i_peak]))
-    mu0    = p0_dict.get("Mu",    float(x[i_peak]))
-    x_span = float(x[-1] - x[0])
-    sigma0 = p0_dict.get("Sigma", x_span / 4.0 if x_span > 0 else 1.0)
-    Y0_0   = p0_dict.get("Y0",   float(np.mean(y)))
+    start = _start_values("gauss", x, y, p0, hold)
+    A0, mu0, sigma0, Y0_0 = start["A"], start["Mu"], start["Sigma"], start["Y0"]
 
     def _model(xv: np.ndarray, A: float, mu: float, sg: float, Y0: float) -> np.ndarray:
         return A * np.exp(-0.5 * ((xv - mu) / sg) ** 2) + Y0
@@ -2778,17 +2814,9 @@ def fit_exp2(
             "fit_exp2: sigma length (%d) != windowed data length (%d)" % (len(sigma), n)
         )
 
-    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
-    _win = max(1, n // 10)
-    _y_start = float(np.nanmedian(y[:_win]))
-    _y_end   = float(np.nanmedian(y[-_win:]))
-    _half_amp = (_y_start - _y_end) / 2.0
-    x_span = float(x[-1] - x[0])
-    A1_0   = p0_dict.get("A1",   _half_amp)
-    Tau1_0 = p0_dict.get("Tau1", x_span / 5.0 if x_span > 0 else 1.0)
-    A2_0   = p0_dict.get("A2",   _half_amp)
-    Tau2_0 = p0_dict.get("Tau2", x_span / 2.0 if x_span > 0 else 2.0)
-    Y0_0   = p0_dict.get("Y0",   _y_end)
+    start = _start_values("exp2", x, y, p0, hold)
+    A1_0, Tau1_0, A2_0, Tau2_0, Y0_0 = (
+        start["A1"], start["Tau1"], start["A2"], start["Tau2"], start["Y0"])
 
     def _model(xv, A1, B1, A2, B2, Y0):
         return A1 * np.exp(-(xv - x_origin) / B1) + A2 * np.exp(-(xv - x_origin) / B2) + Y0
@@ -2901,19 +2929,8 @@ def fit_boltzmann(
             % (len(sigma), n)
         )
 
-    p0_dict = {**(p0 or {}), **(hold or {})}  # held: its value
-    y_min = float(np.nanmin(y))
-    y_max = float(np.nanmax(y))
-    x_span = float(x[-1] - x[0])
-    Y0_0  = p0_dict.get("Y0",  y_min)
-    A0    = p0_dict.get("A",   y_max - y_min)
-    # x closest to half-maximum
-    half  = Y0_0 + A0 / 2.0
-    X50_0 = p0_dict.get("X50", float(x[int(np.argmin(np.abs(y - half)))]))
-    # Sign of K: positive for rising, negative for falling sigmoid
-    _K_mag = x_span / 10.0 if x_span > 0 else 1.0
-    _rising = float(np.nanmean(y[n // 2:])) >= float(np.nanmean(y[:n // 2]))
-    K0    = p0_dict.get("K",   _K_mag if _rising else -_K_mag)
+    start = _start_values("boltzmann", x, y, p0, hold)
+    A0, X50_0, K0, Y0_0 = start["A"], start["X50"], start["K"], start["Y0"]
 
     def _model(xv, A, X50, K, Y0):
         return A / (1.0 + np.exp(-(xv - X50) / K)) + Y0

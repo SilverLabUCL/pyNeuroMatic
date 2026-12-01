@@ -265,7 +265,6 @@ class NMToolSpike(NMTool):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError(nmu.type_error_str(value, "ylevel", "float"))
         self.__ylevel = float(value)
-        nmh.history("set ylevel=%g" % self.__ylevel, quiet=quiet)
         nmch.add_nm_command("%s.ylevel = %r" % (self._name, self.__ylevel))
 
     @property
@@ -293,7 +292,6 @@ class NMToolSpike(NMTool):
                 % (sorted(_VALID_FUNC_NAMES), value)
             )
         self.__func_name = value
-        nmh.history("set func_name=%r" % self.__func_name, quiet=quiet)
         nmch.add_nm_command("%s.func_name = %r" % (self._name, self.__func_name))
 
     @property
@@ -315,7 +313,6 @@ class NMToolSpike(NMTool):
             raise ValueError("results_format must be one of %s, got %r"
                              % (list(RESULTS_FORMATS), value))
         self.__results_format = value
-        nmh.history("set results_format=%r" % value, quiet=quiet)
         nmch.add_nm_command("%s.results_format = %r" % (self._name, value))
 
     @property

@@ -1,0 +1,774 @@
+"""Fit1: the Fit tool's tab (#571), backed by NMToolFit (#570).
+
+Fit1 sets a fit up and runs it over the strip's selection, as Stats1 and
+Spike1 do: a function (its equation shown), an X range (draggable on the
+Plot), and a row per parameter with its Guess and Hold. Fit this trace fits
+the trace shown (an epoch, or a Data Set's array) and saves nothing: its
+curve is drawn over the trace and its values fill the table's Fit column;
+Use as guesses copies them to Guess.
+Run saves FT_ arrays in a Fit subfolder; while stepping, each trace's
+fitted curve is drawn. Fit2 (the saved results) is #572.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.plot_marks import PlotMark
+from pyneuromatic.gui.plot_ranges import PlotRange
+from pyneuromatic.gui.tool_run import SelectionRunTab
+from pyneuromatic.gui.tool_tab import fit_number_edit
+from pyneuromatic.tools.nm_tool_fit import NMToolFit, fit_params
+
+# The function menu: (shown, the tool's func_name; "poly": polyN, N beside
+# it); first "Choose…", as Main1's and Stats1's
+FIT_FUNCTIONS = (("Choose…", None), ("Line", "line"), ("Poly N", "poly"),
+                 ("Exp", "exp"), ("Exp2", "exp2"), ("Gauss", "gauss"),
+                 ("Boltzmann", "boltzmann"))
+POLY_DEGREES = (2, 9)  # Poly N's N: the tool's poly2 to poly9
+CHOOSE_TEXT = "Choose function: Line, Poly N, Exp… "
+
+_SUPERSCRIPTS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def equation(func_name: str) -> str:
+    """*func_name*'s equation, as shown under the menu, e.g.
+    ``y = A·exp(−(x−X0)/Tau) + Y0``."""
+    if func_name == "line":
+        return "y = M·x + B"
+    if func_name.startswith("poly"):
+        degree = int(func_name[4:])
+        terms = ["C0", "C1·x"] + [f"C{k}·x{str(k).translate(_SUPERSCRIPTS)}"
+                                  for k in range(2, degree + 1)]
+        return "y = " + " + ".join(terms)
+    return {
+        "exp": "y = A·exp(−(x−X0)/Tau) + Y0",
+        "exp2": "y = A1·exp(−(x−X0)/Tau1) + A2·exp(−(x−X0)/Tau2) + Y0",
+        "gauss": "y = A·exp(−((x−Mu)/Sigma)²/2) + Y0",
+        "boltzmann": "y = A/(1 + exp(−(x−X50)/K)) + Y0",
+    }[func_name]
+
+
+class FitToolTab(SelectionRunTab):
+    """Fit1: set up a curve fit, try it on the trace shown, and run it."""
+
+    NAME, GUESS, HOLD, FIT, ERROR = range(5)  # the parameter table's columns
+    RANGE_COLOR = "#2563eb"  # as Main1's, Stats1's and Spike1's
+    CURVE_COLOR = "#dc2626"  # what it finds in red, as Stats' and Spike's marks
+    RUN_TIP = ("Fit the function to each selected trace and save the results "
+               "in a Fit subfolder: FT_ arrays (a row per trace) and Fit_ "
+               "curves. Esc or Progress Cancel stops the run")
+    GUESS_COLOR = "#7c3aed"  # where it starts: purple, apart from the fit's red
+    NONLINEAR = ("exp", "exp2", "gauss", "boltzmann")  # fits that start from guesses
+
+    def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__("Fit", manager, parent)
+        tool = manager.fit  # nm.fit (#570)
+        if not isinstance(tool, NMToolFit):
+            raise TypeError("manager Fit tool must be an NMToolFit instance")
+        self._tool = tool
+        self._trace = None  # the trace the Plot shows (set_trace)
+        # Each function's guesses and holds, kept while switching functions
+        self._guesses: dict[str, dict[str, str]] = {}
+        self._holds: dict[str, set[str]] = {}
+        # Fits to draw: Fit this trace's and the last run's, by array name
+        self._preview: dict[str, dict] = {}
+        self._run_fits: dict[str, tuple[Any, dict | None]] = {}
+        self._failed: dict[str, str] = {}  # Fit this trace's failures: why
+        self._auto: tuple[Any, dict | None] | None = None  # Auto fit's last
+        self._shown_fit: dict | None = None  # the fit in the Fit column
+        self._last_run_names: list | None = None  # the run before this one's
+        self._loading = False
+        # "Choose…" until a function is chosen (or set by a command)
+        self._chosen = False
+        self._initial_func = tool.func_name
+
+        self.mode_tabs = QtWidgets.QTabWidget(self)
+        self.mode_tabs.setObjectName("fitModeTabs")
+        self.use_tabs_for_parameters(self.mode_tabs)  # no box around them (#539)
+        self.fit1_page = QtWidgets.QWidget(self.mode_tabs)
+        self.mode_tabs.addTab(self.fit1_page, "Fit1")
+        self.fit2_page = QtWidgets.QLabel(
+            "Fit runs are saved in the folder's Fit_ subfolders (see the "
+            "browser). Fit2 will show their FT_ arrays here.", self.mode_tabs)
+        self.fit2_page.setWordWrap(True)
+        self.fit2_page.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+        self.fit2_page.setMargin(8)
+        self.mode_tabs.addTab(self.fit2_page, "Fit2")
+        layout = QtWidgets.QVBoxLayout(self.fit1_page)
+        layout.setContentsMargins(6, 8, 6, 8)  # as Stats1's (#537)
+
+        # The function, and its equation under it
+        function_row = QtWidgets.QHBoxLayout()
+        function_row.addWidget(QtWidgets.QLabel("Function", self))
+        self.function_combo = QtWidgets.QComboBox(self)
+        self.function_combo.setObjectName("fitFunction")
+        for shown, func_name in FIT_FUNCTIONS:
+            self.function_combo.addItem(shown, func_name)
+        self.function_combo.setToolTip("Choose a fit function: Line, Poly N, Exp…")
+        function_row.addWidget(self.function_combo)
+        # Poly N: its degree, N
+        self.degree_label = QtWidgets.QLabel("N", self)
+        self.degree_label.setToolTip("Polynomial degree: the highest power of x")
+        function_row.addWidget(self.degree_label)
+        self.degree_spin = QtWidgets.QSpinBox(self)
+        self.degree_spin.setObjectName("fitDegree")
+        self.degree_spin.setRange(*POLY_DEGREES)
+        self.degree_spin.setValue(POLY_DEGREES[0])
+        self.degree_spin.setToolTip("Polynomial degree: the highest power of x")
+        function_row.addWidget(self.degree_spin)
+        self.reset_button = QtWidgets.QPushButton("Reset", self)
+        self.reset_button.setToolTip(
+            "Reset function parameters to default values: clear X begin, X end, Guess, Hold, X0")
+        self.reset_button.clicked.connect(self.reset_function)
+        function_row.addWidget(self.reset_button)
+        # Weighting: each array's standard deviations, by a prefix
+        function_row.addSpacing(8)
+        weights_tip = (
+            "Weighted fits: prefix of each trace's standard deviations, "
+            "e.g. Stdv_ for Stdv_RecordA0, Stdv_RecordA1…"
+            "or Stdv_Avg_RecordA (Main's subfolder). "
+            "Points with smaller deviations count more. "
+            "Blank: unweighted")
+        weights_label = QtWidgets.QLabel("Weights", self)
+        weights_label.setToolTip(weights_tip)
+        function_row.addWidget(weights_label)
+        self.weights_edit = QtWidgets.QLineEdit(self)
+        self.weights_edit.setPlaceholderText("none")
+        self.weights_edit.setToolTip(weights_tip)
+        fit_number_edit(self.weights_edit, "Stdv_xx")
+        function_row.addWidget(self.weights_edit)
+        function_row.addStretch(1)
+        layout.addLayout(function_row)
+        self.equation_label = QtWidgets.QLabel("", self)
+        self.equation_label.setWordWrap(True)
+        self.equation_label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.equation_label)
+        layout.addSpacing(6)  # midway between Function and X begin
+
+        # The X range fitted, as Spike1's (drag its edges on the Plot)
+        x_row = QtWidgets.QHBoxLayout()
+        self.xbgn_edit = QtWidgets.QLineEdit(self)
+        self.xbgn_edit.setPlaceholderText("-inf")
+        fit_number_edit(self.xbgn_edit)
+        x_row.addWidget(QtWidgets.QLabel("X begin", self))
+        x_row.addWidget(self.xbgn_edit)
+        self.xend_edit = QtWidgets.QLineEdit(self)
+        self.xend_edit.setPlaceholderText("inf")
+        fit_number_edit(self.xend_edit)
+        x_row.addWidget(QtWidgets.QLabel("X end", self))
+        x_row.addWidget(self.xend_edit)
+        x_row.addStretch(1)
+        layout.addLayout(x_row)
+
+        # Exp, Exp2: X0, set rather than fitted
+        self.x0_row = QtWidgets.QWidget(self)
+        x0_layout = QtWidgets.QHBoxLayout(self.x0_row)
+        x0_layout.setContentsMargins(0, 0, 0, 0)
+        x0_layout.addWidget(QtWidgets.QLabel("X0", self.x0_row))
+        self.x0_edit = QtWidgets.QLineEdit(self.x0_row)
+        self.x0_edit.setPlaceholderText("X begin")
+        self.x0_edit.setToolTip(
+            "Exp x origin, a fixed value rather than fitted "
+            "(blank: use X begin as X0); "
+            "Tau is measured relative to X0")
+        fit_number_edit(self.x0_edit)
+        x0_layout.addWidget(self.x0_edit)
+        x0_layout.addStretch(1)
+        layout.addWidget(self.x0_row)
+
+        # A row per parameter: its Guess and Hold, and the fit's value
+        self.param_table = QtWidgets.QTableWidget(0, 5, self)
+        self.param_table.setObjectName("fitParameters")
+        self.param_table.setHorizontalHeaderLabels(["Coef", "Guess", "Hold", "Fit", "±"])
+        self.param_table.verticalHeader().hide()
+        header = self.param_table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(self.FIT, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.ERROR, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.param_table.setToolTip(
+            "Guess: initial guess for the coefficient (blank: estimated from the data). "
+            "Hold: fixed at its Guess, not fitted. Fit ± standard error. "
+            "Select cells and copy (Ctrl/Cmd+C) or right-click")
+        # Cells are selected and copied, e.g. into a spreadsheet
+        self.param_table.setSelectionMode(
+            QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        copy_action = QtGui.QAction("Copy", self.param_table)
+        copy_action.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
+        copy_action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        copy_action.triggered.connect(self.copy_selected)
+        copy_all_action = QtGui.QAction("Copy Table", self.param_table)
+        copy_all_action.triggered.connect(self.copy_table)
+        self.param_table.addActions([copy_action, copy_all_action])
+        self.param_table.setContextMenuPolicy(
+            QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
+        layout.addWidget(self.param_table, stretch=1)
+
+        # Fit this trace (saves nothing), and its values as the guesses
+        try_row = QtWidgets.QHBoxLayout()
+        self.fit_trace_button = QtWidgets.QPushButton("Fit this trace", self)
+        self.fit_trace_button.setToolTip(
+            "Fit this trace: results appear in Plot and "
+            "Fit1 table (nothing is saved)")
+        try_row.addWidget(self.fit_trace_button)
+        self.use_guesses_button = QtWidgets.QPushButton("Use as guesses", self)
+        self.use_guesses_button.setToolTip("Copy Fit results column into Guess column")
+        self.use_guesses_button.setEnabled(False)
+        try_row.addWidget(self.use_guesses_button)
+        # Settings › Fit's "Auto fit when changing traces", here too
+        self.auto_fit_box = QtWidgets.QCheckBox("Auto fit", self)
+        self.auto_fit_box.setToolTip(
+            "Fit each trace as it's plotted (e.g. stepping with < >)")
+        try_row.addWidget(self.auto_fit_box)
+        # The curve the guesses make: where a nonlinear fit starts
+        self.show_guess_box = QtWidgets.QCheckBox("Show guess", self)
+        self.show_guess_box.setToolTip(
+            "Draw the curve using Guess values (dashed purple).")
+        try_row.addWidget(self.show_guess_box)
+        try_row.addStretch(1)
+        layout.addLayout(try_row)
+        self.fit_info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: R² = 0.998, 200 points"
+        self.fit_info_label.setWordWrap(True)
+        self.fit_info_label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.fit_info_label)
+
+        self.results_group.hide()  # its values are in the table
+
+        self.function_combo.currentIndexChanged.connect(self._on_function_changed)
+        self.degree_spin.valueChanged.connect(self._on_function_changed)
+        for edit in (self.xbgn_edit, self.xend_edit, self.x0_edit, self.weights_edit):
+            edit.editingFinished.connect(self._save_controls)
+        self.param_table.itemChanged.connect(self._on_param_edited)
+        self.fit_trace_button.clicked.connect(self.fit_this_trace)
+        self.use_guesses_button.clicked.connect(self.use_as_guesses)
+        self.show_guess_box.toggled.connect(lambda _on: self.marks_changed.emit())
+        self.auto_fit_box.toggled.connect(
+            lambda on: self.set_config_option("auto_fit", bool(on)))
+        self.run_finished.connect(self._on_run_finished)
+        self.mode_tabs.currentChanged.connect(self._on_mode_tab_changed)
+        self._load_controls()
+
+    @property
+    def fit_tool(self) -> NMToolFit:
+        return self._tool
+
+    # --- the controls and the tool ------------------------------------------
+
+    def func_name(self) -> str | None:
+        """The tool's func_name as chosen, e.g. "exp", "poly3"; None for
+        "Choose…"."""
+        func = self.function_combo.currentData()
+        return f"poly{self.degree_spin.value()}" if func == "poly" else func
+
+    @staticmethod
+    def _format_bound(value: float) -> str:
+        if value == -math.inf:
+            return "-inf"
+        if value == math.inf:
+            return "inf"
+        return f"{value:.10g}"
+
+    def _load_controls(self) -> None:
+        """The controls show the tool's settings (without saving them)."""
+        tool = self._tool
+        self._loading = True
+        func = tool.func_name
+        self._guesses[func] = {k: f"{v:.10g}" for k, v in (tool.p0 or {}).items()}
+        for name, value in (tool.hold or {}).items():
+            self._guesses[func][name] = f"{value:.10g}"
+        self._holds[func] = set(tool.hold or {})
+        if func.startswith("poly"):
+            self.degree_spin.setValue(int(func[4:]))
+        # "Choose…" at first, unless a command has set the function since
+        self._chosen = self._chosen or func != self._initial_func
+        shown = ("poly" if func.startswith("poly") else func) if self._chosen else None
+        self.function_combo.setCurrentIndex(self.function_combo.findData(shown))
+        self.auto_fit_box.blockSignals(True)
+        self.auto_fit_box.setChecked(tool.auto_fit)
+        self.auto_fit_box.blockSignals(False)
+        self.xbgn_edit.setText(self._format_bound(tool.xbgn))
+        self.xend_edit.setText(self._format_bound(tool.xend))
+        self.weights_edit.setText(tool.weights_prefix)
+        x0 = tool.x_origin
+        self.x0_edit.setText("" if x0 == self._default_x0(tool.xbgn) else f"{x0:.10g}")
+        self._show_function()
+        self._loading = False
+        self._emit_changed()
+
+    def _show_function(self) -> None:
+        """The equation, X0 (Exp, Exp2) and a row per parameter."""
+        func = self.func_name()
+        self.equation_label.setText(equation(func) if func else CHOOSE_TEXT)
+        self.x0_row.setVisible(func in ("exp", "exp2"))
+        poly = bool(func) and func.startswith("poly")
+        self.degree_label.setVisible(poly)
+        self.degree_spin.setVisible(poly)
+        self.reset_button.setEnabled(func is not None)
+        self.show_guess_box.setEnabled(func in self.NONLINEAR)
+        guesses = self._guesses.get(func, {})
+        holds = self._holds.get(func, set())
+        table = self.param_table
+        table.blockSignals(True)
+        table.setRowCount(0)
+        for row, name in enumerate(fit_params(func) if func else ()):
+            table.insertRow(row)
+            shown = (QtCore.Qt.ItemFlag.ItemIsEnabled  # selected and copied, not typed
+                     | QtCore.Qt.ItemFlag.ItemIsSelectable)
+            item = QtWidgets.QTableWidgetItem(name)
+            item.setFlags(shown)
+            table.setItem(row, self.NAME, item)
+            table.setItem(row, self.GUESS, QtWidgets.QTableWidgetItem(guesses.get(name, "")))
+            hold = QtWidgets.QTableWidgetItem("")
+            hold.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled
+                          | QtCore.Qt.ItemFlag.ItemIsUserCheckable
+                          | QtCore.Qt.ItemFlag.ItemIsSelectable)
+            hold.setCheckState(QtCore.Qt.CheckState.Checked if name in holds
+                               else QtCore.Qt.CheckState.Unchecked)
+            table.setItem(row, self.HOLD, hold)
+            for column in (self.FIT, self.ERROR):
+                value = QtWidgets.QTableWidgetItem("")
+                value.setFlags(shown)
+                table.setItem(row, column, value)
+        table.blockSignals(False)
+        self._show_fit_values()
+
+    def _table_values(self) -> tuple[dict[str, str], set[str]]:
+        """Each parameter's Guess as typed, and the held ones."""
+        guesses, holds = {}, set()
+        for row in range(self.param_table.rowCount()):
+            name = self.param_table.item(row, self.NAME).text()
+            text = self.param_table.item(row, self.GUESS).text().strip()
+            if text:
+                guesses[name] = text
+            if self.param_table.item(row, self.HOLD).checkState() == QtCore.Qt.CheckState.Checked:
+                holds.add(name)
+        return guesses, holds
+
+    @staticmethod
+    def _default_x0(xbgn: float) -> float:
+        return xbgn if math.isfinite(xbgn) else 0.0
+
+    def _read_controls(self) -> dict[str, Any]:
+        """The tool's settings as typed; raises ValueError (e.g. Hold with no
+        Guess)."""
+        try:
+            xbgn = float(self.xbgn_edit.text().strip() or "-inf")
+            xend = float(self.xend_edit.text().strip() or "inf")
+        except ValueError as error:
+            raise ValueError(f"X bounds must be numbers: {error}") from None
+        if xbgn >= xend:
+            raise ValueError("X begin must be less than X end")
+        func = self.func_name()
+        if func is None:  # "Choose…": the X range and weights only
+            return {"xbgn": xbgn, "xend": xend,
+                    "weights_prefix": self.weights_edit.text().strip()}
+        typed, holds = self._table_values()
+        guesses = {}
+        for name, text in typed.items():
+            try:
+                guesses[name] = float(text)
+            except ValueError:
+                raise ValueError(f"{name}'s guess must be a number, not {text!r}") from None
+            if not math.isfinite(guesses[name]):
+                raise ValueError(f"{name}'s guess must be a number")
+        missing = [name for name in fit_params(func) if name in holds and name not in guesses]
+        if missing:
+            raise ValueError(f"Hold {', '.join(missing)}: enter the value to hold "
+                             f"{'it' if len(missing) == 1 else 'them'} at (Guess)")
+        if holds and all(name in holds for name in fit_params(func)):
+            raise ValueError("Every parameter is held: there's nothing to fit")
+        x0_text = self.x0_edit.text().strip()
+        try:
+            x0 = float(x0_text) if x0_text else self._default_x0(xbgn)
+        except ValueError:
+            raise ValueError(f"X0 must be a number, not {x0_text!r}") from None
+        return {
+            "func_name": func, "xbgn": xbgn, "xend": xend,
+            "p0": {k: v for k, v in guesses.items() if k not in holds} or None,
+            "hold": {k: guesses[k] for k in fit_params(func) if k in holds} or None,
+            "x_origin": x0, "weights_prefix": self.weights_edit.text().strip(),
+        }
+
+    def _save_controls(self, *_args) -> bool:
+        """Save what's typed in the tool: one command for each value changed.
+        False (with a warning) if a value isn't valid."""
+        if self._loading:
+            return True
+        try:
+            values = self._read_controls()
+        except ValueError as error:
+            self.show_warning(str(error))
+            return False
+        tool = self._tool
+        changed = False
+        for key, value in values.items():
+            if getattr(tool, key) != value:
+                setattr(tool, key, value)
+                changed = True
+        if changed:  # the fits drawn were made with other settings
+            self._forget_fits()
+        self.set_status("Ready")
+        self._emit_changed()
+        return True
+
+    def _forget_fits(self) -> None:
+        self._preview.clear()
+        self._run_fits.clear()
+        self._failed.clear()
+        self._auto = None
+
+    def _emit_changed(self) -> None:
+        self.ranges_changed.emit()
+        self.marks_changed.emit()
+        self._show_fit_values()
+
+    def _on_function_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        # The last function's guesses and holds are kept, for coming back
+        if self._chosen:
+            guesses, holds = self._table_values()
+            previous = self._tool.func_name
+            self._guesses[previous], self._holds[previous] = guesses, holds
+        first_choice = not self._chosen and self.func_name() is not None
+        self._chosen = self._chosen or first_choice
+        self._show_function()
+        if self._save_controls() and first_choice and self._tool.func_name == self.func_name():
+            # The first choice after "Choose…" is a command even when it's the
+            # tool's default (Line), which saving skips as unchanged
+            self._tool.func_name = self.func_name()
+
+    def reset_function(self) -> None:
+        """Reset: the function's parameters back to their defaults (X range
+        -inf to inf, no guesses, none held, X0 at X begin), as Main1's and
+        Stats1's; the weights stay."""
+        func = self.func_name()
+        if func is None:
+            return
+        self._guesses[func], self._holds[func] = {}, set()
+        self._loading = True
+        self.xbgn_edit.setText(self._format_bound(-math.inf))
+        self.xend_edit.setText(self._format_bound(math.inf))
+        self.x0_edit.clear()
+        self._loading = False
+        self._show_function()
+        self._save_controls()
+
+    def _on_param_edited(self, item: QtWidgets.QTableWidgetItem) -> None:
+        if item.column() in (self.GUESS, self.HOLD):
+            self._save_controls()
+
+    def refresh(self) -> None:
+        self._auto = None  # the data may have changed
+        self._load_controls()  # e.g. set by a command
+
+    # --- the fits shown: Fit this trace, the last run's, or Auto fit ----------
+
+    def set_trace(self, data) -> None:
+        self._trace = data
+        self._show_fit_values()
+
+    def fit_of(self, data) -> dict | None:
+        """The fit to show for *data* (the trace shown): the run's (while
+        running too), Fit this trace's, or, with Auto fit, a new one."""
+        if data is None or data.nparray is None or self.func_name() is None:
+            return None
+        name = data.name
+        tool = self._tool
+        # As it's fitted; not the last run's, still in the tool until this
+        # one starts (e.g. Gauss's, read as Line's: KeyError 'slope')
+        if (self.running and tool._epoch_names is not self._last_run_names
+                and name in tool._epoch_names):
+            index = len(tool._epoch_names) - 1 - tool._epoch_names[::-1].index(name)
+            return tool._fit_results[index]
+        if name in self._run_fits:
+            return self._run_fits[name][1]
+        if name in self._preview:
+            return self._preview[name]
+        if tool.auto_fit:  # once per trace (the Plot and the table both ask)
+            if self._auto is None or self._auto[0] is not data:
+                try:
+                    result = self._fit(data)
+                except (ValueError, RuntimeError, np.linalg.LinAlgError):
+                    result = None
+                self._auto = (data, result)
+            return self._auto[1]
+        return None
+
+    def _fit(self, data) -> dict:
+        """A fit of *data* with the tool's settings, saving nothing."""
+        weights = self._tool.weights_for(data, self.selection.get("folder"))
+        return self._tool.fit_data(data, weights)
+
+    def fit_this_trace(self) -> dict | None:
+        """Fit the trace shown: its curve on the Plot and its values in the
+        table (nothing saved). None (and why) if it can't."""
+        data = self._trace
+        if self.func_name() is None:
+            self.show_warning("Choose a function to fit")
+            return None
+        if data is None or data.nparray is None:
+            self.show_warning("No trace shown to fit")
+            return None
+        if not self._save_controls():
+            return None
+        try:
+            result = self._fit(data)
+        except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
+            self._preview.pop(data.name, None)
+            self._failed[data.name] = str(error)
+            self.marks_changed.emit()
+            self._show_fit_values()
+            return None
+        if not result.get("converged", True):
+            self._preview.pop(data.name, None)
+            self._failed[data.name] = "it didn't converge: try other guesses"
+            self.marks_changed.emit()
+            self._show_fit_values()
+            return None
+        self._failed.pop(data.name, None)
+        self._preview[data.name] = result
+        self._run_fits.pop(data.name, None)  # this one's newer
+        self.marks_changed.emit()
+        self._show_fit_values()
+        return result
+
+    def use_as_guesses(self) -> None:
+        """The Fit column's values become the guesses (held ones keep theirs)."""
+        fit = self._shown_fit
+        if fit is None:
+            return
+        values = self._fit_values(fit)
+        table = self.param_table
+        table.blockSignals(True)
+        for row in range(table.rowCount()):
+            name = table.item(row, self.NAME).text()
+            held = table.item(row, self.HOLD).checkState() == QtCore.Qt.CheckState.Checked
+            if name in values and not held and math.isfinite(values[name][0]):
+                table.item(row, self.GUESS).setText(f"{values[name][0]:.6g}")
+        table.blockSignals(False)
+        self._save_controls()
+
+    def _fit_values(self, result: dict) -> dict[str, tuple[float, float]]:
+        from pyneuromatic.tools.nm_tool_fit import _result_values
+        return _result_values(self._tool.func_name, result)
+
+    def _show_fit_values(self) -> None:
+        """The Fit column and R² for the trace shown (blank: no fit)."""
+        data = self._trace
+        fit = self.fit_of(data) if data is not None else None
+        if fit is not None and not fit.get("converged", True):
+            fit = None
+        self._shown_fit = fit
+        values = self._fit_values(fit) if fit is not None else {}
+        held = set(self._tool.hold or {})
+        table = self.param_table
+        table.blockSignals(True)
+        for row in range(table.rowCount()):
+            name = table.item(row, self.NAME).text()
+            fit_text = error_text = ""
+            fit_full = error_full = None  # what Copy copies: every digit
+            if name in values:
+                value, error = values[name]
+                fit_text, fit_full = f"{value:.6g}", repr(float(value))
+                if name in held:
+                    error_text = "held"
+                elif math.isfinite(error):
+                    error_text, error_full = f"{error:.3g}", repr(float(error))
+            for column, text, full in ((self.FIT, fit_text, fit_full),
+                                       (self.ERROR, error_text, error_full)):
+                item = table.item(row, column)
+                item.setText(text)
+                item.setData(QtCore.Qt.ItemDataRole.UserRole, full)
+        table.blockSignals(False)
+        self.use_guesses_button.setEnabled(fit is not None)
+        if fit is not None and data is not None:
+            points = fit.get("n")
+            self.fit_info_label.setText(
+                f"{data.name}: R² = {fit['r2']:.6g}"
+                + (f", {points} points" if points is not None else ""))
+        elif data is not None and data.name in self._failed:
+            self.fit_info_label.setText(
+                f"{data.name}: the fit failed ({self._failed[data.name]})")
+        else:
+            self.fit_info_label.setText("")
+
+    def _cell_text(self, row: int, column: int) -> str:
+        item = self.param_table.item(row, column)
+        if item is None:
+            return ""
+        if column == self.HOLD:
+            return "held" if item.checkState() == QtCore.Qt.CheckState.Checked else ""
+        full = item.data(QtCore.Qt.ItemDataRole.UserRole)  # Fit, ±: full precision
+        return full if full is not None else item.text()
+
+    def copy_selected(self) -> str:
+        """The selected cells to the clipboard, tab-separated (a line per
+        row, a tab between columns: a spreadsheet's paste)."""
+        cells = sorted((i.row(), i.column()) for i in self.param_table.selectedIndexes())
+        if not cells:
+            return ""
+        rows = sorted({r for r, _c in cells})
+        columns = sorted({c for _r, c in cells})
+        chosen = set(cells)
+        text = "\n".join("\t".join(self._cell_text(r, c) if (r, c) in chosen else ""
+                                    for c in columns) for r in rows)
+        QtWidgets.QApplication.clipboard().setText(text)
+        return text
+
+    def copy_table(self) -> str:
+        """The whole table, with its headers, to the clipboard."""
+        table = self.param_table
+        lines = ["\t".join(table.horizontalHeaderItem(c).text()
+                           for c in range(table.columnCount()))]
+        lines += ["\t".join(self._cell_text(r, c) for c in range(table.columnCount()))
+                  for r in range(table.rowCount())]
+        text = "\n".join(lines)
+        QtWidgets.QApplication.clipboard().setText(text)
+        return text
+
+    # --- the Plot: X range and the fitted curve ---------------------------------
+
+    def plot_ranges(self) -> list[PlotRange]:
+        return [PlotRange("range", "Fit X range", self._tool.xbgn, self._tool.xend,
+                          self.RANGE_COLOR)]
+
+    def set_plot_range(self, key: str, xbgn: float, xend: float, final: bool) -> None:
+        """A dragged range: X begin / X end follow, saved when released."""
+        self.xbgn_edit.setText(self._format_bound(xbgn))
+        self.xend_edit.setText(self._format_bound(xend))
+        if final:
+            self._save_controls()
+
+    def plot_marks(self, data) -> list[PlotMark]:
+        """The fitted curve of the trace shown, if it has one, and with Show
+        guess, the curve the guesses make (dashed)."""
+        marks = []
+        guess = self._guess_mark(data)
+        if guess is not None:
+            marks.append(guess)
+        fit = self.fit_of(data)
+        if fit is None or not fit.get("converged", True):
+            return marks
+        x, y = self._tool.fit_curve(data, fit)
+        if len(x) == 0:
+            return marks
+        marks.append(PlotMark("line", [float(v) for v in x], [float(v) for v in y],
+                              self.CURVE_COLOR, label="fit"))
+        return marks
+
+    def _guess_mark(self, data) -> PlotMark | None:
+        if (not self.show_guess_box.isChecked() or data is None
+                or self.func_name() not in self.NONLINEAR):
+            return None
+        try:
+            x, y = self._tool.guess_curve(data)
+        except (ValueError, FloatingPointError):
+            return None
+        return PlotMark("line", [float(v) for v in x], [float(v) for v in y],
+                        self.GUESS_COLOR, dashed=True, label="guess")
+
+    # --- Run -------------------------------------------------------------------
+
+    def check_run(self) -> None:
+        self._last_run_names = self._tool._epoch_names  # replaced as the run starts
+        if self.func_name() is None:
+            raise RuntimeError(CHOOSE_TEXT)
+        if not self._save_controls():
+            raise RuntimeError(self.warnings[-1] if self.warnings else "Check the settings")
+
+    def check_results(self) -> None:
+        failed = sum(r is None for r in self._tool._fit_results)
+        if failed:
+            n = len(self._tool._fit_results)
+            self.show_warning(f"{failed} of {n} fits failed (NaN in their rows)")
+
+    def show_run_results(self) -> None:
+        """Each trace's fit, drawn while stepping."""
+        tool = self._tool
+        self._run_fits = {name: (data, result) for name, data, result in
+                          zip(tool._epoch_names, tool._fit_data, tool._fit_results)}
+        self._preview.clear()
+
+    def _on_run_finished(self, _succeeded: bool) -> None:
+        self.marks_changed.emit()
+        self._show_fit_values()
+
+    def _on_mode_tab_changed(self, _index: int) -> None:
+        fit1 = self.mode_tabs.currentWidget() is self.fit1_page
+        self.run_row.setVisible(fit1)
+        self.display_row.setVisible(fit1 and self._settings is not None)
+
+    def preferred_view(self) -> str:
+        return "channel"  # its fits are drawn over the traces
+
+    # --- Settings › Fit ----------------------------------------------------
+
+    # As Main's, Stats' and Spike's: Ignore NaNs and Overwrite first
+    _CONFIG_LABELS = {
+        "ignore_nans": "Ignore NaNs",
+        "overwrite": "Overwrite results",
+        "results_errors": "Save parameter errors (FT_err_ arrays)",
+        "results_fit_array": "Save fit curves (Fit_ arrays)",
+        "results_residuals": "Save residuals (Res_ arrays)",
+        "results_fit_extend": "Extrapolate fit curves to the entire x range",
+        "auto_fit": "Auto fit when changing traces",
+    }
+    _CONFIG_TIPS = {
+        "ignore_nans": "Leave NaNs out of the fit (off: a NaN in the X range results in a failed fit)",
+        "overwrite": "Clear and reuse the run's first Fit subfolder (…_0), "
+                     "instead of making a new one each run",
+        "results_errors": "Save each parameter's standard error, e.g. FT_err_Tau",
+        "results_fit_array": "Save each array's fit curve in the Fit subfolder, "
+                             "e.g. Fit_RecordA0",
+        "results_residuals": "Save each array's residuals (data − fit, over the X "
+                             "range), e.g. Res_RecordA0",
+        "results_fit_extend": "Draw and save fit curves over the data's whole x "
+                              "range, extrapolated beyond X begin and X end (the "
+                              "fit itself uses only X begin to X end)",
+        "auto_fit": "Fit each trace as it's plotted (e.g. stepping with < >)",
+    }
+
+    def config_options(self) -> list[tuple]:
+        """(key, label, value, tip[, range]) of each option in Settings › Fit."""
+        tool = self._tool
+        options: list[tuple] = [
+            (key, label, bool(getattr(tool, key)), self._CONFIG_TIPS[key])
+            for key, label in self._CONFIG_LABELS.items()]
+        options.append(("results_fit_npts", "Fit curve points", tool.results_fit_npts,
+                        "Points in each fit curve (0: the data's own x values)",
+                        (0, 100000)))
+        options.append(("maxfev", "Max evaluations", tool.maxfev,
+                        "Maximum times a nonlinear fit (Exp, Gauss...) may "
+                        "evaluate its function before failing (NaN). "
+                        "Each iteration evaluates the function once per free parameter, "
+                        "plus one iteration (e.g. Exp: 4); "
+                        "a fit that converges stops sooner", (1, 10000000)))
+        return options
+
+    def set_config_option(self, key: str, value: Any) -> None:
+        """Set an option from Settings › Fit (used from the next fit)."""
+        if key not in self._CONFIG_LABELS and key not in ("results_fit_npts", "maxfev"):
+            raise KeyError(f"Fit has no option {key!r}")
+        if key in ("results_fit_npts", "maxfev"):
+            value = int(value)
+        setattr(self._tool, key, value)
+        config = self._tool.config
+        if config is not None and key in config._schema:
+            setattr(config, key, value)
+        if key == "auto_fit" and self.auto_fit_box.isChecked() != value:
+            self.auto_fit_box.blockSignals(True)  # Settings and Fit1: the same
+            self.auto_fit_box.setChecked(value)
+            self.auto_fit_box.blockSignals(False)
+        if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
+            self.marks_changed.emit()
+            self._show_fit_values()
+
+
+__all__ = ["FIT_FUNCTIONS", "FitToolTab", "equation"]

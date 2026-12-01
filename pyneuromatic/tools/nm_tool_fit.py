@@ -34,6 +34,7 @@ import pyneuromatic.core.nm_configurations as nmc
 import pyneuromatic.core.nm_history as nmh
 import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.tools.nm_tool_utilities import fit_nmdata
+from pyneuromatic.core import nm_math
 
 _POLY_FUNC_NAMES: list[str] = ["poly%d" % d for d in range(2, 10)]
 _VALID_FUNC_NAMES: frozenset[str] = frozenset(
@@ -132,7 +133,7 @@ class NMToolFitConfig(NMToolConfig):
             ``"exp"``, or ``"gauss"``.
         xbgn: Fit window start (x-units). Default ``-inf``.
         xend: Fit window end (x-units). Default ``+inf``.
-        maxfev: Maximum function evaluations for nonlinear fits. Default 10000.
+        maxfev: Maximum function evaluations for nonlinear fits. Default 1000.
         ignore_nans: If True (default), exclude NaN values before fitting.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False, as Main, Stats and Spike: ``_0``, ``_1``... (#570).
@@ -147,17 +148,20 @@ class NMToolFitConfig(NMToolConfig):
                                "choices": ["line"] + _POLY_FUNC_NAMES + ["exp", "exp2", "gauss", "boltzmann"]},
         "xbgn":                 {"type": float, "default": -math.inf},
         "xend":                 {"type": float, "default":  math.inf},
-        "maxfev":             {"type": int,   "default": 10000, "min": 1},
+        "maxfev":             {"type": int,   "default": 1000, "min": 1},
         "ignore_nans":        {"type": bool,  "default": True},
         "overwrite":          {"type": bool,  "default": False},
         "results_to_history":  {"type": bool,  "default": False},
         "results_to_cache":    {"type": bool,  "default": True},
         "results_to_numpy":    {"type": bool,  "default": True},
-        "results_errors":      {"type": bool,  "default": False},
+        "results_errors":      {"type": bool,  "default": True},
         "results_residuals":   {"type": bool,  "default": False},
         "x_origin":            {"type": float, "default": 0.0},
-        "results_fit_array":   {"type": bool,  "default": False},
+        "results_fit_array":   {"type": bool,  "default": True},
         "results_fit_npts":    {"type": int,   "default": 0, "min": 0},
+        "results_fit_extend":  {"type": bool,  "default": False},
+        "weights_prefix":      {"type": str,   "default": ""},
+        "auto_fit":            {"type": bool,  "default": True},
     }
 
 
@@ -193,20 +197,31 @@ class NMToolFit(NMTool):
         func_name: Active fitting function. Default ``"line"``.
         xbgn: Fit window start. Default ``-inf``.
         xend: Fit window end. Default ``+inf``.
-        maxfev: Maximum function evaluations for nonlinear fits. Default 10000.
+        maxfev: Maximum function evaluations for nonlinear fits. Default 1000.
         p0: Initial parameter dict for ``exp``/``gauss`` fits, or ``None``
             for auto-estimation. Not TOML-serializable.
         sigma: Per-point standard deviations array for weighted fitting,
             or ``None``. Not TOML-serializable.
         results_errors: When True, writes ``FT_err_*`` arrays of one-sigma
-            parameter uncertainties to the toolfolder. Default False.
-        results_residuals: When True, writes per-epoch ``FT_resid_*`` arrays
-            (data − model) to the toolfolder. Default False.
+            parameter uncertainties to the toolfolder. Default True (#571).
+        results_residuals: When True, writes per-epoch ``Res_*`` arrays
+            (data − model, over the fit window) to the toolfolder. Default
+            False.
         results_fit_array: When True, writes per-epoch ``Fit_*`` arrays
-            containing the model evaluated at the fit x-values. Default False.
+            containing the model evaluated at the fit x-values. Default True
+            (#571), so Fit2 can draw them over their data.
         results_fit_npts: Number of points for the fit array. 0 (default)
             uses the same x-points as the original data. Any positive integer
             generates a uniformly-spaced grid from x[0] to x[-1].
+        results_fit_extend: The ``Fit_`` curves over the data's whole x
+            range (extrapolated), not just the fit window (#571). Default
+            False.
+        weights_prefix: Weighted fits (#571): each array's standard
+            deviations are the folder's array of this prefix and its name,
+            e.g. ``"Stdv_"``: ``Stdv_RecordA0`` for ``RecordA0``. ``""``
+            (default): unweighted.
+        auto_fit: The GUI fits each epoch shown, while stepping (#571).
+            Default True.
         x_origin: Fixed x-offset (X0) for the ``exp`` model: ``A*exp(-(x-X0)/Tau)+Y0``.
             Default 0.0. Has no effect on other fit functions.
         hold: Parameters fixed at a value instead of fitted (#570), e.g.
@@ -243,6 +258,9 @@ class NMToolFit(NMTool):
         self.__results_residuals: bool = self._config.results_residuals
         self.__results_fit_array: bool = self._config.results_fit_array
         self.__results_fit_npts: int = self._config.results_fit_npts
+        self.__results_fit_extend: bool = self._config.results_fit_extend
+        self.__weights_prefix: str = self._config.weights_prefix
+        self.__auto_fit: bool = self._config.auto_fit
 
         # Function-specific / not TOML-serializable — not in config
         self.__p0: dict | None = None
@@ -254,6 +272,7 @@ class NMToolFit(NMTool):
         # (#570): its fit (None: failed), path, and epoch number
         self._fit_results: list[dict | None] = []
         self._epoch_names: list[str] = []
+        self._fit_data: list[NMData] = []  # each as fitted (for its curve)
         self._data_paths: list[str] = []
         self._epoch_numbers: list[int | None] = []
         self._xunits = ""
@@ -282,12 +301,11 @@ class NMToolFit(NMTool):
                 % (sorted(_VALID_FUNC_NAMES), value)
             )
         self.__func_name = value
-        nmh.history("set func_name=%r" % self.__func_name, quiet=quiet)
         nmch.add_nm_command("%s.func_name = %r" % (self._name, self.__func_name))
 
     @property
     def maxfev(self) -> int:
-        """Maximum function evaluations for nonlinear fits (exp/gauss). Default 10000."""
+        """Maximum function evaluations for nonlinear fits (exp/gauss). Default 1000."""
         return self.__maxfev
 
     @maxfev.setter
@@ -301,7 +319,6 @@ class NMToolFit(NMTool):
         if value < 1:
             raise ValueError("maxfev must be >= 1, got %d" % value)
         self.__maxfev = value
-        nmh.history("set maxfev=%d" % self.__maxfev, quiet=quiet)
         nmch.add_nm_command("%s.maxfev = %r" % (self._name, self.__maxfev))
 
     @property
@@ -315,7 +332,6 @@ class NMToolFit(NMTool):
         if value is not None and not isinstance(value, dict):
             raise TypeError(nmu.type_error_str(value, "p0", "dict or None"))
         self.__p0 = value
-        nmh.history("set p0=%r" % self.__p0, quiet=nmc.QUIET)
         nmch.add_nm_command("%s.p0 = %r" % (self._name, self.__p0))
 
     @property
@@ -338,7 +354,6 @@ class NMToolFit(NMTool):
                 raise ValueError("hold[%r] must be finite, got %r" % (key, v))
         self.__hold = ({k: float(v) for k, v in value.items()} or None
                        if value is not None else None)
-        nmh.history("set hold=%r" % self.__hold, quiet=nmc.QUIET)
         nmch.add_nm_command("%s.hold = %r" % (self._name, self.__hold))
 
     @property
@@ -352,8 +367,6 @@ class NMToolFit(NMTool):
         if value is not None and not isinstance(value, np.ndarray):
             raise TypeError(nmu.type_error_str(value, "sigma", "numpy ndarray or None"))
         self.__sigma = value
-        nmh.history("set sigma (len=%s)" % (len(value) if value is not None else None),
-                    quiet=nmc.QUIET)
         nmch.add_nm_command("%s.sigma = <array>" % self._name)
 
     @property
@@ -372,7 +385,6 @@ class NMToolFit(NMTool):
         if math.isnan(value):
             raise ValueError("x_origin cannot be NaN")
         self.__x_origin = float(value)
-        nmh.history("set x_origin=%g" % self.__x_origin, quiet=quiet)
         nmch.add_nm_command("%s.x_origin = %r" % (self._name, self.__x_origin))
 
     @property
@@ -386,7 +398,6 @@ class NMToolFit(NMTool):
         if value is not None and not isinstance(value, dict):
             raise TypeError(nmu.type_error_str(value, "param_names", "dict or None"))
         self.__param_names = value
-        nmh.history("set param_names=%r" % self.__param_names, quiet=nmc.QUIET)
         nmch.add_nm_command("%s.param_names = %r" % (self._name, self.__param_names))
 
     @property
@@ -403,12 +414,11 @@ class NMToolFit(NMTool):
         if not isinstance(value, bool):
             raise TypeError(nmu.type_error_str(value, "results_errors", "bool"))
         self.__results_errors = value
-        nmh.history("set results_errors=%r" % self.__results_errors, quiet=quiet)
         nmch.add_nm_command("%s.results_errors = %r" % (self._name, self.__results_errors))
 
     @property
     def results_residuals(self) -> bool:
-        """Write per-epoch residual arrays (``FT_resid_*``) to the toolfolder."""
+        """Write per-epoch residual arrays (``Res_*``, #571) to the toolfolder."""
         return self.__results_residuals
 
     @results_residuals.setter
@@ -420,7 +430,6 @@ class NMToolFit(NMTool):
         if not isinstance(value, bool):
             raise TypeError(nmu.type_error_str(value, "results_residuals", "bool"))
         self.__results_residuals = value
-        nmh.history("set results_residuals=%r" % self.__results_residuals, quiet=quiet)
         nmch.add_nm_command("%s.results_residuals = %r" % (self._name, self.__results_residuals))
 
     @property
@@ -437,7 +446,6 @@ class NMToolFit(NMTool):
         if not isinstance(value, bool):
             raise TypeError(nmu.type_error_str(value, "results_fit_array", "bool"))
         self.__results_fit_array = value
-        nmh.history("set results_fit_array=%r" % self.__results_fit_array, quiet=quiet)
         nmch.add_nm_command("%s.results_fit_array = %r" % (self._name, self.__results_fit_array))
 
     @property
@@ -456,8 +464,153 @@ class NMToolFit(NMTool):
         if value < 0:
             raise ValueError("results_fit_npts must be >= 0, got %d" % value)
         self.__results_fit_npts = value
-        nmh.history("set results_fit_npts=%d" % self.__results_fit_npts, quiet=quiet)
         nmch.add_nm_command("%s.results_fit_npts = %r" % (self._name, self.__results_fit_npts))
+
+    @property
+    def toolfolder(self) -> NMToolFolder | None:
+        """The Fit subfolder the most recent run wrote, if any (as Stats')."""
+        return self._toolfolder
+
+    @property
+    def results_fit_extend(self) -> bool:
+        """``Fit_`` curves over the data's whole x range (extrapolated)."""
+        return self.__results_fit_extend
+
+    @results_fit_extend.setter
+    def results_fit_extend(self, value: bool) -> None:
+        self._results_fit_extend_set(value)
+
+    @nmch.records_command
+    def _results_fit_extend_set(self, value: bool, quiet: bool = nmc.QUIET) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "results_fit_extend", "bool"))
+        self.__results_fit_extend = value
+        nmch.add_nm_command("%s.results_fit_extend = %r" % (self._name, value))
+
+    @property
+    def weights_prefix(self) -> str:
+        """Weighted fits: the prefix of each array's standard deviations
+        (e.g. ``"Stdv_"``); ``""`` unweighted (#571)."""
+        return self.__weights_prefix
+
+    @weights_prefix.setter
+    def weights_prefix(self, value: str) -> None:
+        self._weights_prefix_set(value)
+
+    @nmch.records_command
+    def _weights_prefix_set(self, value: str, quiet: bool = nmc.QUIET) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "weights_prefix", "string"))
+        self.__weights_prefix = value.strip()
+        nmch.add_nm_command("%s.weights_prefix = %r" % (self._name, self.__weights_prefix))
+
+    @property
+    def auto_fit(self) -> bool:
+        """The GUI fits each epoch shown, while stepping (#571)."""
+        return self.__auto_fit
+
+    @auto_fit.setter
+    def auto_fit(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "auto_fit", "bool"))
+        self.__auto_fit = value
+
+    # ------------------------------------------------------------------
+    # One fit, and its curve (#571)
+
+    def weights_for(self, data: NMData, folder: NMFolder | None = None) -> np.ndarray | None:
+        """*data*'s weights (#571): the array of :attr:`weights_prefix` and
+        its name (``Stdv_RecordA0`` for ``RecordA0``, ``Stdv_Avg_RecordA``
+        for Main's ``Avg_RecordA``), in *data*'s own folder (e.g. a Main
+        subfolder), else *folder* (default: the run's); None if unweighted.
+
+        Raises:
+            ValueError: There's no such array.
+        """
+        if not self.__weights_prefix:
+            return None
+        names = [self.__weights_prefix + data.name]
+        folders = []
+        for f in (getattr(data, "_parent", None),
+                  folder if folder is not None else self.folder):
+            if f is not None and hasattr(f, "data") and f not in folders:
+                folders.append(f)
+        for f in folders:
+            for wname in names:
+                found = f.data.get(wname)
+                if found is not None and found.nparray is not None:
+                    return np.asarray(found.nparray, dtype=float)
+        raise ValueError("no weights array %s in %s" % (
+            " or ".join(names), " or ".join(f.name for f in folders) or "the folder"))
+
+    def fit_data(self, data: NMData, weights: np.ndarray | None = None) -> dict:
+        """Fit *data* with the tool's settings, saving nothing (e.g. the GUI's
+        Fit this epoch). The result dict of :func:`fit_nmdata`.
+
+        Raises:
+            ValueError, RuntimeError: The fit can't be done (too few points...).
+        """
+        self._check_hold()
+        degree = _poly_degree(self.__func_name) if self.__func_name.startswith("poly") else 2
+        return fit_nmdata(
+            data,
+            func_name=self.__func_name,
+            xbgn=self._xbgn,
+            xend=self._xend,
+            degree=degree,
+            x_origin=self.__x_origin,
+            p0=self.__p0,
+            sigma=self.__sigma if weights is None else None,
+            maxfev=self.__maxfev,
+            ignore_nans=self._ignore_nans,
+            hold=self.__hold,
+            weights=weights,
+        )
+
+    def guess_curve(self, data: NMData) -> tuple[np.ndarray, np.ndarray]:
+        """The curve (x, y) a nonlinear fit of *data* starts from, over the
+        fit window: the guesses and held values, and for a blank guess the
+        value the fit takes from the data (#571, Fit1's Show guess).
+
+        Raises:
+            ValueError: A linear function (Line, Poly: no guesses needed),
+                or no data points between X begin and X end.
+        """
+        func = self.__func_name
+        if func not in ("exp", "exp2", "gauss", "boltzmann"):
+            raise ValueError("%s fits don't start from guesses" % func)
+        if data.nparray is None:
+            raise ValueError("%s has no data" % data.name)
+        xstart = data.xscale.start if data.xscale.start is not None else 0.0
+        xdelta = data.xscale.delta if data.xscale.delta is not None else 1.0
+        xarray = None if data.xarray is None else np.asarray(data.xarray, dtype=float)
+        x, y = nm_math._extract_xy_window(
+            np.asarray(data.nparray, dtype=float), xstart, xdelta, xarray,
+            self._xbgn, self._xend, ignore_nans=True)
+        if x.size == 0:
+            raise ValueError("no data points between X begin and X end")
+        values = nm_math._start_values(func, x, y, self.__p0, self.__hold)
+        values["X0"] = self.__x_origin
+        return x, _eval_model(func, values, x)
+
+    def fit_curve(self, data: NMData, result: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The fitted curve (x, y) of *result*, a fit of *data*: over the fit
+        window, or the data's whole x range with :attr:`results_fit_extend`;
+        :attr:`results_fit_npts` points (0: the data's x)."""
+        x_window = np.asarray(result["x"], dtype=float)
+        x_fit = x_window
+        if self.__results_fit_extend and data.nparray is not None:
+            n = len(data.nparray)
+            x_fit = (np.asarray(data.xarray, dtype=float) if data.xarray is not None
+                     else data.xscale.start + data.xscale.delta * np.arange(n))
+        if x_fit.size == 0:
+            return x_fit, x_fit
+        if self.__results_fit_npts > 0:
+            x_fit = np.linspace(float(np.nanmin(x_fit)), float(np.nanmax(x_fit)),
+                                self.__results_fit_npts)
+        elif x_fit is x_window:  # the fit's own points
+            return x_window, np.asarray(result["yfit"], dtype=float)
+        return x_fit, _eval_model(self.__func_name, result, x_fit)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -468,6 +621,7 @@ class NMToolFit(NMTool):
         self._check_hold()
         self._fit_results = []
         self._epoch_names = []
+        self._fit_data = []
         self._data_paths = []
         self._epoch_numbers = []
         self._xunits = self._yunits = ""
@@ -497,27 +651,16 @@ class NMToolFit(NMTool):
         Returns:
             True on success.
         """
-        data = self.data
-        if not isinstance(data, NMData):
+        source = self.data
+        if not isinstance(source, NMData):
             raise RuntimeError("no data selected")
-        if data.nparray is None:
+        if source.nparray is None:
             return True
+        # As the Plot shows it: with its channel's filters and transforms (#571)
+        data = self.transformed_data() or source
 
-        degree = _poly_degree(self.__func_name) if self.__func_name.startswith("poly") else 2
         try:
-            result = fit_nmdata(
-                data,
-                func_name=self.__func_name,
-                xbgn=self._xbgn,
-                xend=self._xend,
-                degree=degree,
-                x_origin=self.__x_origin,
-                p0=self.__p0,
-                sigma=self.__sigma,
-                maxfev=self.__maxfev,
-                ignore_nans=self._ignore_nans,
-                hold=self.__hold,
-            )
+            result = self.fit_data(data, self.weights_for(source))
         except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
             result = None
             self._warn_failed(data, str(error))
@@ -529,8 +672,9 @@ class NMToolFit(NMTool):
             self._yunits = data.yscale.units or ""
         epoch = self.epoch if self.dataseries is not None else None
         self._fit_results.append(result)
-        self._epoch_names.append(data.name)
-        self._data_paths.append(data.path_str)
+        self._epoch_names.append(source.name)
+        self._fit_data.append(data)
+        self._data_paths.append(source.path_str)
         self._epoch_numbers.append(epoch.number if epoch is not None else None)
         return True
 
@@ -574,6 +718,8 @@ class NMToolFit(NMTool):
             parts.append("p0=%r" % self.__p0)
         if self.__hold:
             parts.append("hold=%r" % self.__hold)
+        if self.__weights_prefix:
+            parts.append("weights_prefix=%r" % self.__weights_prefix)
         return ", ".join(parts) + ")"
 
     def _run_note(self) -> str:
@@ -586,6 +732,8 @@ class NMToolFit(NMTool):
             parts.append("x_origin %g" % self.__x_origin)
         if self.__hold:
             parts.append("hold " + ", ".join("%s=%g" % kv for kv in self.__hold.items()))
+        if self.__weights_prefix:
+            parts.append("weights %s<array>" % self.__weights_prefix)
         failed = sum(r is None for r in self._fit_results)
         if failed:
             parts.append("%d failed" % failed)
@@ -631,7 +779,7 @@ class NMToolFit(NMTool):
         When ``results_errors`` is True, adds ``FT_err_*`` arrays with
         one-standard-deviation parameter uncertainties for each epoch.
 
-        When ``results_residuals`` is True, adds per-epoch ``FT_resid_*``
+        When ``results_residuals`` is True, adds per-epoch ``Res_*``
         arrays containing the fit residuals (data − model) over the fit window.
 
         When ``results_fit_array`` is True, adds per-epoch ``Fit_*`` arrays
@@ -684,25 +832,20 @@ class NMToolFit(NMTool):
                 _write("err_" + p(name), [row[name][1] if row else nan for row in rows],
                        _param_units(name, self._xunits, self._yunits))
 
-        fitted = [(name, r) for name, r in zip(self._epoch_names, results) if r is not None]
-        if self.__results_residuals:
-            for name, result in fitted:
+        fitted = [(name, d, r) for name, d, r in
+                  zip(self._epoch_names, self._fit_data, results) if r is not None]
+        if self.__results_residuals:  # Res_RecordA0... (#571)
+            for name, _data, result in fitted:
                 d = f.data.new(
-                    "FT_resid_" + name,
+                    "Res_" + name,
                     nparray=np.array(result["residuals"], dtype=float),
                     xarray=np.array(result["x"], dtype=float),
                 )
                 self._add_note(d, note)
 
         if self.__results_fit_array:
-            for name, result in fitted:
-                x_src = np.array(result["x"], dtype=float)
-                if self.__results_fit_npts > 0:
-                    x_fit = np.linspace(x_src[0], x_src[-1], self.__results_fit_npts)
-                    y_fit = _eval_model(func, result, x_fit)
-                else:
-                    x_fit = x_src
-                    y_fit = np.array(result["yfit"], dtype=float)
+            for name, data, result in fitted:
+                x_fit, y_fit = self.fit_curve(data, result)
                 d = f.data.new(
                     "Fit_" + name,
                     nparray=y_fit,

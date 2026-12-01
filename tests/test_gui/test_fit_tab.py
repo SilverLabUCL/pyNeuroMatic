@@ -1,0 +1,409 @@
+"""Fit1: the Fit tool's tab (#571)."""
+
+import math
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PyQt6")
+pytest.importorskip("pyqtgraph")
+
+from PyQt6 import QtCore
+
+from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.app_window import NMAppWindow
+from pyneuromatic.gui.fit_tab import FitToolTab, equation
+
+pytestmark = pytest.mark.gui
+
+X = np.arange(200) * 0.25  # ms
+
+
+@pytest.fixture
+def app(qtbot):
+    """Series Record: channel A x 3 epochs, each A·exp(−x/5) − 70 (A = 10, 11,
+    12); Fit chosen, function Exp."""
+    manager = NMManager(quiet=True, command_history=True)
+    folder = manager.folders.new("Demo", select=False)
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=200)
+    for number, data in enumerate(series.channels["A"].data):
+        data.nparray = (10.0 + number) * np.exp(-X / 5.0) - 70.0
+        data.xscale.delta, data.xscale.units, data.yscale.units = 0.25, "ms", "mV"
+    manager.select_keys = {"folder": folder.name, "dataseries": series.name,
+                           "channel": "A", "epoch": "E0"}
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.tool_rail.select_tool("Fit")
+    tab = window.tool_tabs["Fit"]
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    window.fit, window.manager, window.folder, window.series = tab, manager, folder, series
+    return window
+
+
+def _type(edit, text):
+    edit.setText(text)
+    edit.editingFinished.emit()
+
+
+def _rows(tab):
+    table = tab.param_table
+    return [table.item(r, tab.NAME).text() for r in range(table.rowCount())]
+
+
+def _cell(tab, name, column):
+    row = _rows(tab).index(name)
+    return tab.param_table.item(row, column)
+
+
+def _set_guess(tab, name, text, hold=None):
+    _cell(tab, name, tab.GUESS).setText(text)
+    if hold is not None:
+        _cell(tab, name, tab.HOLD).setCheckState(
+            QtCore.Qt.CheckState.Checked if hold else QtCore.Qt.CheckState.Unchecked)
+
+
+def _marks(app):
+    return app.plot_widget.mark_overlay.marks
+
+
+def test_the_tab(app):
+    tab = app.fit
+    assert isinstance(tab, FitToolTab)
+    assert [tab.mode_tabs.tabText(i) for i in range(2)] == ["Fit1", "Fit2"]
+    combo = tab.function_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Choose…", "Line", "Poly N", "Exp", "Exp2", "Gauss", "Boltzmann"]
+    assert tab.degree_label.text() == "N"
+
+
+def test_choose_is_first_and_nothing_is_fitted(qtbot):
+    manager = NMManager(quiet=True)
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    tab = window.tool_tabs["Fit"]
+    assert tab.function_combo.currentText() == "Choose…" and tab.func_name() is None
+    assert tab.equation_label.text().startswith("Choose function: Line, Poly N")
+    assert tab.param_table.rowCount() == 0
+    assert tab.fit_this_trace() is None
+    assert tab.status_label.text() == "Warning: Choose a function to fit"
+    tab.run_button.click()
+    assert tab.status_label.text().startswith("Failed: Choose function")
+
+
+def test_choosing_a_function_is_a_command_even_the_default(qtbot):
+    """Line is the tool's default: choosing it from Choose… still records
+    nm.fit.func_name = 'line'."""
+    manager = NMManager(quiet=True, command_history=True)
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.tool_rail.select_tool("Fit")
+    tab = window.tool_tabs["Fit"]
+    assert manager.fit.func_name == "line"
+    manager.command_history.enabled = True
+
+    def commands():
+        return [e["command"] for e in manager.command_history.buffer]
+
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
+    assert commands()[-1] == "nm.fit.func_name = 'line'"
+    count = len(commands())
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    assert commands()[count:] == ["nm.fit.func_name = 'exp'"]  # once
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
+    assert commands()[count + 1:] == ["nm.fit.func_name = 'line'"]
+
+
+def test_auto_fit_box_and_settings_are_one(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    assert tool.auto_fit is True and tab.auto_fit_box.isChecked()  # on by default
+    tab.auto_fit_box.setChecked(False)
+    assert tool.auto_fit is False
+    assert dict((o[0], o[2]) for o in tab.config_options())["auto_fit"] is False
+    tab.set_config_option("auto_fit", True)  # from Settings
+    assert tab.auto_fit_box.isChecked()
+
+
+def test_weights_have_a_tooltip(app):
+    assert "Stdv_RecordA0" in app.fit.weights_edit.toolTip()
+
+
+def test_the_function_changes_the_rows_and_equation(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    assert _rows(tab) == ["A", "Tau", "Y0"]
+    assert tab.equation_label.text() == "y = A·exp(−(x−X0)/Tau) + Y0"
+    assert not tab.x0_row.isHidden()  # Exp: X0 is set
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("gauss"))
+    assert tool.func_name == "gauss"
+    assert _rows(tab) == ["A", "Mu", "Sigma", "Y0"]
+    assert tab.x0_row.isHidden()
+    assert tab.degree_spin.isHidden()  # Polynomial's only
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("poly"))
+    assert not tab.degree_spin.isHidden() and tab.degree_spin.value() == 2  # default
+    assert tool.func_name == "poly2"
+    assert _rows(tab) == ["C0", "C1", "C2"]
+    tab.degree_spin.setValue(3)
+    assert tool.func_name == "poly3"
+    assert _rows(tab) == ["C0", "C1", "C2", "C3"]
+    assert tab.equation_label.text() == "y = C0 + C1·x + C2·x² + C3·x³"
+    assert equation("line") == "y = M·x + B"
+
+
+def test_a_polynomial_set_by_a_command_shows_its_degree(app):
+    tab = app.fit
+    app.manager.fit.func_name = "poly5"
+    tab.refresh()
+    assert tab.function_combo.currentData() == "poly" and tab.degree_spin.value() == 5
+    assert _rows(tab)[-1] == "C5"
+
+
+def test_guesses_are_kept_per_function(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    _set_guess(tab, "Tau", "4")
+    assert tool.p0 == {"Tau": 4.0}
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("gauss"))
+    assert tool.p0 is None
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    assert _cell(tab, "Tau", tab.GUESS).text() == "4"
+    assert tool.p0 == {"Tau": 4.0}
+
+
+def test_reset_clears_the_x_range_and_parameters(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    _type(tab.xbgn_edit, "2")
+    _type(tab.weights_edit, "Stdv_")
+    _set_guess(tab, "Tau", "4")
+    _set_guess(tab, "Y0", "-70", hold=True)
+    _type(tab.x0_edit, "3")
+    assert (tool.p0, tool.hold, tool.x_origin) == ({"Tau": 4.0}, {"Y0": -70.0}, 3.0)
+    tab.reset_button.click()
+    assert [_cell(tab, name, tab.GUESS).text() for name in _rows(tab)] == ["", "", ""]
+    assert not any(_cell(tab, name, tab.HOLD).checkState() == QtCore.Qt.CheckState.Checked
+                   for name in _rows(tab))
+    assert (tool.p0, tool.hold) == (None, None)
+    assert (tool.xbgn, tool.xend) == (-math.inf, math.inf)
+    assert (tab.xbgn_edit.text(), tab.xend_edit.text()) == ("-inf", "inf")
+    assert (tool.x_origin, tab.x0_edit.text()) == (0.0, "")  # X0 at X begin (or 0)
+    assert tool.weights_prefix == "Stdv_"  # kept
+
+
+def test_reset_is_off_until_a_function_is_chosen(app):
+    tab = app.fit
+    assert tab.reset_button.isEnabled()
+    tab.function_combo.setCurrentIndex(0)  # Choose…
+    assert not tab.reset_button.isEnabled()
+
+
+def test_show_guess_draws_the_curve_the_guesses_make(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    tab.auto_fit_box.setChecked(False)  # the guess alone
+    assert _marks(app) == []
+    tab.show_guess_box.setChecked(True)
+    _set_guess(tab, "A", "8")
+    _set_guess(tab, "Tau", "4")
+    _set_guess(tab, "Y0", "-69")
+    marks = _marks(app)
+    assert [(m.label, m.dashed) for m in marks] == [("guess", True)]
+    assert marks[0].color == tab.GUESS_COLOR != tab.CURVE_COLOR
+    assert marks[0].y[0] == pytest.approx(8.0 - 69.0)
+    _set_guess(tab, "A", "6")  # follows the guesses as they're typed
+    assert _marks(app)[0].y[0] == pytest.approx(6.0 - 69.0)
+    tab.fit_this_trace()  # then the fit too, solid
+    assert [(m.label, m.dashed) for m in _marks(app)] == [("guess", True), ("fit", False)]
+    tab.show_guess_box.setChecked(False)
+    assert [m.label for m in _marks(app)] == ["fit"]
+
+
+def test_show_guess_is_off_for_line_and_poly(app):
+    tab = app.fit
+    assert tab.show_guess_box.isEnabled()
+    for func in ("line", "poly"):
+        tab.function_combo.setCurrentIndex(tab.function_combo.findData(func))
+        assert not tab.show_guess_box.isEnabled()
+
+
+def test_the_x_range_follows_its_lines(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    _type(tab.xbgn_edit, "2")
+    regions = app.plot_widget.range_overlay.regions
+    assert list(regions) == ["range"]
+    assert regions["range"].getRegion()[0] == pytest.approx(2.0)
+    tab.set_plot_range("range", 1.0, 30.0, final=True)  # dragged
+    assert (tool.xbgn, tool.xend) == (1.0, 30.0)
+    assert tab.xend_edit.text() == "30"
+
+
+def test_hold_with_no_guess_is_refused(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    _set_guess(tab, "Y0", "", hold=True)
+    assert "Hold Y0: enter the value to hold it at" in tab.status_label.text()
+    assert tool.hold is None
+    _set_guess(tab, "Y0", "-70")  # now held at -70
+    assert tool.hold == {"Y0": -70.0}
+    assert tool.p0 is None  # a held value isn't a guess
+
+
+def test_fit_this_trace_draws_shows_and_saves_nothing(app):
+    tab = app.fit
+    assert tab.fit_trace_button.text() == "Fit this trace"
+    tab.auto_fit_box.setChecked(False)  # only what Fit this trace fits
+    assert _marks(app) == []  # nothing fitted yet
+    result = tab.fit_this_trace()
+    assert result["A"] == pytest.approx(10.0, rel=1e-4)
+    marks = _marks(app)
+    assert len(marks) == 1 and marks[0].kind == "line"
+    assert marks[0].y[0] == pytest.approx(-60.0, abs=1e-3)  # 10·exp(0) − 70
+    assert float(_cell(tab, "Tau", tab.FIT).text()) == pytest.approx(5.0, rel=1e-4)
+    assert float(_cell(tab, "Tau", tab.ERROR).text()) < 1e-3  # ± shown, not hovered
+    assert tab.fit_info_label.text().startswith("RecordA0: R² = ")
+    assert tab.fit_info_label.text().endswith(", 200 points")
+    _type(tab.xbgn_edit, "10")  # 10 ≤ x ≤ 49.75 ms: points 40 to 199
+    tab.fit_this_trace()
+    assert tab.fit_info_label.text().endswith(", 160 points")
+    assert not any(n.startswith("Fit_") for n in app.folder.toolfolders)
+    # Another epoch: not fitted, so no curve and no values
+    app.selection_model.update(epoch=app.series.epochs["E1"])
+    assert _marks(app) == [] and _cell(tab, "Tau", tab.FIT).text() == ""
+
+
+def test_use_as_guesses(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    _set_guess(tab, "Y0", "-70", hold=True)
+    tab.fit_this_trace()
+    assert _cell(tab, "Y0", tab.FIT).text() == "-70"
+    assert _cell(tab, "Y0", tab.ERROR).text() == "held"
+    tab.use_guesses_button.click()
+    assert float(_cell(tab, "Tau", tab.GUESS).text()) == pytest.approx(5.0, rel=1e-4)
+    assert _cell(tab, "Y0", tab.GUESS).text() == "-70"  # held: kept
+    assert tool.p0["A"] == pytest.approx(10.0, rel=1e-4)
+    assert tool.hold == {"Y0": -70.0}
+
+
+def test_a_failed_fit_says_why(app):
+    tab = app.fit
+    _type(tab.xbgn_edit, "0")
+    _type(tab.xend_edit, "0.3")  # two points: too few for an exp
+    assert tab.fit_this_trace() is None
+    assert tab.fit_info_label.text().startswith("RecordA0: the fit failed (")
+    assert _marks(app) == []
+
+
+def test_run_writes_a_fit_subfolder_and_draws_each_epoch(app):
+    tab = app.fit
+    app.selection_model.update(epoch_set="All")
+    tab.run_button.click()
+    assert tab.status_label.text() == "Complete"
+    folder = app.folder.toolfolders["Fit_Exp_Record_A_All_0"]
+    assert np.allclose(folder.data["FT_A"].nparray, [10.0, 11.0, 12.0], rtol=1e-4)
+    assert folder.data["FT_Tau"].yscale.units == "ms"
+    # Stepping: each epoch's fitted curve
+    app.selection_model.update(epoch=app.series.epochs["E2"])
+    assert _marks(app)[0].y[0] == pytest.approx(-58.0, abs=1e-3)  # 12 − 70
+    assert float(_cell(tab, "A", tab.FIT).text()) == pytest.approx(12.0, rel=1e-4)
+    # Changing the settings: the curves were made with others (Auto fit
+    # off: none drawn; on: fitted again, from x = 1)
+    tab.auto_fit_box.setChecked(False)
+    _type(tab.xbgn_edit, "1")
+    assert _marks(app) == []
+    tab.auto_fit_box.setChecked(True)
+    assert _marks(app)[0].x[0] == pytest.approx(1.0)
+
+
+def test_run_again_with_another_function(app):
+    """The last run's fits (Exp) aren't read as the new function's (Line,
+    Gauss) as the new run starts: it failed with KeyError 'slope' or 'A'."""
+    tab = app.fit
+    tab.auto_fit_box.setChecked(False)
+    tab.run_button.click()
+    assert tab.status_label.text() == "Complete"
+    for func, first in (("line", "FT_M"), ("gauss", "FT_A"), ("exp", "FT_A")):
+        tab.function_combo.setCurrentIndex(tab.function_combo.findData(func))
+        tab.run_button.click()
+        assert tab.status_label.text().startswith("Complete"), (func, tab.status_label.text())
+        assert first in tab.fit_tool.toolfolder.data
+
+
+def test_weights_by_prefix(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    for data in app.series.channels["A"].data:
+        app.folder.data.new("Stdv_" + data.name, nparray=np.full(200, 0.5))
+    _type(tab.weights_edit, "Stdv_")
+    assert tool.weights_prefix == "Stdv_"
+    assert tab.fit_this_trace()["A"] == pytest.approx(10.0, rel=1e-4)
+    _type(tab.weights_edit, "SEM_")  # none: the fit fails, saying so
+    assert tab.fit_this_trace() is None
+    assert "no weights array SEM_RecordA0" in tab.fit_info_label.text()
+
+
+def test_auto_fit_while_stepping(app):
+    tab = app.fit  # Auto fit: on by default
+    assert _marks(app)[0].y[0] == pytest.approx(-60.0, abs=1e-3)
+    app.selection_model.update(epoch=app.series.epochs["E1"])
+    assert _marks(app)[0].y[0] == pytest.approx(-59.0, abs=1e-3)
+    assert not any(n.startswith("Fit_") for n in app.folder.toolfolders)
+
+
+def test_fit_curve_clipped_or_over_the_whole_x_range(app):
+    tab = app.fit
+    _type(tab.xbgn_edit, "10")
+    tab.fit_this_trace()
+    assert _marks(app)[0].x[0] == pytest.approx(10.0)
+    tab.set_config_option("results_fit_extend", True)
+    assert _marks(app)[0].x[0] == pytest.approx(0.0)
+    tab.set_config_option("results_fit_npts", 11)
+    assert len(_marks(app)[0].x) == 11
+
+
+def test_settings_options(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    keys = [option[0] for option in tab.config_options()]
+    assert keys == ["ignore_nans", "overwrite", "results_errors", "results_fit_array",
+                    "results_residuals", "results_fit_extend", "auto_fit",
+                    "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
+    labels = {option[0]: option[1] for option in tab.config_options()}
+    assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
+    assert labels["auto_fit"] == "Auto fit when changing traces"
+    assert labels["maxfev"] == "Max evaluations"
+    assert tool.results_errors is True and tool.maxfev == 1000  # defaults
+    tab.set_config_option("maxfev", 500)
+    tab.set_config_option("results_residuals", True)
+    assert (tool.maxfev, tool.results_residuals) == (500, True)
+    app.selection_model.update(epoch_set="All")
+    tab.run_button.click()
+    assert "Res_RecordA0" in app.folder.toolfolders["Fit_Exp_Record_A_All_0"].data
+    with pytest.raises(KeyError):
+        tab.set_config_option("nothing", True)
+
+
+def test_fit_values_are_selected_and_copied(app):
+    tab = app.fit
+    tab.fit_this_trace()
+    table = tab.param_table
+    table.clearSelection()
+    for name in ("A", "Tau"):  # A and Tau: Fit and ±
+        row = _rows(tab).index(name)
+        for column in (tab.FIT, tab.ERROR):
+            table.item(row, column).setSelected(True)
+    lines = tab.copy_selected().split("\n")
+    assert len(lines) == 2 and all(len(line.split("\t")) == 2 for line in lines)
+    assert float(lines[1].split("\t")[0]) == pytest.approx(5.0, rel=1e-4)
+    # Copied with every digit, though shown to 6 (Fit) and 3 (±)
+    result = tab.fit_of(app.fit._trace)
+    tau, tau_err = tab._fit_values(result)["Tau"]
+    assert lines[1].split("\t") == [repr(float(tau)), repr(float(tau_err))]
+    row = _rows(tab).index("Tau")
+    assert table.item(row, tab.FIT).text() == f"{tau:.6g}"
+    from PyQt6 import QtWidgets
+    assert QtWidgets.QApplication.clipboard().text() == "\n".join(lines)
+    whole = tab.copy_table().split("\n")
+    assert whole[0] == "Coef\tGuess\tHold\tFit\t±"
+    assert whole[1].startswith("A\t\t\t10")
+    assert [a.text() for a in table.actions()] == ["Copy", "Copy Table"]  # right-click
+
+
+def test_the_run_button_says_what_a_run_does(app):
+    tab = app.fit
+    assert tab.run_button.toolTip().startswith("Fit the function to each selected trace")
+    tab._show_run_button(running=True)
+    assert tab.run_button.toolTip() == "Stop the run (Esc)"
+    tab._show_run_button(running=False)
+    assert tab.run_button.toolTip() == tab.RUN_TIP

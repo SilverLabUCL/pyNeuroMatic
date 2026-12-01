@@ -241,6 +241,10 @@ def result_lines(results: list[dict], decimals: int = 3, xunits: str = "",
 class StatsToolTab(SelectionRunTab):
     """Single-window Stats1 editor and runner using the project's Stats tool."""
 
+    RUN_TIP = ("Measure each window on each selected trace and save the "
+               "results in a Stats subfolder: ST_ arrays (a row per trace). "
+               "Esc or Progress Cancel stops the run")
+
     # Its tab shows Stats2's plots and tables (#523)
     view_label = "Stats2"
     NO_RESULTS_TITLE = "No Stats2 results yet: Run in Stats1"

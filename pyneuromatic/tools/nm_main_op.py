@@ -3241,7 +3241,7 @@ class NMMainOpAccumulate(NMMainOp):
         self._results: dict[str, str] = {}  # channel → output name
         self._out_prefix: str = self._output_prefix  # settable per-instance
         # Before every output's name, e.g. "MN_" for the Main tool's (#553):
-        # MN_Avg_RecordA, MN_SEM_RecordA
+        # MN_Avg_RecordA (and its SEM_MN_Avg_RecordA)
         self.name_prefix: str = ""
 
     @property
@@ -3466,14 +3466,16 @@ class NMMainOpAverage(NMMainOpAccumulate):
     (e.g. ``Avg_RecordA``) into the source folder.
 
     Optionally also writes Stdv, Var, and/or SEM arrays (sample statistics,
-    ``ddof=1``) when the corresponding ``compute_*`` parameter is True.
+    ``ddof=1``) when the corresponding ``compute_*`` parameter is True,
+    named after the average, as NeuroMatic's (#571): ``Stdv_Avg_RecordA``.
 
     Parameters:
         ignore_nans: If True (default) use ``np.nanmean``; otherwise
             ``np.mean`` (NaN propagates to the result).
-        compute_stdv: If True, write ``Stdv_{prefix}{channel}`` (default False).
-        compute_var: If True, write ``Var_{prefix}{channel}`` (default False).
-        compute_sem: If True, write ``SEM_{prefix}{channel}`` (default False).
+        compute_stdv: If True, write ``Stdv_`` + the average's name, e.g.
+            ``Stdv_Avg_RecordA`` (default False).
+        compute_var: If True, write ``Var_`` + the average's name (default False).
+        compute_sem: If True, write ``SEM_`` + the average's name (default False).
     """
 
     name = "average"
@@ -3549,11 +3551,10 @@ class NMMainOpAverage(NMMainOpAccumulate):
         super()._process_channel(folder, pfx, cname, arrays)
         if not (self._compute_stdv or self._compute_var or self._compute_sem):
             return
-        # Derive sequence suffix from the main output name so companion
-        # arrays always share the same suffix (e.g. _0, _1, ...).
+        # Named after the average, as NeuroMatic's (#571): Stdv_Avg_RecordA
+        # for Avg_RecordA (its MN_ and _0, _1... too), so Stdv_ + an array's
+        # name is its standard deviation (e.g. Fit's weights)
         main_out_name = self._results[cname]
-        base_main = self.name_prefix + self._out_prefix + pfx + cname
-        suffix = main_out_name[len(base_main):]  # "" or "_0", "_1", ...
         min_len = min(len(a) for a in arrays)
         stack = np.stack([a[:min_len] for a in arrays])
         n = len(arrays)
@@ -3562,17 +3563,17 @@ class NMMainOpAverage(NMMainOpAccumulate):
         std = std_fn(stack, axis=0, ddof=1)
         if self._compute_stdv:
             self._write_output_array(
-                folder, self.name_prefix + "Stdv_" + pfx + cname + suffix, std,
+                folder, "Stdv_" + main_out_name, std,
                 "NMStdv", folder.name, pfx, cname, epoch_str, n,
             )
         if self._compute_var:
             self._write_output_array(
-                folder, self.name_prefix + "Var_" + pfx + cname + suffix, std ** 2,
+                folder, "Var_" + main_out_name, std ** 2,
                 "NMVar", folder.name, pfx, cname, epoch_str, n,
             )
         if self._compute_sem:
             self._write_output_array(
-                folder, self.name_prefix + "SEM_" + pfx + cname + suffix, std / np.sqrt(n),
+                folder, "SEM_" + main_out_name, std / np.sqrt(n),
                 "NMSEM", folder.name, pfx, cname, epoch_str, n,
             )
 

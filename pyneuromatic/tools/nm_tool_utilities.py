@@ -394,6 +394,7 @@ def fit_nmdata(
     maxfev: int = 10000,
     ignore_nans: bool = True,
     hold: dict | None = None,
+    weights: np.ndarray | None = None,
 ) -> dict:
     """Fit a curve to an NMData array.
 
@@ -417,6 +418,10 @@ def fit_nmdata(
         ignore_nans: If True (default), exclude NaN values before fitting.
         hold:        Parameters fixed at a value, not fitted (#570), e.g.
                      ``{"Y0": 0.0}``.
+        weights:     Per-point standard deviations as long as the data
+                     (e.g. its Stdv_ array, #571), windowed with it; a
+                     point whose weight is NaN or not positive is left out.
+                     Instead of *sigma* (the windowed data's).
 
     Returns:
         Result dict from the underlying ``nm_math.fit_*`` function.
@@ -428,6 +433,20 @@ def fit_nmdata(
     xdelta = data.xscale.delta if data.xscale.delta is not None else 1.0
     xarray = data.xarray
 
+    yarray = data.nparray
+    if weights is not None:  # windowed with the data: their sigma (#571)
+        yarray = np.asarray(yarray, dtype=float).copy()
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != yarray.shape:
+            raise ValueError("weights have %d points, the data %d"
+                             % (weights.size, yarray.size))
+        bad = ~np.isfinite(weights) | (weights <= 0)
+        yarray[bad] = np.nan  # left out
+        xdata = (np.asarray(xarray, dtype=float) if xarray is not None
+                 else xstart + np.arange(yarray.size) * xdelta)
+        keep = (xdata >= xbgn) & (xdata <= xend) & ~np.isnan(yarray)
+        sigma = weights[keep]
+        ignore_nans = True
     common = dict(xbgn=xbgn, xend=xend, ignore_nans=ignore_nans, hold=hold)
     if xarray is not None:
         common["xarray"] = xarray
@@ -436,17 +455,17 @@ def fit_nmdata(
         common["xdelta"] = xdelta
 
     if func_name == "line":
-        return nm_math.fit_line(data.nparray, sigma=sigma, **common)
+        return nm_math.fit_line(yarray, sigma=sigma, **common)
     if func_name.startswith("poly"):
-        return nm_math.fit_poly(data.nparray, degree=degree, sigma=sigma, **common)
+        return nm_math.fit_poly(yarray, degree=degree, sigma=sigma, **common)
     if func_name == "exp":
-        return nm_math.fit_exp(data.nparray, x_origin=x_origin, p0=p0, sigma=sigma, maxfev=maxfev, **common)
+        return nm_math.fit_exp(yarray, x_origin=x_origin, p0=p0, sigma=sigma, maxfev=maxfev, **common)
     if func_name == "exp2":
-        return nm_math.fit_exp2(data.nparray, x_origin=x_origin, p0=p0, sigma=sigma, maxfev=maxfev, **common)
+        return nm_math.fit_exp2(yarray, x_origin=x_origin, p0=p0, sigma=sigma, maxfev=maxfev, **common)
     if func_name == "gauss":
-        return nm_math.fit_gauss(data.nparray, p0=p0, sigma=sigma, maxfev=maxfev, **common)
+        return nm_math.fit_gauss(yarray, p0=p0, sigma=sigma, maxfev=maxfev, **common)
     if func_name == "boltzmann":
-        return nm_math.fit_boltzmann(data.nparray, p0=p0, sigma=sigma, maxfev=maxfev, **common)
+        return nm_math.fit_boltzmann(yarray, p0=p0, sigma=sigma, maxfev=maxfev, **common)
     raise ValueError(
         "fit_nmdata: func_name must be 'line', 'poly2'–'poly9', 'exp', 'exp2', "
         "'gauss', or 'boltzmann', got %r" % func_name
