@@ -105,12 +105,23 @@ def test_choosing_a_function_is_a_command_even_the_default(qtbot):
         return [e["command"] for e in manager.command_history.buffer]
 
     tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
-    assert commands()[-1] == "nm.fit.func_name = 'line'"
+    assert commands().count("nm.fit.func_name = 'line'") == 1
     count = len(commands())
     tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
     assert commands()[count:] == ["nm.fit.func_name = 'exp'"]  # once
     tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
     assert commands()[count + 1:] == ["nm.fit.func_name = 'line'"]
+
+
+def test_a_first_choice_other_than_the_default_is_one_command(qtbot):
+    manager = NMManager(quiet=True, command_history=True)
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    tab = window.tool_tabs["Fit"]
+    manager.command_history.enabled = True
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    commands = [e["command"] for e in manager.command_history.buffer]
+    assert commands.count("nm.fit.func_name = 'exp'") == 1
 
 
 def test_auto_fit_box_and_settings_are_one(app):

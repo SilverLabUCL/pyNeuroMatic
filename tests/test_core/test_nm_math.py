@@ -1887,3 +1887,18 @@ class TestMatchTemplate:
         result = nm_math.match_template(data, tmpl)
         assert len(result) == 50
 
+
+
+def test_fit_boltzmann_far_from_x50_gives_no_overflow_warning():
+    """Boltzmann as A·expit((x−X50)/K) + Y0: x far below X50 with a small K
+    doesn't overflow exp (a RuntimeWarning before, #572)."""
+    import warnings
+    x = np.linspace(-5000.0, 5000.0, 10001)  # (x−X50)/K reaches −2500: exp(2500) overflows
+    y = 5.0 / (1.0 + np.exp(np.clip(-(x - 10.0) / 2.0, -700, 700))) + 1.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        result = nm_math.fit_boltzmann(y, xstart=-5000.0, xdelta=1.0)
+    assert result["converged"]
+    assert result["A"] == pytest.approx(5.0, rel=1e-3)
+    assert result["X50"] == pytest.approx(10.0, abs=0.05)
+    assert result["K"] == pytest.approx(2.0, rel=1e-2)

@@ -247,11 +247,15 @@ class ResultsTables(QtWidgets.QWidget):
         else:
             for table in (self.arrays_table, self.summary_table):
                 table.resizeColumnsToContents()
+        # Sized from a sample of the rows, and digits differ in width (a 1 is
+        # narrower than a 6): a digit's room more, so no value is cut short
+        # ("-58.64…")
+        slack = self.arrays_table.fontMetrics().horizontalAdvance("0")
         for column in range(len(self._columns)):
             width = max(
                 self.arrays_table.columnWidth(column),
                 self.summary_table.columnWidth(column),
-            )
+            ) + slack
             self.arrays_table.setColumnWidth(column, width)
             self.summary_table.setColumnWidth(column, width)
         # Equal row-label widths keep the data columns lined up
