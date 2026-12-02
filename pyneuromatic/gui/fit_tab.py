@@ -7,7 +7,11 @@ the trace shown (an epoch, or a Data Set's array) and saves nothing: its
 curve is drawn over the trace and its values fill the table's Fit column;
 Use as guesses copies them to Guess.
 Run saves FT_ arrays in a Fit subfolder; while stepping, each trace's
-fitted curve is drawn. Fit2 (the saved results) is #572.
+fitted curve is drawn.
+
+Fit2 (#572) shows the saved results: a Fit subfolder's FT_ arrays, fit
+curves (over their data) and residuals, in the Plot and Table panels' Fit2
+tab; after a run, its fit curves.
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.fit2_view import Fit2Panel, FitPlotView
 from pyneuromatic.gui.plot_marks import PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.gui.tool_run import SelectionRunTab
@@ -92,13 +97,8 @@ class FitToolTab(SelectionRunTab):
         self.use_tabs_for_parameters(self.mode_tabs)  # no box around them (#539)
         self.fit1_page = QtWidgets.QWidget(self.mode_tabs)
         self.mode_tabs.addTab(self.fit1_page, "Fit1")
-        self.fit2_page = QtWidgets.QLabel(
-            "Fit runs are saved in the folder's Fit_ subfolders (see the "
-            "browser). Fit2 will show their FT_ arrays here.", self.mode_tabs)
-        self.fit2_page.setWordWrap(True)
-        self.fit2_page.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
-        self.fit2_page.setMargin(8)
-        self.mode_tabs.addTab(self.fit2_page, "Fit2")
+        self.fit2 = Fit2Panel(manager, self.mode_tabs)  # the saved results (#572)
+        self.mode_tabs.addTab(self.fit2, "Fit2")
         layout = QtWidgets.QVBoxLayout(self.fit1_page)
         layout.setContentsMargins(6, 8, 6, 8)  # as Stats1's (#537)
 
@@ -226,7 +226,7 @@ class FitToolTab(SelectionRunTab):
             "Fit each trace as it's plotted (e.g. stepping with < >)")
         try_row.addWidget(self.auto_fit_box)
         # The curve the guesses make: where a nonlinear fit starts
-        self.show_guess_box = QtWidgets.QCheckBox("Show guess", self)
+        self.show_guess_box = QtWidgets.QCheckBox("Plot guess", self)
         self.show_guess_box.setToolTip(
             "Draw the curve using Guess values (dashed purple).")
         try_row.addWidget(self.show_guess_box)
@@ -252,6 +252,17 @@ class FitToolTab(SelectionRunTab):
             lambda on: self.set_config_option("auto_fit", bool(on)))
         self.run_finished.connect(self._on_run_finished)
         self.mode_tabs.currentChanged.connect(self._on_mode_tab_changed)
+
+        # In the app window: Fit2's plots and its tables
+        self.plot_view = FitPlotView()
+        self.table_view = self.fit2.tables
+        self.fit2.results_changed.connect(self.results_changed)
+        self.fit2.plot_requested.connect(self._show_plot_values)
+        self.fit2.curves_requested.connect(self._show_plot_values)
+        self.fit2.table_requested.connect(lambda: self.view_requested.emit("table"))
+        # The plot follows the array chosen in Fit2
+        self.fit2.array_changed.connect(self._plot_selected_array)
+        self._plot_selected_array()
         self._load_controls()
 
     @property
@@ -439,7 +450,8 @@ class FitToolTab(SelectionRunTab):
         first_choice = not self._chosen and self.func_name() is not None
         self._chosen = self._chosen or first_choice
         self._show_function()
-        if self._save_controls() and first_choice and self._tool.func_name == self.func_name():
+        before = self._tool.func_name
+        if (self._save_controls() and first_choice and before == self.func_name()):
             # The first choice after "Choose…" is a command even when it's the
             # tool's default (Line), which saving skips as unchanged
             self._tool.func_name = self.func_name()
@@ -467,6 +479,7 @@ class FitToolTab(SelectionRunTab):
     def refresh(self) -> None:
         self._auto = None  # the data may have changed
         self._load_controls()  # e.g. set by a command
+        self.fit2.refresh()
 
     # --- the fits shown: Fit this trace, the last run's, or Auto fit ----------
 
@@ -696,17 +709,61 @@ class FitToolTab(SelectionRunTab):
                           zip(tool._epoch_names, tool._fit_data, tool._fit_results)}
         self._preview.clear()
 
-    def _on_run_finished(self, _succeeded: bool) -> None:
+    def _on_run_finished(self, succeeded: bool) -> None:
         self.marks_changed.emit()
         self._show_fit_values()
+        # Saved results are viewed in Fit2, as Main's, Stats' and Spike's:
+        # its fit curves over their data
+        if succeeded and self._tool.toolfolder is not None:
+            self.fit2.show_toolfolder(self._tool.toolfolder)
+            self.mode_tabs.setCurrentWidget(self.fit2)
+            self.view_requested.emit("plot")
 
     def _on_mode_tab_changed(self, _index: int) -> None:
         fit1 = self.mode_tabs.currentWidget() is self.fit1_page
         self.run_row.setVisible(fit1)
         self.display_row.setVisible(fit1 and self._settings is not None)
+        # The view follows: Fit1, the channel (its fits drawn over the
+        # traces); Fit2, its tab
+        self.view_requested.emit(self.preferred_view())
 
     def preferred_view(self) -> str:
-        return "channel"  # its fits are drawn over the traces
+        return "tool" if self.mode_tabs.currentWidget() is self.fit2 else "channel"
+
+    # --- Fit2: the saved results (#572) ----------------------------------------
+
+    view_label = "Fit2"  # its tab in the Plot and Table panels
+    NO_RESULTS_TITLE = "No Fit2 results yet: Run in Fit1"
+
+    def lists_view(self) -> bool:
+        return True  # Fit2's tab, to switch to (saying so, without results)
+
+    def has_results(self) -> bool:
+        return self.fit2.has_results()
+
+    def _plot_selected_array(self) -> None:
+        """Draw the array chosen in Fit2 (the panel shown doesn't change)."""
+        curves = self.fit2.selected_curves()
+        if curves is not None:
+            self.plot_view.show_curves(*curves)
+            return
+        values = self.fit2.selected_plot()
+        if values is None:
+            self.plot_view.clear(None if self.has_results() else self.NO_RESULTS_TITLE)
+        else:
+            self.plot_view.show_values(*values)
+
+    def _show_plot_values(self, *_values) -> None:
+        """Fit2's Plot: the chosen array, in the Plot panel."""
+        self._plot_selected_array()
+        self.view_requested.emit("plot")
+
+    def set_folder_actions(self, actions) -> None:
+        self.fit2.set_folder_actions(actions)  # its Folder ⋯ menu
+
+    def bind_selection_model(self, model: Any) -> None:
+        super().bind_selection_model(model)
+        self.fit2.bind_selection_model(model)
 
     # --- Settings › Fit ----------------------------------------------------
 

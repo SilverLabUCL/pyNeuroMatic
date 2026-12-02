@@ -67,6 +67,10 @@ def fit_params(func_name: str) -> tuple[str, ...]:
     return _FIT_PARAMS[func_name]
 
 
+# A function's part of its subfolders' names, if not its name capitalized
+_SUBFOLDER_NAMES = {"boltzmann": "Boltz"}
+
+
 def _param_units(param: str, xunits: str, yunits: str) -> str:
     """The units of a parameter's FT_ array (#570): y units (A, Y0, B, C0),
     x units (Tau, Mu, Sigma, X50, K, X0), y/x for a slope (M, C1) and
@@ -120,7 +124,8 @@ def _eval_model(func_name: str, result: dict, x: np.ndarray) -> np.ndarray:
         return A * np.exp(-0.5 * ((x - mu) / sg) ** 2) + Y0
     if fn == "boltzmann":
         A, X50, K, Y0 = result["A"], result["X50"], result["K"], result["Y0"]
-        return A / (1.0 + np.exp(-(x - X50) / K)) + Y0
+        from scipy.special import expit  # no overflow far from X50
+        return A * expit((x - X50) / K) + Y0
     return np.full_like(x, float("nan"), dtype=float)
 
 
@@ -570,7 +575,7 @@ class NMToolFit(NMTool):
     def guess_curve(self, data: NMData) -> tuple[np.ndarray, np.ndarray]:
         """The curve (x, y) a nonlinear fit of *data* starts from, over the
         fit window: the guesses and held values, and for a blank guess the
-        value the fit takes from the data (#571, Fit1's Show guess).
+        value the fit takes from the data (#571, Fit1's Plot guess).
 
         Raises:
             ValueError: A linear function (Line, Poly: no guesses needed),
@@ -791,7 +796,8 @@ class NMToolFit(NMTool):
         """
         if not isinstance(self.folder, NMFolder):
             return None
-        prefix = "Fit_" + self.__func_name.capitalize()
+        # e.g. Fit_Exp_Record_A_All_0; Boltzmann shortened, as names are long
+        prefix = "Fit_" + _SUBFOLDER_NAMES.get(self.__func_name, self.__func_name.capitalize())
         self._toolfolder = self._make_toolfolder(prefix, overwrite=self._overwrite)
         f = self._toolfolder
         f.notes.add(self._run_note(), readonly=True)  # how the results were made
@@ -832,6 +838,9 @@ class NMToolFit(NMTool):
                 _write("err_" + p(name), [row[name][1] if row else nan for row in rows],
                        _param_units(name, self._xunits, self._yunits))
 
+        # Fit_ and Res_ in the data's units, to plot with it (#572)
+        curve_scales = {"xscale": {"units": self._xunits} if self._xunits else None,
+                        "yscale": {"units": self._yunits} if self._yunits else None}
         fitted = [(name, d, r) for name, d, r in
                   zip(self._epoch_names, self._fit_data, results) if r is not None]
         if self.__results_residuals:  # Res_RecordA0... (#571)
@@ -840,6 +849,7 @@ class NMToolFit(NMTool):
                     "Res_" + name,
                     nparray=np.array(result["residuals"], dtype=float),
                     xarray=np.array(result["x"], dtype=float),
+                    **curve_scales,
                 )
                 self._add_note(d, note)
 
@@ -850,6 +860,7 @@ class NMToolFit(NMTool):
                     "Fit_" + name,
                     nparray=y_fit,
                     xarray=x_fit,
+                    **curve_scales,
                 )
                 self._add_note(d, note)
 

@@ -1212,13 +1212,13 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        self.assertIn("Fit_Boltzmann_0", folder.toolfolders)
+        self.assertIn("Fit_Boltz_0", folder.toolfolders)
 
     def test_output_arrays_present(self):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         for name in ("FT_A", "FT_X50", "FT_K", "FT_Y0",
                      "FT_R2", "FT_ChiSqr", "FT_Converged"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
@@ -1228,7 +1228,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(A, X50, K, C)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]),   A,   places=4)
         self.assertAlmostEqual(float(tf.data["FT_X50"].nparray[0]), X50, places=3)
         self.assertAlmostEqual(float(tf.data["FT_K"].nparray[0]),   K,   places=3)
@@ -1238,7 +1238,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         r2 = float(tf.data["FT_R2"].nparray[0])
         self.assertGreater(r2, 0.9999)
 
@@ -1247,7 +1247,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, -10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         K_fit = float(tf.data["FT_K"].nparray[0])
         self.assertLess(K_fit, 0.0)
 
@@ -1256,7 +1256,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool.func_name = "boltzmann"
         tool.results_errors = True
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         for name in ("FT_err_A", "FT_err_X50", "FT_err_K", "FT_err_Y0"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
 
@@ -1264,7 +1264,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
 
     def test_multi_epoch_array_length(self):
@@ -1273,7 +1273,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         d0 = _make_boltzmann_data(1.0, 50.0, 10.0, 0.0, name="recordA0")
         d1 = _make_boltzmann_data(2.0, 40.0,  8.0, 0.5, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         self.assertEqual(len(tf.data["FT_A"].nparray), 2)
 
     def test_p0_override_used(self):
@@ -1281,7 +1281,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool.func_name = "boltzmann"
         tool.p0 = {"X50": 50.0, "K": 10.0}
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltzmann_0")
+        tf = folder.toolfolders.get("Fit_Boltz_0")
         self.assertGreater(float(tf.data["FT_R2"].nparray[0]), 0.999)
 
     def test_config_accepts_boltzmann(self):
@@ -1493,7 +1493,7 @@ if __name__ == "__main__":
 
 
 class TestNMToolFitGuessCurve(unittest.TestCase):
-    """guess_curve: where a nonlinear fit starts (#571, Fit1's Show guess)."""
+    """guess_curve: where a nonlinear fit starts (#571, Fit1's Plot guess)."""
 
     def setUp(self):
         self.tool = NMToolFit()

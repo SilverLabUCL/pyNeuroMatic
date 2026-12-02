@@ -2929,11 +2929,14 @@ def fit_boltzmann(
             % (len(sigma), n)
         )
 
+    from scipy.special import expit  # noqa: PLC0415
+
     start = _start_values("boltzmann", x, y, p0, hold)
     A0, X50_0, K0, Y0_0 = start["A"], start["X50"], start["K"], start["Y0"]
 
     def _model(xv, A, X50, K, Y0):
-        return A / (1.0 + np.exp(-(xv - X50) / K)) + Y0
+        # A/(1 + exp(-(x-X50)/K)) + Y0, as A·expit: no overflow far from X50
+        return A * expit((xv - X50) / K) + Y0
 
     (A_f, X50_f, K_f, Y0_f), (A_e, X50_e, K_e, Y0_e), converged = _fit_held(
         _model, x, y, ["A", "X50", "K", "Y0"], [A0, X50_0, K0, Y0_0],
