@@ -1,0 +1,228 @@
+"""Fit1: review a run's saved fits, trace by trace (#578)."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PyQt6")
+pytest.importorskip("pyqtgraph")
+
+from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.app_window import NMAppWindow
+
+pytestmark = pytest.mark.gui
+
+X = np.arange(200) * 0.25  # ms
+
+
+def a_at(a: float, x0: float) -> float:
+    """A trace's A at X0: X0 blank is X begin (1 ms here, as Run)."""
+    return a * np.exp(-x0 / 5.0)
+
+
+@pytest.fixture
+def app(qtbot):
+    """Series Record (channel A x 3 epochs, A·exp(−x/5) − 70, A = 10, 11, 12)
+    fitted with Exp by Run (x 1 to 40); Auto fit off."""
+    manager = NMManager(quiet=True, command_history=True)
+    folder = manager.folders.new("Demo", select=False)
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=200)
+    for number, data in enumerate(series.channels["A"].data):
+        data.nparray = (10.0 + number) * np.exp(-X / 5.0) - 70.0
+        data.xscale.delta, data.xscale.units, data.yscale.units = 0.25, "ms", "mV"
+    manager.select_keys = {"folder": folder.name, "dataseries": series.name,
+                           "channel": "A", "epoch": "E0"}
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.tool_rail.select_tool("Fit")
+    tab = window.tool_tabs["Fit"]
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    tab.set_config_option("results_residuals", True)
+    tab.xbgn_edit.setText("1")
+    tab.xend_edit.setText("40")
+    tab.run_button.click()
+    assert tab.status_label.text() == "Complete"
+    tab._confirm = lambda *_a: True  # Clear's question: OK
+    window.fit, window.manager, window.folder, window.series = tab, manager, folder, series
+    window.toolfolder = folder.toolfolders["Fit_Exp_Record_A_All_0"]
+    return window
+
+
+def _step(app, epoch):
+    app.selection_model.update(epoch=app.series.epochs[epoch])
+
+
+def _fit_column(tab):
+    table = tab.param_table
+    return {table.item(r, tab.NAME).text(): table.item(r, tab.FIT).text()
+            for r in range(table.rowCount())}
+
+
+def _marks(app):
+    return [m.label for m in app.plot_widget.mark_overlay.marks]
+
+
+def _commands(app):
+    return [e["command"] for e in app.manager.command_history.buffer]
+
+
+def test_review_in_fit1_from_fit2(app):
+    tab = app.fit
+    assert tab.mode_tabs.currentWidget() is tab.fit2  # after a Run
+    tab.fit2.review_action.trigger()
+    assert tab.review_box.isChecked()
+    assert tab.reviewed() is app.toolfolder
+    assert tab.mode_tabs.currentWidget() is tab.fit1_page
+
+
+def test_stepping_shows_each_saved_fit(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    for epoch, a in (("E0", 10.0), ("E2", 12.0), ("E1", 11.0)):
+        _step(app, epoch)
+        assert float(_fit_column(tab)["A"]) == pytest.approx(a_at(a, 1.0), rel=1e-4)
+        assert tab.fit_info_label.text().startswith(f"RecordA{epoch[1]}: R² = 1")
+        assert tab.fit_info_label.text().endswith(", 157 points")  # x 1 to 40
+        assert _marks(app) == ["fit"]
+    # Its curve: its saved Fit_ array
+    mark = app.plot_widget.mark_overlay.marks[0]
+    assert mark.x[0] == pytest.approx(1.0)
+    assert np.allclose(mark.y, app.toolfolder.data["Fit_RecordA1"].nparray)
+
+
+def test_after_the_folder_is_reselected(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    other = app.manager.folders.new("Other", select=False)
+    series = other.new_dataseries("Wave", n_channels=1, n_epochs=1, n_points=10)
+    app.selection_model.update({"folder": other, "dataseries": series,
+                                "source": "dataseries", "channel": series.channels["A"],
+                                "epoch": series.epochs["E0"]})
+    assert tab.reviewed() is None and not tab.review_box.isEnabled()  # no runs there
+    app.selection_model.update({"folder": app.folder, "dataseries": app.series,
+                                "source": "dataseries", "channel": app.series.channels["A"],
+                                "epoch": app.series.epochs["E2"]})
+    tab.review("Fit_Exp_Record_A_All_0")
+    assert float(_fit_column(tab)["A"]) == pytest.approx(a_at(12.0, 1.0), rel=1e-4)
+
+
+def test_review_takes_the_runs_settings_and_locks_its_function(app):
+    tab, tool = app.fit, app.fit.fit_tool
+    tab.mode_tabs.setCurrentWidget(tab.fit1_page)
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("gauss"))
+    tab.xbgn_edit.setText("5")
+    tab._save_controls()
+    app.manager.command_history.enabled = True
+    tab.review("Fit_Exp_Record_A_All_0")
+    assert (tool.func_name, tool.xbgn, tool.xend) == ("exp", 1.0, 40.0)
+    assert tab.function_combo.currentData() == "exp"
+    assert "nm.fit.func_name = 'exp'" in _commands(app)
+    assert not tab.function_combo.isEnabled() and not tab.reset_button.isEnabled()
+    assert tab.xbgn_edit.isEnabled()  # the rest stays editable, for a refit
+    tab.review_box.setChecked(False)
+    assert tab.function_combo.isEnabled()
+
+
+def test_auto_fit_is_suppressed_while_reviewing(app):
+    tab = app.fit
+    tab.auto_fit_box.setChecked(True)
+    tab.review("Fit_Exp_Record_A_All_0")
+    assert not tab.auto_fit_box.isEnabled() and not tab.fit_trace_button.isEnabled()
+    tab.fit_tool.clear_fit(app.toolfolder, "RecordA1")
+    _step(app, "E1")
+    assert _marks(app) == []  # cleared: not Auto fit's
+    assert tab.fit_info_label.text() == "RecordA1: cleared"
+    tab.review_box.setChecked(False)
+    assert tab.auto_fit_box.isEnabled()
+    assert _marks(app) == ["fit"]  # Auto fit again
+
+
+def test_a_trace_not_in_the_run(app):
+    tab = app.fit
+    app.manager.fit.run_selection(app.series, channel="A", epochs="E0")  # E0 only
+    name = app.manager.fit.toolfolder.name
+    tab.review(name)
+    _step(app, "E2")
+    assert tab.fit_info_label.text() == "RecordA2: not fitted in this run"
+    assert _marks(app) == []
+    assert not tab.clear_fit_button.isEnabled() and not tab.refit_button.isEnabled()
+
+
+def test_clear_this_fit(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E1")
+    app.manager.command_history.enabled = True
+    count = len(_commands(app))
+    tab._confirm = lambda *_a: False  # Cancel: nothing changes
+    assert not tab.clear_this_fit()
+    assert float(app.toolfolder.data["FT_A"].nparray[1]) == pytest.approx(
+        a_at(11.0, 1.0), rel=1e-4)
+    assert len(_commands(app)) == count
+    tab._confirm = lambda *_a: True
+    assert tab.clear_this_fit()
+    assert np.isnan(app.toolfolder.data["FT_A"].nparray[1])
+    assert "Fit_RecordA1" not in app.toolfolder.data
+    assert _commands(app)[count:] == [
+        "nm.fit.clear_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
+        "'RecordA1')"]
+    assert tab.fit_info_label.text() == "RecordA1: cleared"
+    assert _marks(app) == [] and _fit_column(tab)["A"] == ""
+    assert not tab.clear_fit_button.isEnabled() and tab.refit_button.isEnabled()
+
+
+def test_refit_this_trace(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E2")
+    tab.clear_this_fit()
+    app.manager.command_history.enabled = True
+    count = len(_commands(app))
+    tab.xbgn_edit.setText("2")
+    tab.param_table.item(1, tab.GUESS).setText("4")  # Tau
+    result = tab.refit_this_trace()
+    assert result["A"] == pytest.approx(a_at(12.0, 2.0), rel=1e-4)  # X0: X begin 2
+    assert float(app.toolfolder.data["FT_A"].nparray[2]) == pytest.approx(
+        a_at(12.0, 2.0), rel=1e-4)
+    assert app.toolfolder.data["Fit_RecordA2"].xarray[0] == pytest.approx(2.0)
+    assert _commands(app)[-1] == (
+        "nm.fit.refit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
+        "nm.folders['Demo'].data['RecordA2'])")
+    assert "nm.fit.p0 = {'Tau': 4.0}" in _commands(app)[count:]
+    assert str(list(app.toolfolder.notes)[-1]["note"]).startswith("RecordA2 refitted: x 2 to 40")
+    assert _marks(app) == ["fit"]
+    assert tab.status_label.text().startswith("Refitted RecordA2: R² = 1")
+
+
+def test_a_failed_refit_leaves_the_row(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E1")
+    before = app.toolfolder.data["FT_A"].nparray.copy()
+    tab.xbgn_edit.setText("100")
+    tab.xend_edit.setText("200")  # no points
+    assert tab.refit_this_trace() is None
+    assert "RecordA1 not refitted" in tab.status_label.text()
+    np.testing.assert_array_equal(app.toolfolder.data["FT_A"].nparray, before)
+
+
+def test_fit2_follows_a_clear_and_a_refit(app):
+    tab, fit2 = app.fit, app.fit.fit2
+    fit2.select_array("FT_A")
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E1")
+    tab.clear_this_fit()
+    table = fit2.tables.arrays_table
+    assert table.item(1, 0).text() == "NaN"
+    assert fit2.details.toPlainText().endswith("NaN for: RecordA1")
+    tab.refit_this_trace()
+    assert float(table.item(1, 0).text()) == pytest.approx(a_at(11.0, 1.0), rel=1e-4)
+    # The curves in the rows' order, the refitted one made last
+    fit2.select_array("Fit_")
+    assert fit2.tables.columns == ["Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+
+
+def test_a_new_run_is_reviewed(app):
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    tab.run_button.click()
+    assert tab.reviewed().name == "Fit_Exp_Record_A_All_1"

@@ -232,6 +232,32 @@ class FitToolTab(SelectionRunTab):
         try_row.addWidget(self.show_guess_box)
         try_row.addStretch(1)
         layout.addLayout(try_row)
+        # Review a run's saved fits, trace by trace with < > (#578)
+        review_row = QtWidgets.QHBoxLayout()
+        self.review_box = QtWidgets.QCheckBox("Review", self)
+        self.review_box.setToolTip(
+            "Step through a saved run's fits with < >: each trace's fit over it and "
+            "its values in the table (Auto fit off). Its function is used, and locked")
+        review_row.addWidget(self.review_box)
+        self.review_combo = QtWidgets.QComboBox(self)
+        self.review_combo.setObjectName("fitReviewFolder")
+        self.review_combo.setToolTip("The Fit subfolder reviewed")
+        # As wide as its subfolder names (e.g. Fit_Exp_Record_A_All_0)
+        self.review_combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        review_row.addWidget(self.review_combo)
+        self.clear_fit_button = QtWidgets.QPushButton("Clear", self)
+        self.clear_fit_button.setToolTip(
+            "Clear this trace's fit in the subfolder: its row NaN, its Fit_ and "
+            "Res_ arrays deleted")
+        review_row.addWidget(self.clear_fit_button)
+        self.refit_button = QtWidgets.QPushButton("Refit", self)
+        self.refit_button.setToolTip(
+            "Fit this trace again with the guesses, holds, X range and X0 here, "
+            "saving it in its row of the subfolder")
+        review_row.addWidget(self.refit_button)
+        review_row.addStretch(1)
+        layout.addLayout(review_row)
         self.fit_info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: R² = 0.998, 200 points"
         self.fit_info_label.setWordWrap(True)
         self.fit_info_label.setTextInteractionFlags(
@@ -250,6 +276,10 @@ class FitToolTab(SelectionRunTab):
         self.show_guess_box.toggled.connect(lambda _on: self.marks_changed.emit())
         self.auto_fit_box.toggled.connect(
             lambda on: self.set_config_option("auto_fit", bool(on)))
+        self.review_box.toggled.connect(self._on_review_toggled)
+        self.review_combo.currentIndexChanged.connect(self._on_review_folder_changed)
+        self.clear_fit_button.clicked.connect(self.clear_this_fit)
+        self.refit_button.clicked.connect(self.refit_this_trace)
         self.run_finished.connect(self._on_run_finished)
         self.mode_tabs.currentChanged.connect(self._on_mode_tab_changed)
 
@@ -260,10 +290,12 @@ class FitToolTab(SelectionRunTab):
         self.fit2.plot_requested.connect(self._show_plot_values)
         self.fit2.curves_requested.connect(self._show_plot_values)
         self.fit2.table_requested.connect(lambda: self.view_requested.emit("table"))
+        self.fit2.review_requested.connect(self.review)
         # The plot follows the array chosen in Fit2
         self.fit2.array_changed.connect(self._plot_selected_array)
         self._plot_selected_array()
         self._load_controls()
+        self._refresh_review_combo()
 
     @property
     def fit_tool(self) -> NMToolFit:
@@ -480,11 +512,15 @@ class FitToolTab(SelectionRunTab):
         self._auto = None  # the data may have changed
         self._load_controls()  # e.g. set by a command
         self.fit2.refresh()
+        self._refresh_review_combo()
 
     # --- the fits shown: Fit this trace, the last run's, or Auto fit ----------
 
     def set_trace(self, data) -> None:
         self._trace = data
+        if self._folder() is not self._review_folder:  # another folder: its runs
+            self._refresh_review_combo()
+        self._update_review_buttons()
         self._show_fit_values()
 
     def fit_of(self, data) -> dict | None:
@@ -500,6 +536,12 @@ class FitToolTab(SelectionRunTab):
                 and name in tool._epoch_names):
             index = len(tool._epoch_names) - 1 - tool._epoch_names[::-1].index(name)
             return tool._fit_results[index]
+        reviewed = self.reviewed()
+        if reviewed is not None:  # the saved fit, not Auto fit's (#578)
+            try:
+                return self._tool.saved_fit(reviewed, data)
+            except (ValueError, KeyError):
+                return None
         if name in self._run_fits:
             return self._run_fits[name][1]
         if name in self._preview:
@@ -606,6 +648,13 @@ class FitToolTab(SelectionRunTab):
             self.fit_info_label.setText(
                 f"{data.name}: R² = {fit['r2']:.6g}"
                 + (f", {points} points" if points is not None else ""))
+        elif data is not None and self.reviewed() is not None:
+            status = self._review_status(data)
+            self.fit_info_label.setText({
+                "failed": f"{data.name}: the fit failed (NaN)",
+                "cleared": f"{data.name}: cleared",
+                "absent": f"{data.name}: not fitted in this run",
+            }.get(status, ""))
         elif data is not None and data.name in self._failed:
             self.fit_info_label.setText(
                 f"{data.name}: the fit failed ({self._failed[data.name]})")
@@ -669,7 +718,7 @@ class FitToolTab(SelectionRunTab):
         fit = self.fit_of(data)
         if fit is None or not fit.get("converged", True):
             return marks
-        x, y = self._tool.fit_curve(data, fit)
+        x, y = fit["curve"] if "curve" in fit else self._tool.fit_curve(data, fit)
         if len(x) == 0:
             return marks
         marks.append(PlotMark("line", [float(v) for v in x], [float(v) for v in y],
@@ -686,6 +735,164 @@ class FitToolTab(SelectionRunTab):
             return None
         return PlotMark("line", [float(v) for v in x], [float(v) for v in y],
                         self.GUESS_COLOR, dashed=True, label="guess")
+
+    # --- Review a run's fits (#578) ----------------------------------------------
+
+    _review_folder = None  # the folder whose Fit subfolders are listed
+
+    def _folder(self):
+        folder = self.selection.get("folder") if self.selection else None
+        return folder if folder is not None and hasattr(folder, "toolfolders") else None
+
+    def reviewed(self):
+        """The Fit subfolder reviewed, or None (Review off)."""
+        if not self.review_box.isChecked():
+            return None
+        folder, name = self._folder(), self.review_combo.currentData()
+        if folder is None or name is None:
+            return None
+        return folder.toolfolders.get(name)
+
+    def _refresh_review_combo(self, select: str | None = None) -> None:
+        """List the folder's Fit subfolders, keeping the one chosen (else
+        *select*, else the newest)."""
+        folder = self._folder()
+        names = ([n for n in folder.toolfolders.keys() if n.startswith("Fit_")]
+                 if folder is not None else [])
+        previous = self.review_combo.currentData()
+        if folder is not self._review_folder:
+            previous = None  # another folder's runs
+        self._review_folder = folder
+        chosen = select if select in names else previous if previous in names else (
+            names[-1] if names else None)
+        self.review_combo.blockSignals(True)
+        self.review_combo.clear()
+        for name in names:
+            self.review_combo.addItem(name, name)
+        self.review_combo.setCurrentIndex(names.index(chosen) if chosen else -1)
+        self.review_combo.blockSignals(False)
+        self.review_box.setEnabled(bool(names))
+        if not names and self.review_box.isChecked():
+            self.review_box.setChecked(False)  # nothing to review
+        elif self.review_box.isChecked() and chosen != previous:
+            self._apply_run_settings()
+        self._update_review_buttons()
+
+    def review(self, name: str) -> None:
+        """Review Fit subfolder *name* in Fit1 (Fit2's Review in Fit1…)."""
+        self._refresh_review_combo(select=name)
+        index = self.review_combo.findData(name)
+        if index < 0:
+            return
+        self.review_combo.setCurrentIndex(index)
+        self.review_box.setChecked(True)
+        self.mode_tabs.setCurrentWidget(self.fit1_page)
+
+    def _on_review_toggled(self, on: bool) -> None:
+        if on:
+            self._apply_run_settings()
+        self._lock_for_review(on)
+        self._emit_changed()
+
+    def _on_review_folder_changed(self, _index: int) -> None:
+        if self.review_box.isChecked():
+            self._apply_run_settings()
+        self._update_review_buttons()
+        self._emit_changed()
+
+    def _apply_run_settings(self) -> None:
+        """The run's function, X range, X0 and weights, in the tool and here
+        (a command each that changes), so the table's rows match the run."""
+        reviewed = self.reviewed()
+        if reviewed is None:
+            return
+        try:
+            settings = self._tool.run_settings(reviewed)
+        except ValueError as error:
+            self.show_warning(str(error))
+            return
+        tool = self._tool
+        for key, value in settings.items():
+            if key == "x_origin" and settings["func_name"] not in ("exp", "exp2"):
+                continue
+            if value != getattr(tool, key) and (key != "func_name" or value):
+                setattr(tool, key, value)
+        self._chosen = True
+        self._forget_fits()
+        self._load_controls()
+        self._lock_for_review(True)
+
+    def _lock_for_review(self, on: bool) -> None:
+        """Reviewing: the run's function, locked; no Auto fit or Fit this trace."""
+        for widget in (self.function_combo, self.degree_spin, self.reset_button):
+            widget.setEnabled(not on)
+        self.auto_fit_box.setEnabled(not on)
+        self.fit_trace_button.setEnabled(not on)
+        self.review_combo.setEnabled(on)
+        if not on:
+            self.reset_button.setEnabled(self.func_name() is not None)
+        self._update_review_buttons()
+
+    def _review_status(self, data) -> str:
+        reviewed = self.reviewed()
+        if reviewed is None or data is None:
+            return "absent"
+        try:
+            return self._tool.fit_status(reviewed, data)
+        except (ValueError, KeyError):
+            return "absent"
+
+    def _update_review_buttons(self) -> None:
+        status = self._review_status(self._trace)
+        self.clear_fit_button.setEnabled(status in ("fitted", "failed"))
+        self.refit_button.setEnabled(status != "absent")
+
+    def _confirm(self, title: str, text: str) -> bool:
+        """Ask before a change that can't be undone (replaced in tests)."""
+        answer = QtWidgets.QMessageBox.question(
+            self, title, text,
+            QtWidgets.QMessageBox.StandardButton.Ok | QtWidgets.QMessageBox.StandardButton.Cancel,
+            QtWidgets.QMessageBox.StandardButton.Cancel)
+        return answer == QtWidgets.QMessageBox.StandardButton.Ok
+
+    def _after_review_change(self) -> None:
+        """A row changed: the Plot, the table and Fit2 show it."""
+        self.fit2.refresh()
+        self._update_review_buttons()
+        self.marks_changed.emit()
+        self._show_fit_values()
+
+    def clear_this_fit(self) -> bool:
+        """Clear (#578): the trace's fit in the subfolder reviewed, asked first."""
+        reviewed, data = self.reviewed(), self._trace
+        if reviewed is None or data is None:
+            return False
+        if not self._confirm("Clear Fit", f"Clear {data.name}'s fit in {reviewed.name}? "
+                             "Its row becomes NaN and its Fit_ and Res_ arrays are "
+                             "deleted (Refit can fit it again)."):
+            return False
+        try:
+            self._tool.clear_fit(reviewed, data.name)
+        except ValueError as error:
+            self.show_warning(str(error))
+            return False
+        self.set_status(f"Cleared {data.name}'s fit")
+        self._after_review_change()
+        return True
+
+    def refit_this_trace(self) -> dict | None:
+        """Refit (#578): the trace again, with the settings here, into its row."""
+        reviewed, data = self.reviewed(), self._trace
+        if reviewed is None or data is None or not self._save_controls():
+            return None
+        try:
+            result = self._tool.refit(reviewed, data)
+        except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
+            self.show_warning(f"{data.name} not refitted: {error}")
+            return None
+        self.set_status(f"Refitted {data.name}: R² = {result['r2']:.6g}")
+        self._after_review_change()
+        return result
 
     # --- Run -------------------------------------------------------------------
 
@@ -710,6 +917,9 @@ class FitToolTab(SelectionRunTab):
         self._preview.clear()
 
     def _on_run_finished(self, succeeded: bool) -> None:
+        # Reviewing: the new run's subfolder
+        new = self._tool.toolfolder if succeeded else None
+        self._refresh_review_combo(select=new.name if new is not None else None)
         self.marks_changed.emit()
         self._show_fit_values()
         # Saved results are viewed in Fit2, as Main's, Stats' and Spike's:

@@ -21,13 +21,14 @@ Paper: https://doi.org/10.3389/fninf.2018.00014
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
 from pyneuromatic.tools.nm_tool import NMTool
 from pyneuromatic.tools.nm_tool_config import NMToolConfig
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
-from pyneuromatic.core.nm_data import NMData
+from pyneuromatic.core.nm_data import NMData, nm_ref
 from pyneuromatic.core.nm_folder import NMFolder
 import pyneuromatic.core.nm_command_history as nmch
 import pyneuromatic.core.nm_configurations as nmc
@@ -572,6 +573,252 @@ class NMToolFit(NMTool):
             weights=weights,
         )
 
+    # ------------------------------------------------------------------
+    # Reviewing a run's fits (#578): a Fit subfolder's saved rows
+
+    _NOTE_FIELD = re.compile(r"(\w+)=([^,()]+)")
+    # The rows' data and epochs: not results
+    _ROW_ARRAYS = ("FT_data_names", "FT_epoch_num")
+
+    @classmethod
+    def run_settings(cls, toolfolder: NMToolFolder) -> dict:
+        """How *toolfolder*'s run was set up, from its FT_ arrays' note:
+        ``func_name``, ``xbgn``, ``xend``, ``x_origin`` and ``weights_prefix``.
+
+        Raises:
+            ValueError: *toolfolder* has no Fit run's note.
+        """
+        for name, data in toolfolder.data.items():
+            if not name.startswith("FT_") or name in cls._ROW_ARRAYS:
+                continue
+            for note in data.notes:
+                text = str(note["note"])
+                if text.startswith("NMFit("):
+                    fields = {k: v.strip().strip("'\"")
+                              for k, v in cls._NOTE_FIELD.findall(text)}
+                    return {
+                        "func_name": fields.get("func_name", ""),
+                        "xbgn": float(fields.get("xbgn", "-inf")),
+                        "xend": float(fields.get("xend", "inf")),
+                        "x_origin": float(fields.get("x_origin", "0")),
+                        "weights_prefix": fields.get("weights_prefix", ""),
+                    }
+        raise ValueError("%s has no Fit run's note" % toolfolder.name)
+
+    @staticmethod
+    def _row_paths(toolfolder: NMToolFolder) -> list[str]:
+        names = toolfolder.data.get("FT_data_names")
+        if names is None or names.nparray is None:
+            return []
+        return [str(p) if p is not None else "" for p in names.nparray]
+
+    def row_of(self, toolfolder: NMToolFolder, data: NMData | str) -> int | None:
+        """*data*'s row in *toolfolder* (FT_data_names: paths), by its path
+        or name; None if it wasn't in the run."""
+        name = data if isinstance(data, str) else data.name
+        path = None if isinstance(data, str) else data.path_str
+        for row, entry in enumerate(self._row_paths(toolfolder)):
+            if entry and (entry == path or entry.rsplit(".", 1)[-1] == name):
+                return row
+        return None
+
+    def _row_value(self, toolfolder: NMToolFolder, name: str, row: int) -> float:
+        data = toolfolder.data.get(name)
+        values = data.nparray if data is not None else None
+        if values is None or row >= len(values):
+            return math.nan
+        return float(values[row])
+
+    def fit_status(self, toolfolder: NMToolFolder, data: NMData | str) -> str:
+        """*data*'s fit in *toolfolder*: ``"fitted"``, ``"failed"`` (NaN),
+        ``"cleared"`` (by :meth:`clear_fit`) or ``"absent"`` (not in the run)."""
+        row = self.row_of(toolfolder, data)
+        if row is None:
+            return "absent"
+        func = self.run_settings(toolfolder)["func_name"]
+        if any(math.isfinite(self._row_value(toolfolder, "FT_" + self._pname(p), row))
+               for p in fit_params(func)):
+            return "fitted"
+        name = data if isinstance(data, str) else data.name
+        for note in reversed(list(toolfolder.notes)):
+            text = str(note["note"])
+            if text.startswith(name + " cleared"):
+                return "cleared"
+            if text.startswith(name + " refitted"):
+                break
+        return "failed"
+
+    def as_plotted(self, data: NMData) -> NMData:
+        """*data* as it's fitted: with its channel's filters and transforms,
+        if it's a channel's (the Plot's view, as a run fits it)."""
+        folder = getattr(data, "_parent", None)
+        for series in getattr(folder, "dataseries", {}).values():
+            for channel in series.channels.values():
+                if any(d is data for d in channel.data):
+                    return channel.transformed(data)
+        return data
+
+    def saved_fit(self, toolfolder: NMToolFolder, data: NMData) -> dict | None:
+        """*data*'s saved fit in *toolfolder* as a fit result (as
+        :meth:`fit_data`'s, for its values and R²), with ``"curve"``: its
+        Fit_ array's (x, y), else the curve its values make over the run's X
+        range; None if it has none (failed, cleared or not in the run)."""
+        if self.fit_status(toolfolder, data) != "fitted":
+            return None
+        row = self.row_of(toolfolder, data)
+        settings = self.run_settings(toolfolder)
+        func = settings["func_name"]
+        value = lambda p: self._row_value(toolfolder, "FT_" + self._pname(p), row)  # noqa: E731
+        error = lambda p: self._row_value(toolfolder, "FT_err_" + self._pname(p), row)  # noqa: E731
+        params = fit_params(func)
+        if func == "line":
+            result = {"slope": value("M"), "slope_err": error("M"),
+                      "intercept": value("B"), "intercept_err": error("B")}
+        elif func.startswith("poly"):
+            result = {"coefficients": [value(p) for p in params],
+                      "coef_errors": [error(p) for p in params]}
+        else:
+            result = {}
+            for p in params:
+                result[p], result[p + "_err"] = value(p), error(p)
+            x0 = self._row_value(toolfolder, "FT_X0", row)
+            result["X0"] = x0 if math.isfinite(x0) else settings["x_origin"]
+        result["r2"] = self._row_value(toolfolder, "FT_R2", row)
+        result["converged"] = True
+        plotted = self.as_plotted(data)
+        x, _y = self._window(plotted, settings["xbgn"], settings["xend"])
+        result["n"] = int(x.size)
+        curve = toolfolder.data.get("Fit_" + data.name)
+        if curve is not None and curve.nparray is not None:
+            cx = (np.asarray(curve.xarray, dtype=float) if curve.xarray is not None
+                  else curve.xscale.start + curve.xscale.delta * np.arange(len(curve.nparray)))
+            result["curve"] = (cx, np.asarray(curve.nparray, dtype=float))
+        else:
+            result["curve"] = (x, _eval_model(func, result, x))
+        return result
+
+    @staticmethod
+    def _window(data: NMData, xbgn: float, xend: float) -> tuple[np.ndarray, np.ndarray]:
+        """*data*'s (x, y) from *xbgn* to *xend*, NaNs left out."""
+        if data.nparray is None:
+            return np.array([]), np.array([])
+        xstart = data.xscale.start if data.xscale.start is not None else 0.0
+        xdelta = data.xscale.delta if data.xscale.delta is not None else 1.0
+        xarray = None if data.xarray is None else np.asarray(data.xarray, dtype=float)
+        return nm_math._extract_xy_window(
+            np.asarray(data.nparray, dtype=float), xstart, xdelta, xarray,
+            xbgn, xend, ignore_nans=True)
+
+    def _set_row(self, toolfolder: NMToolFolder, name: str, row: int, value: float) -> None:
+        data = toolfolder.data.get(name)
+        if data is None or data.nparray is None or row >= len(data.nparray):
+            return
+        values = np.array(data.nparray, dtype=float)
+        values[row] = value
+        data.nparray = values
+
+    def _result_arrays(self, toolfolder: NMToolFolder) -> list[str]:
+        return [n for n in toolfolder.data.keys()
+                if n.startswith("FT_") and n not in self._ROW_ARRAYS]
+
+    @nmch.records_command
+    def clear_fit(self, toolfolder: NMToolFolder, name: str) -> None:
+        """Clear trace *name*'s fit in *toolfolder* (#578): its row NaN in
+        every FT_ array (Converged 0), its Fit_ and Res_ arrays deleted, and
+        a note, e.g. "RecordA3 cleared". One command, e.g.::
+
+            nm.fit.clear_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'],
+                             'RecordA3')
+
+        Raises:
+            ValueError: *name* wasn't in the run.
+        """
+        row = self.row_of(toolfolder, name)
+        if row is None:
+            raise ValueError("%s isn't in %s" % (name, toolfolder.name))
+        for array in self._result_arrays(toolfolder):
+            self._set_row(toolfolder, array, row, 0.0 if array == "FT_Converged" else math.nan)
+        for prefix in ("Fit_", "Res_"):
+            if prefix + name in toolfolder.data:
+                toolfolder.data.pop(prefix + name)
+        toolfolder.notes.add("%s cleared" % name, readonly=True)
+        nmh.history("fit: %s: %s cleared" % (toolfolder.name, name))
+        nmch.add_nm_command("%s.clear_fit(%s, %r)" % (self._name, nm_ref(toolfolder), name))
+
+    @nmch.records_command
+    def refit(self, toolfolder: NMToolFolder, data: NMData) -> dict:
+        """Fit *data* again into its row of *toolfolder* (#578), with the
+        tool's settings (guesses, holds, X range, X0, weights; the run's
+        function), on the data as it's plotted (its channel's transforms):
+        its FT_ values, errors, R², χ² and Converged, and its Fit_ and Res_
+        arrays if the run saved them; a note says how. One command, e.g.::
+
+            nm.fit.refit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'],
+                         nm.folders['Demo'].data['RecordA3'])
+
+        Returns:
+            The fit's result.
+
+        Raises:
+            ValueError: Another function than the run's, *data* not in the
+                run, or the fit can't be done or doesn't converge (the row
+                is left as it was).
+        """
+        settings = self.run_settings(toolfolder)
+        func = self.__func_name
+        if func != settings["func_name"]:
+            raise ValueError("refit uses the run's function (%s), not %s"
+                             % (settings["func_name"], func))
+        row = self.row_of(toolfolder, data)
+        if row is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        fitted = self.as_plotted(data)
+        try:
+            result = self.fit_data(fitted, self.weights_for(data))
+        except (RuntimeError, np.linalg.LinAlgError) as error:
+            raise ValueError(str(error)) from None
+        if not result.get("converged", True):
+            raise ValueError("it didn't converge: try other guesses")
+        values = _result_values(func, result)
+        for p, (value, error) in values.items():
+            self._set_row(toolfolder, "FT_" + self._pname(p), row, value)
+            self._set_row(toolfolder, "FT_err_" + self._pname(p), row, error)
+        if "X0" in result:
+            self._set_row(toolfolder, "FT_X0", row, result["X0"])
+        self._set_row(toolfolder, "FT_R2", row, result["r2"])
+        self._set_row(toolfolder, "FT_ChiSqr", row, result["chi_sqr"])
+        self._set_row(toolfolder, "FT_Converged", row, 1.0)
+        # Its curve and residuals, if the run saved them (any trace's)
+        units = {"xscale": {"units": fitted.xscale.units} if fitted.xscale.units else None,
+                 "yscale": {"units": fitted.yscale.units} if fitted.yscale.units else None}
+        names = list(toolfolder.data.keys())
+        for prefix, (x, y) in (
+                ("Fit_", self.fit_curve(fitted, result)),
+                ("Res_", (np.asarray(result["x"], dtype=float),
+                          np.asarray(result["residuals"], dtype=float)))):
+            if not any(n.startswith(prefix) for n in names):
+                continue
+            existing = toolfolder.data.get(prefix + data.name)
+            if existing is not None:  # in its place in the list
+                existing.nparray = np.asarray(y, dtype=float)
+                existing.xarray = np.asarray(x, dtype=float)
+            else:
+                toolfolder.data.new(prefix + data.name, nparray=np.asarray(y, dtype=float),
+                                    xarray=np.asarray(x, dtype=float), **units)
+        how = ["x %g to %g" % (self._xbgn, self._xend)]
+        if func in ("exp", "exp2"):
+            how.append("x_origin %g" % self.__x_origin)
+        if self.__p0:
+            how.append("guesses %s" % ", ".join("%s=%g" % kv for kv in self.__p0.items()))
+        if self.__hold:
+            how.append("hold %s" % ", ".join("%s=%g" % kv for kv in self.__hold.items()))
+        if self.__weights_prefix:
+            how.append("weights %s<array>" % self.__weights_prefix)
+        toolfolder.notes.add("%s refitted: %s" % (data.name, "; ".join(how)), readonly=True)
+        nmh.history("fit: %s: %s refitted, R²=%.4f" % (toolfolder.name, data.name, result["r2"]))
+        nmch.add_nm_command("%s.refit(%s, %s)" % (self._name, nm_ref(toolfolder), nm_ref(data)))
+        return result
+
     def guess_curve(self, data: NMData) -> tuple[np.ndarray, np.ndarray]:
         """The curve (x, y) a nonlinear fit of *data* starts from, over the
         fit window: the guesses and held values, and for a blank guess the
@@ -656,6 +903,7 @@ class NMToolFit(NMTool):
         Returns:
             True on success.
         """
+        self._last_added = False  # for discard_last
         source = self.data
         if not isinstance(source, NMData):
             raise RuntimeError("no data selected")
@@ -681,7 +929,19 @@ class NMToolFit(NMTool):
         self._fit_data.append(data)
         self._data_paths.append(source.path_str)
         self._epoch_numbers.append(epoch.number if epoch is not None else None)
+        self._last_added = True
         return True
+
+    def discard_last(self) -> None:
+        """Drop the fit of the data array :meth:`run` just fitted (an epoch
+        omitted from the run, #472): it gets no row in the FT_ arrays."""
+        if not getattr(self, "_last_added", False):
+            return  # it had no data
+        self._last_added = False
+        for values in (self._fit_results, self._epoch_names, self._fit_data,
+                       self._data_paths, self._epoch_numbers):
+            if values:
+                values.pop()
 
     def _warn_failed(self, data: NMData, why: str) -> None:
         """A failed fit (#570): its row is NaN, and the run carries on."""

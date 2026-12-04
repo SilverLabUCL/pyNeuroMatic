@@ -42,8 +42,11 @@ def ft_arrays(toolfolder: NMToolFolder) -> list[str]:
 
 
 def per_trace(toolfolder: NMToolFolder, prefix: str) -> list[NMData]:
-    """The subfolder's arrays named *prefix* + a trace's name (Fit_RecordA0...)."""
-    return [d for name, d in toolfolder.data.items() if name.startswith(prefix)]
+    """The subfolder's arrays named *prefix* + a trace's name (Fit_RecordA0...),
+    in the order of the rows (a refitted trace's is made last, #578)."""
+    arrays = [d for name, d in toolfolder.data.items() if name.startswith(prefix)]
+    order = {path.rsplit(".", 1)[-1]: i for i, path in enumerate(data_paths(toolfolder))}
+    return sorted(arrays, key=lambda d: order.get(d.name[len(prefix):], len(order)))
 
 
 def data_paths(toolfolder: NMToolFolder) -> list[str]:
@@ -177,6 +180,8 @@ class Fit2Panel(ResultsPanel):
 
     # Plot with Fit_ or Res_ chosen: the curves (selected_curves)
     curves_requested = QtCore.pyqtSignal()
+    # Folder ⋯ › Review in Fit1…: the subfolder's name (#578)
+    review_requested = QtCore.pyqtSignal(str)
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(manager, parent)
@@ -184,7 +189,24 @@ class Fit2Panel(ResultsPanel):
             "Plot the chosen array: an FT_ array against its epochs, the fit "
             "curves (Fit_) over the data they fit, or the residuals (Res_)")
         self.tables.column_selected.connect(self._on_table_column_selected)
+        # Review its fits trace by trace, in Fit1 (#578)
+        self.review_action = QtGui.QAction("Review in Fit1…", self.folder_menu)
+        self.review_action.setToolTip(
+            "Step through the subfolder's fits in Fit1 with < >, to clear or refit them")
+        self.folder_menu.insertAction(self.rename_folder_action, self.review_action)
+        self.folder_menu.insertSeparator(self.rename_folder_action)
+        self.review_action.triggered.connect(self._request_review)
         self.refresh()
+
+    def _request_review(self, _checked: bool = False) -> None:
+        toolfolder = self.toolfolder()
+        if toolfolder is not None:
+            self.review_requested.emit(toolfolder.name)
+
+    def _update_folder_actions(self) -> None:
+        super()._update_folder_actions()
+        if hasattr(self, "review_action"):
+            self.review_action.setEnabled(self.toolfolder() is not None)
 
     # --- Fit's parts of the panel --------------------------------------------
 
