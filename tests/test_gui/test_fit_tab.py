@@ -418,3 +418,30 @@ def test_the_run_button_says_what_a_run_does(app):
     assert tab.run_button.toolTip() == "Stop the run (Esc)"
     tab._show_run_button(running=False)
     assert tab.run_button.toolTip() == tab.RUN_TIP
+
+
+def test_ask_then_omit_leaves_epochs_out_of_the_run(app):
+    """Progress › Ask after each: Omit, as on Stats1 and Spike1 (#472)."""
+    app.manager.settings.run_display = "ask"
+    app._apply_settings()
+    tab = app.fit
+    tab.auto_fit_box.setChecked(False)
+    answers = ["continue", "omit", "all"]  # E1 omitted
+    shown = []
+
+    def prompt(_text):
+        shown.append(tab.prompt_buttons["omit"].isVisibleTo(tab))
+        answer = answers.pop(0) if answers else "cancel"
+        QtCore.QTimer.singleShot(0, lambda: tab.answer_prompt(answer))
+
+    tab.prompt_shown.connect(prompt)
+    app.selection_model.update(epoch_set="All")
+    tab.run_button.click()
+    assert shown[0]  # Omit offered
+    folder = tab.fit_tool.toolfolder
+    assert np.allclose(folder.data["FT_A"].nparray, [10.0, 12.0], rtol=1e-4)  # E0, E2
+    assert "Fit_RecordA1" not in folder.data
+    assert tab.status_label.text() == "Complete (omitted E1)"
+    runs = [e["command"] for e in app.manager.command_history.buffer
+            if "run_selection" in e["command"]]
+    assert runs[-1].endswith("epochs='all', omit=['E1'])")

@@ -1538,3 +1538,115 @@ class TestNMToolFitGuessCurve(unittest.TestCase):
         self.tool.xbgn, self.tool.xend = 200.0, 300.0
         with self.assertRaisesRegex(ValueError, "no data points"):
             self.tool.guess_curve(self.data)
+
+
+class TestNMToolFitReview(unittest.TestCase):
+    """A run's saved fits, reviewed, cleared and refitted (#578)."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        fit = self.nm.fit
+        fit.func_name = "exp"
+        fit.xbgn, fit.xend = 1.0, 40.0
+        fit.results_residuals = True
+        fit.run_selection(self.series, channel="A", epochs="all")
+        self.tf = fit.toolfolder
+        self.data = self.series.channels["A"].data
+
+    def test_omit_drops_the_last_epoch(self):
+        fit = self.nm.fit
+        self.assertTrue(fit.can_omit)
+        omitted = []
+
+        def progress(done, total):
+            if done == 2:
+                omitted.append(fit.omit_last())
+            return True
+
+        fit.progress = progress
+        fit.run_selection(self.series, channel="A", epochs="all")
+        f = fit.toolfolder
+        self.assertEqual(omitted, ["E1"])
+        self.assertEqual([str(n) for n in f.data["FT_data_names"].nparray],
+                         [d.path_str for i, d in enumerate(self.data) if i != 1])
+        self.assertEqual(list(f.data["FT_epoch_num"].nparray), [0, 2, 3, 4])
+        self.assertEqual(len(f.data["FT_A"].nparray), 4)
+        self.assertNotIn("Fit_RecordA1", f.data)
+        self.assertIn("omitted: E1", [n["note"] for n in f.notes])
+
+    def test_run_settings_from_the_note(self):
+        self.assertEqual(NMToolFit.run_settings(self.tf), {
+            "func_name": "exp", "xbgn": 1.0, "xend": 40.0, "x_origin": 0.0,
+            "weights_prefix": ""})
+
+    def test_saved_fit(self):
+        result = self.nm.fit.saved_fit(self.tf, self.data[2])
+        self.assertAlmostEqual(result["A"], 12.0, places=3)
+        self.assertAlmostEqual(result["Tau"], 5.0, places=3)
+        self.assertEqual(result["n"], 157)  # x 1 to 40 ms
+        x, y = result["curve"]  # its Fit_ array
+        np.testing.assert_allclose(x, self.tf.data["Fit_RecordA2"].xarray)
+        self.assertEqual(self.nm.fit.fit_status(self.tf, self.data[2]), "fitted")
+
+    def test_saved_fit_without_fit_arrays(self):
+        nm, folder, series = _nm_series()
+        nm.fit.func_name = "exp"
+        nm.fit.results_fit_array = False
+        nm.fit.run_selection(series, channel="A", epochs="all")
+        data = series.channels["A"].data[1]
+        x, y = nm.fit.saved_fit(nm.fit.toolfolder, data)["curve"]  # from its values
+        np.testing.assert_allclose(y, data.nparray, atol=1e-3)
+
+    def test_a_trace_not_in_the_run(self):
+        other = self.folder.data.new("Other", nparray=np.zeros(10))
+        self.assertEqual(self.nm.fit.fit_status(self.tf, other), "absent")
+        self.assertIsNone(self.nm.fit.saved_fit(self.tf, other))
+
+    def test_clear_fit(self):
+        self.nm.command_history.enabled = True
+        self.nm.fit.clear_fit(self.tf, "RecordA3")
+        self.assertTrue(np.isnan(self.tf.data["FT_A"].nparray[3]))
+        self.assertTrue(np.isnan(self.tf.data["FT_err_Tau"].nparray[3]))
+        self.assertTrue(np.isnan(self.tf.data["FT_R2"].nparray[3]))
+        self.assertEqual(float(self.tf.data["FT_Converged"].nparray[3]), 0.0)
+        self.assertNotIn("Fit_RecordA3", self.tf.data)
+        self.assertNotIn("Res_RecordA3", self.tf.data)
+        self.assertAlmostEqual(float(self.tf.data["FT_A"].nparray[2]), 12.0, places=3)
+        self.assertEqual(self.nm.fit.fit_status(self.tf, self.data[3]), "cleared")
+        self.assertEqual(str(list(self.tf.notes)[-1]["note"]), "RecordA3 cleared")
+        commands = [e["command"] for e in self.nm.command_history.buffer]
+        self.assertEqual(commands[-1], "nm.fit.clear_fit(nm.folders['Demo']"
+                         ".toolfolders['Fit_Exp_Record_A_All_0'], 'RecordA3')")
+        with self.assertRaisesRegex(ValueError, "Gone isn't in"):
+            self.nm.fit.clear_fit(self.tf, "Gone")
+
+    def test_refit_with_a_changed_guess(self):
+        fit = self.nm.fit
+        fit.clear_fit(self.tf, "RecordA3")
+        self.nm.command_history.enabled = True
+        fit.xbgn = 2.0
+        fit.p0 = {"Tau": 4.0}
+        fit.refit(self.tf, self.data[3])
+        self.assertAlmostEqual(float(self.tf.data["FT_A"].nparray[3]), 13.0, places=3)
+        self.assertEqual(float(self.tf.data["FT_Converged"].nparray[3]), 1.0)
+        self.assertEqual(self.tf.data["Fit_RecordA3"].xarray[0], 2.0)  # its new X range
+        self.assertIn("Res_RecordA3", self.tf.data)
+        self.assertEqual(fit.fit_status(self.tf, self.data[3]), "fitted")
+        self.assertEqual(str(list(self.tf.notes)[-1]["note"]),
+                         "RecordA3 refitted: x 2 to 40; x_origin 0; guesses Tau=4")
+        commands = [e["command"] for e in self.nm.command_history.buffer]
+        self.assertEqual(commands[-1], "nm.fit.refit(nm.folders['Demo']"
+                         ".toolfolders['Fit_Exp_Record_A_All_0'], "
+                         "nm.folders['Demo'].data['RecordA3'])")
+
+    def test_a_failed_refit_leaves_the_row(self):
+        fit = self.nm.fit
+        before = self.tf.data["FT_A"].nparray.copy()
+        fit.xbgn, fit.xend = 100.0, 200.0  # no points
+        with self.assertRaises(ValueError):
+            fit.refit(self.tf, self.data[1])
+        np.testing.assert_array_equal(self.tf.data["FT_A"].nparray, before)
+        fit.xbgn, fit.xend = 1.0, 40.0
+        fit.func_name = "line"
+        with self.assertRaisesRegex(ValueError, "the run's function \\(exp\\)"):
+            fit.refit(self.tf, self.data[1])
