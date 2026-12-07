@@ -152,6 +152,9 @@ class ToolTabWidget(QtWidgets.QWidget):
     run_display_changed = QtCore.pyqtSignal()
     # The prompt is up, waiting for an answer (its text)
     prompt_shown = QtCore.pyqtSignal(str)
+    # Step the Plot's trace, as its buttons: "next", "previous", "first" or
+    # "last" (e.g. Fit1's Save, auto advance, #581)
+    trace_step_requested = QtCore.pyqtSignal(str)
 
     # Run in green; Cancel (while running) in red, the app's error red
     RUN_COLOR = "#15803d"

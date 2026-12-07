@@ -71,10 +71,31 @@ def row_labels(toolfolder: NMToolFolder) -> list[str]:
     return labels
 
 
+def unfitted_rows(toolfolder: NMToolFolder) -> list[int]:
+    """The rows not fitted: an epoch not in the run (one point per epoch,
+    #580: a blank name) or a row not fitted yet (Converged NaN, e.g. a
+    subfolder fitted by hand, #581)."""
+    converged = toolfolder.data.get("FT_Converged")
+    values = (np.asarray(converged.nparray, dtype=float)
+              if converged is not None and converged.nparray is not None else np.array([]))
+    return [row for row, path in enumerate(data_paths(toolfolder))
+            if not path or (row < len(values) and np.isnan(values[row]))]
+
+
+def is_manual(toolfolder: NMToolFolder) -> bool:
+    """True if *toolfolder* is fitted by hand (nm.fit.new_results, #581)."""
+    return any(str(note["note"]).startswith("NMFit:") and str(note["note"]).endswith("; manual")
+               for note in toolfolder.notes)
+
+
+def not_fitted_text(toolfolder: NMToolFolder) -> str:
+    return "not fitted yet" if is_manual(toolfolder) else "not fitted in this run"
+
+
 def not_fitted(toolfolder: NMToolFolder) -> list[str]:
-    """The labels (E2...) of the rows not fitted in the run (#580)."""
+    """The labels (RecordA1, or E2 for a blank name) of the rows not fitted."""
     labels = row_labels(toolfolder)
-    return [labels[row] for row, path in enumerate(data_paths(toolfolder)) if not path]
+    return [labels[row] for row in unfitted_rows(toolfolder)]
 
 
 class FitTables(ResultsTables):
@@ -531,10 +552,11 @@ class Fit2Panel(ResultsPanel):
             return float(values[row]) if values is not None and row < len(values) else math.nan
 
         labels = row_labels(toolfolder)
+        unfitted = set(unfitted_rows(toolfolder))
         for row, path in enumerate(data_paths(toolfolder)):
             label = labels[row]
-            if not path:  # one point per epoch: an epoch not fitted (#580)
-                lines.append(f"{label}: not fitted in this run")
+            if row in unfitted:  # one point per epoch's (#580), or by hand (#581)
+                lines.append(f"{label}: {not_fitted_text(toolfolder)}")
                 continue
             if all(not math.isfinite(at(f"FT_{p}", row)) for p in params if p != "X0"):
                 lines.append(f"{label}: the fit failed (NaN)")
@@ -593,15 +615,16 @@ class Fit2Panel(ResultsPanel):
         if failed is not None and failed.nparray is not None:
             rows = [path.rsplit(".", 1)[-1] for path in data_paths(toolfolder)]
             values = np.asarray(failed.nparray, dtype=float)
-            # Not the rows not fitted (one point per epoch, #580): below
+            # Not the rows not fitted (#580, #581): below
+            unfitted = set(unfitted_rows(toolfolder))
             missing = [rows[i] if i < len(rows) else str(i)
-                       for i in np.flatnonzero(np.isnan(values))
-                       if i >= len(rows) or rows[i]]
+                       for i in np.flatnonzero(np.isnan(values)) if i not in unfitted]
             if missing:
                 lines += ["", "NaN for: " + runs_text(missing)]  # e.g. RecordA0-3
         skipped = not_fitted(toolfolder)
         if skipped:
-            lines += ["", "Not fitted in this run: " + ", ".join(skipped)]
+            text = not_fitted_text(toolfolder)
+            lines += ["", f"{text[0].upper()}{text[1:]}: " + runs_text(skipped)]
         return "\n".join(lines)
 
 

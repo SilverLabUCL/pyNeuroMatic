@@ -124,14 +124,14 @@ def test_a_first_choice_other_than_the_default_is_one_command(qtbot):
     assert commands.count("nm.fit.func_name = 'exp'") == 1
 
 
-def test_auto_fit_box_and_settings_are_one(app):
+def test_auto_fit_is_a_preference(app):
+    """Auto fit: Settings › Fit only (no checkbox in Fit1), off by default."""
     tab, tool = app.fit, app.fit.fit_tool
-    assert tool.auto_fit is False and not tab.auto_fit_box.isChecked()  # off by default
-    tab.auto_fit_box.setChecked(True)
-    assert tool.auto_fit is True
+    assert not hasattr(tab, "auto_fit_box")
+    assert tool.auto_fit is False
+    tab.set_config_option("auto_fit", True)
+    assert tool.auto_fit is True and tool.config.auto_fit is True
     assert dict((o[0], o[2]) for o in tab.config_options())["auto_fit"] is True
-    tab.set_config_option("auto_fit", False)  # from Settings
-    assert not tab.auto_fit_box.isChecked()
 
 
 def test_weights_have_a_tooltip(app):
@@ -230,7 +230,7 @@ def test_plot_guess_draws_the_curve_the_guesses_make_once(app):
 
 def test_plot_guess_is_replaced_by_another_trace_or_x_range(app):
     tab = app.fit
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     assert tab.plot_guess()
     assert [m.label for m in _marks(app)] == ["guess"]
     _type(tab.xbgn_edit, "2")  # another X range
@@ -275,7 +275,7 @@ def test_hold_with_no_guess_is_refused(app):
 def test_fit_this_trace_draws_shows_and_saves_nothing(app):
     tab = app.fit
     assert tab.fit_trace_button.text() == "Fit this trace"
-    tab.auto_fit_box.setChecked(False)  # only what Fit this trace fits
+    tab.set_config_option("auto_fit", False)  # only what Fit this trace fits
     assert _marks(app) == []  # nothing fitted yet
     result = tab.fit_this_trace()
     assert result["A"] == pytest.approx(10.0, rel=1e-4)
@@ -297,7 +297,7 @@ def test_fit_this_trace_draws_shows_and_saves_nothing(app):
 
 def test_use_fit_as_guesses(app):
     tab, tool = app.fit, app.fit.fit_tool
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     assert not tab.use_fit_action.isEnabled()  # no Fit column yet
     _set_guess(tab, "Y0", "-70", hold=True)
     tab.fit_this_trace()
@@ -334,10 +334,10 @@ def test_run_writes_a_fit_subfolder_and_draws_each_epoch(app):
     assert float(_cell(tab, "A", tab.FIT).text()) == pytest.approx(12.0, rel=1e-4)
     # Changing the settings: the curves were made with others (Auto fit
     # off: none drawn; on: fitted again, from x = 1)
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     _type(tab.xbgn_edit, "1")
     assert _marks(app) == []
-    tab.auto_fit_box.setChecked(True)
+    tab.set_config_option("auto_fit", True)
     assert _marks(app)[0].x[0] == pytest.approx(1.0)
 
 
@@ -345,7 +345,7 @@ def test_run_again_with_another_function(app):
     """The last run's fits (Exp) aren't read as the new function's (Line,
     Gauss) as the new run starts: it failed with KeyError 'slope' or 'A'."""
     tab = app.fit
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     tab.run_button.click()
     assert tab.status_label.text() == "Complete"
     for func, first in (("line", "FT_M"), ("gauss", "FT_A"), ("exp", "FT_A")):
@@ -369,7 +369,7 @@ def test_weights_by_prefix(app):
 
 def test_auto_fit_while_stepping(app):
     tab = app.fit
-    tab.auto_fit_box.setChecked(True)  # off by default (#580)
+    tab.set_config_option("auto_fit", True)  # off by default (#580)
     assert _marks(app)[0].y[0] == pytest.approx(-60.0, abs=1e-3)
     app.selection_model.update(epoch=app.series.epochs["E1"])
     assert _marks(app)[0].y[0] == pytest.approx(-59.0, abs=1e-3)
@@ -392,11 +392,13 @@ def test_settings_options(app):
     keys = [option[0] for option in tab.config_options()]
     assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
                     "results_fit_array", "results_residuals", "results_fit_extend",
-                    "auto_fit", "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
+                    "auto_fit", "auto_advance", "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
     assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
     assert labels["auto_fit"] == "Auto fit when changing traces"
     assert labels["results_all_epochs"] == "FT_ arrays: one point per epoch"
+    assert labels["auto_advance"] == "Advance to the next trace after Save"
+    assert tool.auto_advance is False  # off by default
     assert labels["maxfev"] == "Max evaluations"
     assert tool.results_errors is True and tool.maxfev == 1000  # defaults
     tab.set_config_option("maxfev", 500)
@@ -451,7 +453,7 @@ def test_ask_then_omit_leaves_epochs_out_of_the_run(app):
     app.manager.settings.run_display = "ask"
     app._apply_settings()
     tab = app.fit
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     answers = ["continue", "omit", "all"]  # E1 omitted
     shown = []
 

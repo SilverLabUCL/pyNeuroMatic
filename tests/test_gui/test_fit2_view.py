@@ -35,7 +35,7 @@ def app(qtbot):
     qtbot.addWidget(window)
     window.tool_rail.select_tool("Fit")
     tab = window.tool_tabs["Fit"]
-    tab.auto_fit_box.setChecked(False)
+    tab.set_config_option("auto_fit", False)
     tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
     tab.set_config_option("results_residuals", True)
     tab.run_button.click()
@@ -298,8 +298,9 @@ def test_one_point_per_epoch_in_fit2_and_review(qtbot):
     tab.review(manager.fit.toolfolder.name)
     window.selection_model.update(epoch=series.epochs["E1"])
     assert tab.fit_info_label.text() == "RecordA1: not fitted in this run"
-    assert tab.refit_button.isEnabled() and not tab.clear_fit_button.isEnabled()
-    assert tab.refit_this_trace()["A"] == pytest.approx(11.0, rel=1e-3)  # E1 refitted
+    assert not tab.clear_fit_button.isEnabled()
+    tab.fit_this_trace()
+    assert tab.save_this_fit()["A"] == pytest.approx(11.0, rel=1e-3)  # E1 saved
     assert tab.fit_info_label.text().startswith("RecordA1: R² = 1")
     assert [table.verticalHeaderItem(r).text() for r in range(table.rowCount())] == [
         "RecordA0", "RecordA1", "RecordA2"]
