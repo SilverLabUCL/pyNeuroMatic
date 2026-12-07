@@ -166,6 +166,7 @@ def test_clear_this_fit(app):
         "nm.fit.clear_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
         "'RecordA1')"]
     assert tab.fit_info_label.text() == "RecordA1: cleared"
+    assert tab.status_label.text() == "Ready"  # not said twice
     assert _marks(app) == [] and _fit_column(tab)["A"] == ""
     assert not tab.clear_fit_button.isEnabled() and tab.refit_button.isEnabled()
 
@@ -190,7 +191,8 @@ def test_refit_this_trace(app):
     assert "nm.fit.p0 = {'Tau': 4.0}" in _commands(app)[count:]
     assert str(list(app.toolfolder.notes)[-1]["note"]).startswith("RecordA2 refitted: x 2 to 40")
     assert _marks(app) == ["fit"]
-    assert tab.status_label.text().startswith("Refitted RecordA2: R² = 1")
+    assert tab.fit_info_label.text().startswith("RecordA2: R² = 1")
+    assert tab.status_label.text() == "Ready"  # not said twice
 
 
 def test_a_failed_refit_leaves_the_row(app):
@@ -226,3 +228,23 @@ def test_a_new_run_is_reviewed(app):
     tab.review("Fit_Exp_Record_A_All_0")
     tab.run_button.click()
     assert tab.reviewed().name == "Fit_Exp_Record_A_All_1"
+
+
+def test_an_omitted_epoch_is_refitted_in_review(app):
+    """Omitted at the run's prompt (a fit not liked): Review's Refit fits it
+    into a row of its own (#580)."""
+    tab, fit = app.fit, app.manager.fit
+    fit.progress = lambda done, total: (done == 2 and fit.omit_last()) or True
+    fit.run_selection(app.series, channel="A", epochs="all")  # E1 omitted
+    fit.progress = None
+    name = fit.toolfolder.name
+    tab.review(name)
+    _step(app, "E1")
+    assert tab.fit_info_label.text() == "RecordA1: omitted from this run (Refit to fit it)"
+    assert tab.refit_button.isEnabled() and not tab.clear_fit_button.isEnabled()
+    tab.param_table.item(1, tab.GUESS).setText("4")  # tweaked: Tau
+    assert tab.refit_this_trace()["A"] == pytest.approx(a_at(11.0, 1.0), rel=1e-4)
+    folder = app.folder.toolfolders[name]
+    assert len(folder.data["FT_A"].nparray) == 3
+    assert tab.fit_info_label.text().startswith("RecordA1: R² = 1")
+    assert tab.clear_fit_button.isEnabled()

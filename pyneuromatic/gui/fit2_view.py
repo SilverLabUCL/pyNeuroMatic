@@ -57,6 +57,26 @@ def data_paths(toolfolder: NMToolFolder) -> list[str]:
     return [str(path) if path is not None else "" for path in names.nparray]
 
 
+def row_labels(toolfolder: NMToolFolder) -> list[str]:
+    """Each row's label: its trace's name (RecordA0), or for a row not
+    fitted (one point per epoch, #580: a blank name) its epoch's (E2)."""
+    numbers = toolfolder.data.get("FT_epoch_num")
+    numbers = list(numbers.nparray) if numbers is not None and numbers.nparray is not None else []
+    labels = []
+    for row, path in enumerate(data_paths(toolfolder)):
+        label = path.rsplit(".", 1)[-1]
+        if not label and row < len(numbers):
+            label = f"E{int(numbers[row])}"
+        labels.append(label)
+    return labels
+
+
+def not_fitted(toolfolder: NMToolFolder) -> list[str]:
+    """The labels (E2...) of the rows not fitted in the run (#580)."""
+    labels = row_labels(toolfolder)
+    return [labels[row] for row, path in enumerate(data_paths(toolfolder)) if not path]
+
+
 class FitTables(ResultsTables):
     """A Fit subfolder's arrays, as *key* says:
 
@@ -84,8 +104,9 @@ class FitTables(ResultsTables):
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
         if key in (CURVES, RESIDUALS):
             return self._shared_x(toolfolder, key)
-        # Paths look like "nm.Demo.RecordA0": the data name
-        return [path.rsplit(".", 1)[-1] for path in data_paths(toolfolder)]
+        # Paths look like "nm.Demo.RecordA0": the data name (a row not
+        # fitted: its epoch's, E2)
+        return row_labels(toolfolder)
 
     @classmethod
     def _shared_x(cls, toolfolder: NMToolFolder, key: str) -> list[str]:
@@ -460,7 +481,7 @@ class Fit2Panel(ResultsPanel):
         return params
 
     # The parameters table's columns (array_stats keys), as the tables' summary
-    PARAM_STATS = ("mean", "std", "sem", "N", "min", "max")  # NaNs: "NaN for" below
+    PARAM_STATS = ("mean", "std", "N", "min", "max")  # NaNs: "NaN for" below
 
     def parameters_text(self, toolfolder: NMToolFolder) -> list[str]:
         """Each fit parameter's summary over the traces (and R²), a row
@@ -509,9 +530,11 @@ class Fit2Panel(ResultsPanel):
             values = data.nparray if data is not None else None
             return float(values[row]) if values is not None and row < len(values) else math.nan
 
+        labels = row_labels(toolfolder)
         for row, path in enumerate(data_paths(toolfolder)):
-            label = path.rsplit(".", 1)[-1]
-            if not label:  # e.g. an epoch not analysed
+            label = labels[row]
+            if not path:  # one point per epoch: an epoch not fitted (#580)
+                lines.append(f"{label}: not fitted in this run")
                 continue
             if all(not math.isfinite(at(f"FT_{p}", row)) for p in params if p != "X0"):
                 lines.append(f"{label}: the fit failed (NaN)")
@@ -570,10 +593,15 @@ class Fit2Panel(ResultsPanel):
         if failed is not None and failed.nparray is not None:
             rows = [path.rsplit(".", 1)[-1] for path in data_paths(toolfolder)]
             values = np.asarray(failed.nparray, dtype=float)
+            # Not the rows not fitted (one point per epoch, #580): below
             missing = [rows[i] if i < len(rows) else str(i)
-                       for i in np.flatnonzero(np.isnan(values))]
+                       for i in np.flatnonzero(np.isnan(values))
+                       if i >= len(rows) or rows[i]]
             if missing:
                 lines += ["", "NaN for: " + runs_text(missing)]  # e.g. RecordA0-3
+        skipped = not_fitted(toolfolder)
+        if skipped:
+            lines += ["", "Not fitted in this run: " + ", ".join(skipped)]
         return "\n".join(lines)
 
 

@@ -126,12 +126,12 @@ def test_a_first_choice_other_than_the_default_is_one_command(qtbot):
 
 def test_auto_fit_box_and_settings_are_one(app):
     tab, tool = app.fit, app.fit.fit_tool
-    assert tool.auto_fit is True and tab.auto_fit_box.isChecked()  # on by default
-    tab.auto_fit_box.setChecked(False)
-    assert tool.auto_fit is False
-    assert dict((o[0], o[2]) for o in tab.config_options())["auto_fit"] is False
-    tab.set_config_option("auto_fit", True)  # from Settings
-    assert tab.auto_fit_box.isChecked()
+    assert tool.auto_fit is False and not tab.auto_fit_box.isChecked()  # off by default
+    tab.auto_fit_box.setChecked(True)
+    assert tool.auto_fit is True
+    assert dict((o[0], o[2]) for o in tab.config_options())["auto_fit"] is True
+    tab.set_config_option("auto_fit", False)  # from Settings
+    assert not tab.auto_fit_box.isChecked()
 
 
 def test_weights_have_a_tooltip(app):
@@ -204,32 +204,51 @@ def test_reset_is_off_until_a_function_is_chosen(app):
     assert not tab.reset_button.isEnabled()
 
 
-def test_show_guess_draws_the_curve_the_guesses_make(app):
-    tab, tool = app.fit, app.fit.fit_tool
-    tab.auto_fit_box.setChecked(False)  # the guess alone
-    assert _marks(app) == []
-    tab.show_guess_box.setChecked(True)
+def test_plot_guess_draws_the_curve_the_guesses_make_once(app):
+    """Plot guess, in the table's menu (#580): a one-off, in the fit's red."""
+    tab = app.fit
+    assert [a.text() for a in tab.param_table.actions()] == [
+        "Copy", "Copy Table", "", "Use Fit as guesses", "Plot guess"]
+    tab.fit_this_trace()  # Auto fit or not: the guess replaces the fit shown
     _set_guess(tab, "A", "8")
     _set_guess(tab, "Tau", "4")
     _set_guess(tab, "Y0", "-69")
+    assert tab.plot_guess_action.isEnabled()
+    tab.plot_guess_action.trigger()
     marks = _marks(app)
-    assert [(m.label, m.dashed) for m in marks] == [("guess", True)]
-    assert marks[0].color == tab.GUESS_COLOR != tab.CURVE_COLOR
+    assert [(m.label, m.color) for m in marks] == [("guess", tab.CURVE_COLOR)]
     assert marks[0].y[0] == pytest.approx(8.0 - 69.0)
-    _set_guess(tab, "A", "6")  # follows the guesses as they're typed
-    assert _marks(app)[0].y[0] == pytest.approx(6.0 - 69.0)
-    tab.fit_this_trace()  # then the fit too, solid
-    assert [(m.label, m.dashed) for m in _marks(app)] == [("guess", True), ("fit", False)]
-    tab.show_guess_box.setChecked(False)
+    assert tab.fit_info_label.text() == "RecordA0: Guess (not fitted)"
+    assert _cell(tab, "A", tab.FIT).text() == ""  # not fitted
+    assert not tab.use_fit_action.isEnabled()
+    _set_guess(tab, "A", "6")  # not redrawn: once
+    assert _marks(app)[0].y[0] == pytest.approx(8.0 - 69.0)
+    tab.fit_this_trace()  # the fit replaces it
     assert [m.label for m in _marks(app)] == ["fit"]
+    assert tab.fit_info_label.text().startswith("RecordA0: R² = ")
 
 
-def test_show_guess_is_off_for_line_and_poly(app):
+def test_plot_guess_is_replaced_by_another_trace_or_x_range(app):
     tab = app.fit
-    assert tab.show_guess_box.isEnabled()
+    tab.auto_fit_box.setChecked(False)
+    assert tab.plot_guess()
+    assert [m.label for m in _marks(app)] == ["guess"]
+    _type(tab.xbgn_edit, "2")  # another X range
+    assert _marks(app) == []
+    assert tab.plot_guess()
+    app.selection_model.update(epoch=app.series.epochs["E1"])  # another trace
+    assert _marks(app) == []
+    app.selection_model.update(epoch=app.series.epochs["E0"])  # back: still gone
+    assert _marks(app) == []
+
+
+def test_plot_guess_is_off_for_line_and_poly(app):
+    tab = app.fit
+    assert tab.plot_guess_action.isEnabled()
     for func in ("line", "poly"):
         tab.function_combo.setCurrentIndex(tab.function_combo.findData(func))
-        assert not tab.show_guess_box.isEnabled()
+        assert not tab.plot_guess_action.isEnabled()
+        assert not tab.plot_guess()
 
 
 def test_the_x_range_follows_its_lines(app):
@@ -276,13 +295,16 @@ def test_fit_this_trace_draws_shows_and_saves_nothing(app):
     assert _marks(app) == [] and _cell(tab, "Tau", tab.FIT).text() == ""
 
 
-def test_use_as_guesses(app):
+def test_use_fit_as_guesses(app):
     tab, tool = app.fit, app.fit.fit_tool
+    tab.auto_fit_box.setChecked(False)
+    assert not tab.use_fit_action.isEnabled()  # no Fit column yet
     _set_guess(tab, "Y0", "-70", hold=True)
     tab.fit_this_trace()
+    assert tab.use_fit_action.isEnabled()
     assert _cell(tab, "Y0", tab.FIT).text() == "-70"
     assert _cell(tab, "Y0", tab.ERROR).text() == "held"
-    tab.use_guesses_button.click()
+    tab.use_fit_action.trigger()
     assert float(_cell(tab, "Tau", tab.GUESS).text()) == pytest.approx(5.0, rel=1e-4)
     assert _cell(tab, "Y0", tab.GUESS).text() == "-70"  # held: kept
     assert tool.p0["A"] == pytest.approx(10.0, rel=1e-4)
@@ -346,7 +368,8 @@ def test_weights_by_prefix(app):
 
 
 def test_auto_fit_while_stepping(app):
-    tab = app.fit  # Auto fit: on by default
+    tab = app.fit
+    tab.auto_fit_box.setChecked(True)  # off by default (#580)
     assert _marks(app)[0].y[0] == pytest.approx(-60.0, abs=1e-3)
     app.selection_model.update(epoch=app.series.epochs["E1"])
     assert _marks(app)[0].y[0] == pytest.approx(-59.0, abs=1e-3)
@@ -367,17 +390,20 @@ def test_fit_curve_clipped_or_over_the_whole_x_range(app):
 def test_settings_options(app):
     tab, tool = app.fit, app.fit.fit_tool
     keys = [option[0] for option in tab.config_options()]
-    assert keys == ["ignore_nans", "overwrite", "results_errors", "results_fit_array",
-                    "results_residuals", "results_fit_extend", "auto_fit",
-                    "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
+    assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
+                    "results_fit_array", "results_residuals", "results_fit_extend",
+                    "auto_fit", "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
     assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
     assert labels["auto_fit"] == "Auto fit when changing traces"
+    assert labels["results_all_epochs"] == "FT_ arrays: one point per epoch"
     assert labels["maxfev"] == "Max evaluations"
     assert tool.results_errors is True and tool.maxfev == 1000  # defaults
     tab.set_config_option("maxfev", 500)
     tab.set_config_option("results_residuals", True)
     assert (tool.maxfev, tool.results_residuals) == (500, True)
+    tab.set_config_option("results_all_epochs", True)
+    assert tool.results_all_epochs and tool.config.results_all_epochs
     app.selection_model.update(epoch_set="All")
     tab.run_button.click()
     assert "Res_RecordA0" in app.folder.toolfolders["Fit_Exp_Record_A_All_0"].data
@@ -408,7 +434,7 @@ def test_fit_values_are_selected_and_copied(app):
     whole = tab.copy_table().split("\n")
     assert whole[0] == "Coef\tGuess\tHold\tFit\t±"
     assert whole[1].startswith("A\t\t\t10")
-    assert [a.text() for a in table.actions()] == ["Copy", "Copy Table"]  # right-click
+    assert [a.text() for a in table.actions()][:2] == ["Copy", "Copy Table"]  # right-click
 
 
 def test_the_run_button_says_what_a_run_does(app):

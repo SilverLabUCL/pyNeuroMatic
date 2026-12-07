@@ -1650,3 +1650,132 @@ class TestNMToolFitReview(unittest.TestCase):
         fit.func_name = "line"
         with self.assertRaisesRegex(ValueError, "the run's function \\(exp\\)"):
             fit.refit(self.tf, self.data[1])
+
+
+class TestNMToolFitAllEpochs(unittest.TestCase):
+    """FT_ arrays: one point per epoch (#580), as Stats' and Spike's."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.data = self.series.channels["A"].data
+
+    def test_off_by_default_and_recorded(self):
+        self.assertFalse(self.fit.results_all_epochs)
+        self.assertFalse(NMToolFitConfig().results_all_epochs)
+        with self.assertRaises(TypeError):
+            self.fit.results_all_epochs = 1
+
+    def test_a_row_per_epoch_of_the_series(self):
+        self.fit.results_all_epochs = True
+        self.fit.run_selection(self.series, channel="A", epochs="Set1")  # E1, E3
+        f = self.fit.toolfolder
+        a = f.data["FT_A"].nparray
+        self.assertEqual(len(a), 5)
+        self.assertTrue(np.isnan(a[[0, 2, 4]]).all())
+        self.assertAlmostEqual(float(a[1]), 11.0, places=3)
+        self.assertAlmostEqual(float(a[3]), 13.0, places=3)
+        conv = f.data["FT_Converged"].nparray
+        self.assertTrue(np.isnan(conv[0]))  # not fitted: NaN, not 0 (failed)
+        self.assertEqual(float(conv[1]), 1.0)
+        self.assertEqual([str(n) for n in f.data["FT_data_names"].nparray],
+                         ["", self.data[1].path_str, "", self.data[3].path_str, ""])
+        self.assertEqual(list(f.data["FT_epoch_num"].nparray), [0, 1, 2, 3, 4])
+        self.assertEqual(sorted(n for n in f.data if n.startswith("Fit_")),
+                         ["Fit_RecordA1", "Fit_RecordA3"])
+        self.assertIn("one point per epoch", [str(n["note"]) for n in f.notes][0])
+        self.assertIn("per_epoch=True", str(list(f.data["FT_A"].notes)[0]["note"]))
+        # Review: an epoch not fitted has its row, to refit into
+        self.assertEqual(self.fit.fit_status(f, self.data[2]), "not fitted")
+        self.assertEqual(self.fit.fit_status(f, self.data[3]), "fitted")
+
+    def test_an_omitted_epoch_keeps_its_row(self):
+        self.fit.results_all_epochs = True
+        self.fit.progress = lambda done, total: (done == 2 and self.fit.omit_last()) or True
+        self.fit.run_selection(self.series, channel="A", epochs="all")  # E1 omitted
+        f = self.fit.toolfolder
+        a = f.data["FT_A"].nparray
+        self.assertEqual(len(a), 5)
+        self.assertTrue(np.isnan(a[1]))
+        self.assertEqual(str(f.data["FT_data_names"].nparray[1]), "")
+        self.assertAlmostEqual(float(a[2]), 12.0, places=3)
+
+    def test_line_a_row_per_epoch(self):
+        self.fit.func_name = "line"
+        self.fit.results_all_epochs = True
+        self.fit.run_selection(self.series, channel="A", epochs="Set1")
+        m = self.fit.toolfolder.data["FT_M"].nparray
+        self.assertEqual(len(m), 5)
+        self.assertEqual(list(np.isnan(m)), [True, False, True, False, True])
+
+    def test_off_a_row_per_array_fitted(self):
+        self.fit.run_selection(self.series, channel="A", epochs="Set1")
+        f = self.fit.toolfolder
+        self.assertEqual(len(f.data["FT_A"].nparray), 2)
+        self.assertEqual(list(f.data["FT_epoch_num"].nparray), [1, 3])
+
+    def test_refit_an_epoch_not_fitted(self):
+        """Its epoch's row is refitted into, and named (#580)."""
+        self.fit.results_all_epochs = True
+        self.fit.progress = lambda done, total: (done == 3 and self.fit.omit_last()) or True
+        self.fit.run_selection(self.series, channel="A", epochs="all")  # E2 omitted
+        self.fit.progress = None
+        f = self.fit.toolfolder
+        self.assertEqual(self.fit.fit_status(f, self.data[2]), "omitted")
+        self.assertEqual(self.fit.open_row(f, self.data[2]), 2)  # its row, NaN
+        result = self.fit.refit(f, self.data[2])
+        self.assertAlmostEqual(result["A"], 12.0, places=3)
+        self.assertAlmostEqual(float(f.data["FT_A"].nparray[2]), 12.0, places=3)
+        self.assertEqual(float(f.data["FT_Converged"].nparray[2]), 1.0)
+        self.assertEqual(str(f.data["FT_data_names"].nparray[2]), self.data[2].path_str)
+        self.assertIn("Fit_RecordA2", f.data)
+        self.assertEqual(self.fit.fit_status(f, self.data[2]), "fitted")
+
+    def test_another_channels_array_has_no_open_row(self):
+        self.fit.results_all_epochs = True
+        self.fit.run_selection(self.series, channel="A", epochs="Set1")  # E1, E3
+        f = self.fit.toolfolder
+        other = self.folder.new_dataseries("Other", n_channels=1, n_epochs=5, n_points=10)
+        data = other.channels["A"].data[0]
+        self.assertIsNone(self.fit.open_row(f, data))
+        self.assertEqual(self.fit.fit_status(f, data), "absent")
+        with self.assertRaises(ValueError):
+            self.fit.refit(f, data)
+
+    def test_refit_an_omitted_epoch_with_no_row(self):
+        """One point per epoch off: Refit makes its row, in epoch order (#580)."""
+        self.fit.progress = lambda done, total: (done == 3 and self.fit.omit_last()) or True
+        self.fit.run_selection(self.series, channel="A", epochs="all")  # E2 omitted
+        self.fit.progress = None
+        f = self.fit.toolfolder
+        self.assertEqual(len(f.data["FT_A"].nparray), 4)
+        self.assertEqual(self.fit.fit_status(f, self.data[2]), "omitted")
+        self.assertEqual(self.fit.omitted_row(f, self.data[2]), 2)
+        self.assertEqual(self.fit.fit_status(f, self.data[1]), "fitted")
+        result = self.fit.refit(f, self.data[2])
+        self.assertAlmostEqual(result["A"], 12.0, places=3)
+        np.testing.assert_allclose(f.data["FT_A"].nparray, [10, 11, 12, 13, 14], rtol=1e-4)
+        self.assertEqual(list(f.data["FT_epoch_num"].nparray), [0, 1, 2, 3, 4])
+        self.assertEqual([str(n) for n in f.data["FT_data_names"].nparray],
+                         [d.path_str for d in self.data])
+        self.assertEqual(list(f.data["FT_Converged"].nparray), [1.0] * 5)
+        self.assertEqual(len(f.data["FT_err_A"].nparray), 5)
+        self.assertIn("Fit_RecordA2", f.data)
+        self.assertEqual(self.fit.fit_status(f, self.data[2]), "fitted")
+
+    def test_a_failed_refit_of_an_omitted_epoch_makes_no_row(self):
+        self.fit.progress = lambda done, total: (done == 3 and self.fit.omit_last()) or True
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        self.fit.progress = None
+        f = self.fit.toolfolder
+        self.fit.xbgn, self.fit.xend = 100.0, 200.0  # no points
+        with self.assertRaises(ValueError):
+            self.fit.refit(f, self.data[2])
+        self.assertEqual(len(f.data["FT_A"].nparray), 4)
+
+    def test_an_omitted_epoch_with_one_point_per_epoch(self):
+        self.fit.results_all_epochs = True
+        self.fit.progress = lambda done, total: (done == 3 and self.fit.omit_last()) or True
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        self.assertEqual(self.fit.fit_status(self.fit.toolfolder, self.data[2]), "omitted")
