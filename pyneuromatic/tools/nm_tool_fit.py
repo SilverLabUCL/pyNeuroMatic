@@ -146,6 +146,9 @@ class NMToolFitConfig(NMToolConfig):
         results_to_history: Print fit results to history log. Default False.
         results_to_cache: Save results dict to folder.toolresults. Default True.
         results_to_numpy: Write FT_ NMData arrays to a toolfolder. Default True.
+        results_all_epochs: For a data series run, FT_ arrays with one row
+            per epoch of the series (NaN where an epoch wasn't fitted), as
+            Stats' and Spike's (#580). Default False: a row per array fitted.
     """
 
     _TOML_TYPE = "fit_config"
@@ -167,7 +170,8 @@ class NMToolFitConfig(NMToolConfig):
         "results_fit_npts":    {"type": int,   "default": 0, "min": 0},
         "results_fit_extend":  {"type": bool,  "default": False},
         "weights_prefix":      {"type": str,   "default": ""},
-        "auto_fit":            {"type": bool,  "default": True},
+        "auto_fit":            {"type": bool,  "default": False},
+        "results_all_epochs":  {"type": bool,  "default": False},
     }
 
 
@@ -227,7 +231,11 @@ class NMToolFit(NMTool):
             e.g. ``"Stdv_"``: ``Stdv_RecordA0`` for ``RecordA0``. ``""``
             (default): unweighted.
         auto_fit: The GUI fits each epoch shown, while stepping (#571).
-            Default True.
+            Default False (#580): fits are made with Fit this trace or Run.
+        results_all_epochs: For a data series run, FT_ arrays with one row
+            per epoch of the series (#580): NaN (Converged NaN) and a blank
+            FT_data_names entry where an epoch wasn't fitted (not in the
+            epoch set, or omitted). Default False: a row per array fitted.
         x_origin: Fixed x-offset (X0) for the ``exp`` model: ``A*exp(-(x-X0)/Tau)+Y0``.
             Default 0.0. Has no effect on other fit functions.
         hold: Parameters fixed at a value instead of fitted (#570), e.g.
@@ -267,6 +275,7 @@ class NMToolFit(NMTool):
         self.__results_fit_extend: bool = self._config.results_fit_extend
         self.__weights_prefix: str = self._config.weights_prefix
         self.__auto_fit: bool = self._config.auto_fit
+        self._results_all_epochs: bool = self._config.results_all_epochs
 
         # Function-specific / not TOML-serializable — not in config
         self.__p0: dict | None = None
@@ -281,6 +290,8 @@ class NMToolFit(NMTool):
         self._fit_data: list[NMData] = []  # each as fitted (for its curve)
         self._data_paths: list[str] = []
         self._epoch_numbers: list[int | None] = []
+        self._positions: list[int | None] = []  # among the series' epochs (#580)
+        self._run_epoch_numbers: list[int] = []  # the series' epochs' numbers
         self._xunits = ""
         self._yunits = ""
         self._toolfolder: NMToolFolder | None = None
@@ -421,6 +432,20 @@ class NMToolFit(NMTool):
             raise TypeError(nmu.type_error_str(value, "results_errors", "bool"))
         self.__results_errors = value
         nmch.add_nm_command("%s.results_errors = %r" % (self._name, self.__results_errors))
+
+    @property
+    def results_all_epochs(self) -> bool:
+        """For a data series run, FT_ arrays with one row per epoch of the
+        series, NaN where an epoch wasn't fitted (#580)."""
+        return self._results_all_epochs
+
+    @results_all_epochs.setter
+    @nmch.records_command
+    def results_all_epochs(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "results_all_epochs", "boolean"))
+        self._results_all_epochs = value
+        nmch.add_nm_command("%s.results_all_epochs = %r" % (self._name, value))
 
     @property
     def results_residuals(self) -> bool:
@@ -622,6 +647,93 @@ class NMToolFit(NMTool):
                 return row
         return None
 
+    @staticmethod
+    def _channel_epoch(data: NMData) -> tuple | None:
+        """*data*'s channel (its data arrays), epoch number and epoch name in
+        its folder's data series, or None if it isn't a channel's."""
+        folder = getattr(data, "_parent", None)
+        for series in getattr(folder, "dataseries", {}).values():
+            for channel in series.channels.values():
+                if not any(d is data for d in channel.data):
+                    continue
+                for name, d in series.epoch_data_map(channel.name).items():
+                    if d is data and name in series.epochs:
+                        return channel, series.epochs[name].number, name
+        return None
+
+    def open_row(self, toolfolder: NMToolFolder, data: NMData) -> int | None:
+        """With one point per epoch (#580): *data*'s epoch's row, not fitted
+        in the run (a blank FT_data_names entry), if *data* is the run's
+        channel's; else None."""
+        paths = self._row_paths(toolfolder)
+        numbers = toolfolder.data.get("FT_epoch_num")
+        if "" not in paths or numbers is None or numbers.nparray is None:
+            return None
+        found = self._channel_epoch(data)
+        if found is None:
+            return None
+        channel, number, _epoch = found
+        if not self._same_channel(paths, channel):
+            return None  # another channel's (or series') run
+        for row, (path, n) in enumerate(zip(paths, numbers.nparray)):
+            if not path and int(n) == number:
+                return row
+        return None
+
+    @staticmethod
+    def _same_channel(paths: list[str], channel) -> bool:
+        """True if the run's rows (*paths*) are *channel*'s (or none is named)."""
+        names = {d.name for d in channel.data}
+        fitted = [p.rsplit(".", 1)[-1] for p in paths if p]
+        return not fitted or any(name in names for name in fitted)
+
+    @staticmethod
+    def _omitted_from(toolfolder: NMToolFolder) -> set[str]:
+        """The epochs (or data arrays) omitted from the run, from its note
+        (e.g. "omitted: E2, E5")."""
+        names: set[str] = set()
+        for note in toolfolder.notes:
+            text = str(note["note"])
+            if text.startswith("omitted: "):
+                names.update(n.strip() for n in text[len("omitted: "):].split(","))
+        return names
+
+    def omitted_row(self, toolfolder: NMToolFolder, data: NMData) -> int | None:
+        """*data* omitted from the run (#580), with no row: where its row
+        goes (in epoch order), for :meth:`refit`; else None."""
+        omitted = self._omitted_from(toolfolder)
+        if not omitted or self.row_of(toolfolder, data) is not None:
+            return None
+        paths = self._row_paths(toolfolder)
+        found = self._channel_epoch(data)
+        if found is None:  # a Data Set's array: by its name, at the end
+            return len(paths) if data.name in omitted else None
+        channel, number, epoch = found
+        if epoch not in omitted or not self._same_channel(paths, channel):
+            return None
+        numbers = toolfolder.data.get("FT_epoch_num")
+        if numbers is None or numbers.nparray is None:
+            return len(paths)
+        return int(np.searchsorted(np.asarray(numbers.nparray, dtype=int), number))
+
+    def _insert_row(self, toolfolder: NMToolFolder, row: int, data: NMData) -> None:
+        """A NaN row at *row* in every FT_ array, for *data* (#580)."""
+        found = self._channel_epoch(data)
+        for name in list(toolfolder.data.keys()):
+            if not name.startswith("FT_"):
+                continue
+            array = toolfolder.data.get(name)
+            if array is None or array.nparray is None:
+                continue
+            if name == "FT_data_names":
+                value, dtype = data.path_str, object
+            elif name == "FT_epoch_num":
+                value, dtype = (found[1] if found else -1), int
+            else:
+                value, dtype = math.nan, float
+            array.nparray = np.insert(np.asarray(array.nparray, dtype=dtype), row,
+                                      value).astype(dtype)
+
     def _row_value(self, toolfolder: NMToolFolder, name: str, row: int) -> float:
         data = toolfolder.data.get(name)
         values = data.nparray if data is not None else None
@@ -631,9 +743,21 @@ class NMToolFit(NMTool):
 
     def fit_status(self, toolfolder: NMToolFolder, data: NMData | str) -> str:
         """*data*'s fit in *toolfolder*: ``"fitted"``, ``"failed"`` (NaN),
-        ``"cleared"`` (by :meth:`clear_fit`) or ``"absent"`` (not in the run)."""
+        ``"cleared"`` (by :meth:`clear_fit`), ``"omitted"`` (from the run,
+        at its prompt), ``"not fitted"`` (its epoch's row, one point per
+        epoch: not fitted in the run, #580) or ``"absent"`` (not in the
+        run). Omitted and not fitted can be refitted."""
         row = self.row_of(toolfolder, data)
         if row is None:
+            if isinstance(data, str):
+                return "absent"
+            if self.omitted_row(toolfolder, data) is not None:
+                return "omitted"
+            if self.open_row(toolfolder, data) is not None:
+                found = self._channel_epoch(data)
+                if found is not None and found[2] in self._omitted_from(toolfolder):
+                    return "omitted"
+                return "not fitted"
             return "absent"
         func = self.run_settings(toolfolder)["func_name"]
         if any(math.isfinite(self._row_value(toolfolder, "FT_" + self._pname(p), row))
@@ -725,7 +849,8 @@ class NMToolFit(NMTool):
     def clear_fit(self, toolfolder: NMToolFolder, name: str) -> None:
         """Clear trace *name*'s fit in *toolfolder* (#578): its row NaN in
         every FT_ array (Converged 0), its Fit_ and Res_ arrays deleted, and
-        a note, e.g. "RecordA3 cleared". One command, e.g.::
+        a note, e.g. "RecordA3 cleared". One command (no history line: the
+        command says it), e.g.::
 
             nm.fit.clear_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'],
                              'RecordA3')
@@ -742,7 +867,6 @@ class NMToolFit(NMTool):
             if prefix + name in toolfolder.data:
                 toolfolder.data.pop(prefix + name)
         toolfolder.notes.add("%s cleared" % name, readonly=True)
-        nmh.history("fit: %s: %s cleared" % (toolfolder.name, name))
         nmch.add_nm_command("%s.clear_fit(%s, %r)" % (self._name, nm_ref(toolfolder), name))
 
     @nmch.records_command
@@ -751,7 +875,8 @@ class NMToolFit(NMTool):
         tool's settings (guesses, holds, X range, X0, weights; the run's
         function), on the data as it's plotted (its channel's transforms):
         its FT_ values, errors, R², χ² and Converged, and its Fit_ and Res_
-        arrays if the run saved them; a note says how. One command, e.g.::
+        arrays if the run saved them; a note says how. One command (no
+        history line: the command says it; R² is in the result), e.g.::
 
             nm.fit.refit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'],
                          nm.folders['Demo'].data['RecordA3'])
@@ -770,7 +895,12 @@ class NMToolFit(NMTool):
             raise ValueError("refit uses the run's function (%s), not %s"
                              % (settings["func_name"], func))
         row = self.row_of(toolfolder, data)
-        if row is None:
+        if row is None:  # one point per epoch: its epoch's row (#580)
+            row = self.open_row(toolfolder, data)
+        insert = None
+        if row is None:  # omitted, with no row: one is made for it (#580)
+            insert = self.omitted_row(toolfolder, data)
+        if row is None and insert is None:
             raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
         fitted = self.as_plotted(data)
         try:
@@ -779,6 +909,9 @@ class NMToolFit(NMTool):
             raise ValueError(str(error)) from None
         if not result.get("converged", True):
             raise ValueError("it didn't converge: try other guesses")
+        if insert is not None:  # the fit is good: its row
+            self._insert_row(toolfolder, insert, data)
+            row = insert
         values = _result_values(func, result)
         for p, (value, error) in values.items():
             self._set_row(toolfolder, "FT_" + self._pname(p), row, value)
@@ -788,6 +921,11 @@ class NMToolFit(NMTool):
         self._set_row(toolfolder, "FT_R2", row, result["r2"])
         self._set_row(toolfolder, "FT_ChiSqr", row, result["chi_sqr"])
         self._set_row(toolfolder, "FT_Converged", row, 1.0)
+        names_array = toolfolder.data.get("FT_data_names")
+        if names_array is not None and not str(names_array.nparray[row]):
+            paths = np.array(names_array.nparray, dtype=object)
+            paths[row] = data.path_str  # now fitted: its row is named
+            names_array.nparray = paths
         # Its curve and residuals, if the run saved them (any trace's)
         units = {"xscale": {"units": fitted.xscale.units} if fitted.xscale.units else None,
                  "yscale": {"units": fitted.yscale.units} if fitted.yscale.units else None}
@@ -815,7 +953,6 @@ class NMToolFit(NMTool):
         if self.__weights_prefix:
             how.append("weights %s<array>" % self.__weights_prefix)
         toolfolder.notes.add("%s refitted: %s" % (data.name, "; ".join(how)), readonly=True)
-        nmh.history("fit: %s: %s refitted, R²=%.4f" % (toolfolder.name, data.name, result["r2"]))
         nmch.add_nm_command("%s.refit(%s, %s)" % (self._name, nm_ref(toolfolder), nm_ref(data)))
         return result
 
@@ -876,6 +1013,8 @@ class NMToolFit(NMTool):
         self._fit_data = []
         self._data_paths = []
         self._epoch_numbers = []
+        self._positions = []
+        self._run_epoch_numbers = []
         self._xunits = self._yunits = ""
         self._toolfolder = None
         return True
@@ -929,6 +1068,7 @@ class NMToolFit(NMTool):
         self._fit_data.append(data)
         self._data_paths.append(source.path_str)
         self._epoch_numbers.append(epoch.number if epoch is not None else None)
+        self._positions.append(self._epoch_position())
         self._last_added = True
         return True
 
@@ -939,9 +1079,32 @@ class NMToolFit(NMTool):
             return  # it had no data
         self._last_added = False
         for values in (self._fit_results, self._epoch_names, self._fit_data,
-                       self._data_paths, self._epoch_numbers):
+                       self._data_paths, self._epoch_numbers, self._positions):
             if values:
                 values.pop()
+
+    def _epoch_position(self) -> int | None:
+        """The current epoch's position in its data series (E0 is 0), or None
+        outside a data series; notes the series' epoch numbers (#580)."""
+        series, epoch = self.dataseries, self.epoch
+        if series is None or epoch is None:
+            return None
+        names = list(series.epochs.keys())
+        if epoch.name not in names:
+            return None
+        self._run_epoch_numbers = [e.number for e in series.epochs.values()]
+        return names.index(epoch.name)
+
+    def _all_epoch_rows(self) -> list[int] | None:
+        """With results_all_epochs, each fit's row among the series' epochs,
+        if every fit has its own; else None (a row per array fitted)."""
+        positions = self._positions
+        if (not self._results_all_epochs or not self._run_epoch_numbers
+                or len(positions) != len(self._epoch_names)
+                or any(p is None for p in positions)
+                or len(set(positions)) != len(positions)):
+            return None
+        return positions  # type: ignore[return-value]
 
     def _warn_failed(self, data: NMData, why: str) -> None:
         """A failed fit (#570): its row is NaN, and the run carries on."""
@@ -985,6 +1148,8 @@ class NMToolFit(NMTool):
             parts.append("hold=%r" % self.__hold)
         if self.__weights_prefix:
             parts.append("weights_prefix=%r" % self.__weights_prefix)
+        if self._all_epoch_rows() is not None:
+            parts.append("per_epoch=True")
         return ", ".join(parts) + ")"
 
     def _run_note(self) -> str:
@@ -1002,6 +1167,8 @@ class NMToolFit(NMTool):
         failed = sum(r is None for r in self._fit_results)
         if failed:
             parts.append("%d failed" % failed)
+        if self._all_epoch_rows() is not None:
+            parts.append("one point per epoch")
         return "; ".join(parts)
 
     def _add_note(self, data: NMData, text: str) -> None:
@@ -1064,8 +1231,20 @@ class NMToolFit(NMTool):
         note = self._note_str()
         epoch_scale = {"start": 0.0, "delta": 1.0, "units": "epoch"}
         func = self.__func_name
-        results = self._fit_results
+        results = list(self._fit_results)
+        fitted_rows = [1.0] * len(results)  # Converged: 1, 0 failed, NaN not fitted
+        data_paths, epoch_numbers = list(self._data_paths), list(self._epoch_numbers)
         nan = math.nan
+        positions = self._all_epoch_rows()
+        if positions is not None:  # a row per epoch of the series (#580)
+            n = len(self._run_epoch_numbers)
+            padded: list = [None] * n
+            fitted_rows = [nan] * n
+            data_paths, epoch_numbers = [""] * n, list(self._run_epoch_numbers)
+            for position, result, path in zip(positions, results, self._data_paths):
+                padded[position], fitted_rows[position] = result, 1.0
+                data_paths[position] = path
+            results = padded
 
         p = self._pname  # shorthand; applied to parameter names, not metadata
 
@@ -1092,7 +1271,8 @@ class NMToolFit(NMTool):
         _write("R2", [r["r2"] if r is not None else nan for r in results])
         _write("ChiSqr", [r["chi_sqr"] if r is not None else nan for r in results])
         if func not in ("line",) and not func.startswith("poly"):
-            _write("Converged", [float(r is not None) for r in results])
+            _write("Converged", [nan if math.isnan(f) else float(r is not None)
+                                 for r, f in zip(results, fitted_rows)])
         if self.__results_errors:
             for name in fit_params(func):
                 _write("err_" + p(name), [row[name][1] if row else nan for row in rows],
@@ -1102,7 +1282,7 @@ class NMToolFit(NMTool):
         curve_scales = {"xscale": {"units": self._xunits} if self._xunits else None,
                         "yscale": {"units": self._yunits} if self._yunits else None}
         fitted = [(name, d, r) for name, d, r in
-                  zip(self._epoch_names, self._fit_data, results) if r is not None]
+                  zip(self._epoch_names, self._fit_data, self._fit_results) if r is not None]
         if self.__results_residuals:  # Res_RecordA0... (#571)
             for name, _data, result in fitted:
                 d = f.data.new(
@@ -1126,9 +1306,9 @@ class NMToolFit(NMTool):
 
         # The rows, as Stats' (#476, #570): the arrays' paths and, for a
         # data series, their epoch numbers
-        f.data.new("FT_data_names", nparray=np.array(self._data_paths, dtype=object))
-        if self._epoch_numbers and all(n is not None for n in self._epoch_numbers):
-            f.data.new("FT_epoch_num", nparray=np.array(self._epoch_numbers, dtype=int))
+        f.data.new("FT_data_names", nparray=np.array(data_paths, dtype=object))
+        if epoch_numbers and all(n is not None for n in epoch_numbers):
+            f.data.new("FT_epoch_num", nparray=np.array(epoch_numbers, dtype=int))
         return f
 
     def _write_results_to_cache(self) -> None:

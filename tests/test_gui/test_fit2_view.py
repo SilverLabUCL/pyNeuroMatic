@@ -219,11 +219,11 @@ def test_results_summary_and_all_epochs(app):
     # Every fit parameter's summary, a row each (and R²)
     lines = text.split("\n")
     start = lines.index("Fit parameters")
-    assert lines[start + 1].split() == ["mean", "std", "sem", "N", "min", "max"]
-    rows = {line.split("  ")[0].strip(): line.split()[-6:] for line in lines[start + 2:]}
+    assert lines[start + 1].split() == ["mean", "std", "N", "min", "max"]  # SEM: std, N
+    rows = {line.split("  ")[0].strip(): line.split()[-5:] for line in lines[start + 2:]}
     assert list(rows) == ["A (mV)", "Tau (ms)", "X0 (ms)", "Y0 (mV)", "R²"]
     assert float(rows["Tau (ms)"][0]) == pytest.approx(5.0, rel=1e-4)  # mean
-    assert rows["Tau (ms)"][3] == "3"  # N
+    assert rows["Tau (ms)"][2] == "3"  # N
     # An array that isn't a parameter: its own summary too
     fit2.select_array("FT_ChiSqr")
     text = fit2.details.toPlainText()
@@ -264,3 +264,44 @@ def test_a_failed_fit_in_the_results(qtbot):
     assert tau.split()[-3] == "2"  # N: the failed fit left out
     fit2.results_combo.setCurrentIndex(fit2.results_combo.findData("epochs"))
     assert "RecordA1: the fit failed (NaN)" in fit2.details.toPlainText().split("\n")
+
+
+def test_one_point_per_epoch_in_fit2_and_review(qtbot):
+    """FT_ arrays: one point per epoch (#580): the epochs not fitted are NaN
+    rows, named by their epoch, and "not fitted in this run"."""
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo", select=False)
+    series = _series(folder)
+    series.epochs.sets.add("Set1", ["E0", "E2"])
+    manager.fit.func_name = "exp"
+    manager.fit.results_all_epochs = True
+    manager.fit.run_selection(series, channel="A", epochs="Set1")
+    manager.select_keys = {"folder": folder.name, "dataseries": series.name,
+                           "channel": "A", "epoch": "E0"}
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.tool_rail.select_tool("Fit")
+    tab = window.tool_tabs["Fit"]
+    fit2 = tab.fit2
+    fit2.refresh()
+    fit2.select_array("FT_A")
+    table = fit2.tables.arrays_table
+    assert [table.verticalHeaderItem(r).text() for r in range(table.rowCount())] == [
+        "RecordA0", "E1", "RecordA2"]
+    assert table.item(1, 0).text() == "NaN"
+    text = fit2.details.toPlainText()
+    assert "NaN for" not in text  # none failed
+    assert text.endswith("Not fitted in this run: E1")
+    fit2.results_combo.setCurrentIndex(fit2.results_combo.findData("epochs"))
+    assert "E1: not fitted in this run" in fit2.details.toPlainText().split("\n")
+    # Fit1 review: the same
+    tab.review(manager.fit.toolfolder.name)
+    window.selection_model.update(epoch=series.epochs["E1"])
+    assert tab.fit_info_label.text() == "RecordA1: not fitted in this run"
+    assert tab.refit_button.isEnabled() and not tab.clear_fit_button.isEnabled()
+    assert tab.refit_this_trace()["A"] == pytest.approx(11.0, rel=1e-3)  # E1 refitted
+    assert tab.fit_info_label.text().startswith("RecordA1: R² = 1")
+    assert [table.verticalHeaderItem(r).text() for r in range(table.rowCount())] == [
+        "RecordA0", "RecordA1", "RecordA2"]
+    window.selection_model.update(epoch=series.epochs["E2"])
+    assert tab.fit_info_label.text().startswith("RecordA2: R² = 1")

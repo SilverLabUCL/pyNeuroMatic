@@ -4,8 +4,9 @@ Fit1 sets a fit up and runs it over the strip's selection, as Stats1 and
 Spike1 do: a function (its equation shown), an X range (draggable on the
 Plot), and a row per parameter with its Guess and Hold. Fit this trace fits
 the trace shown (an epoch, or a Data Set's array) and saves nothing: its
-curve is drawn over the trace and its values fill the table's Fit column;
-Use as guesses copies them to Guess.
+curve is drawn over the trace and its values fill the table's Fit column.
+The table's right-click menu (#580): Use Fit as guesses copies them to
+Guess; Plot guess draws, once, the curve the guesses make.
 Run saves FT_ arrays in a Fit subfolder; while stepping, each trace's
 fitted curve is drawn.
 
@@ -67,7 +68,6 @@ class FitToolTab(SelectionRunTab):
     RUN_TIP = ("Fit the function to each selected trace and save the results "
                "in a Fit subfolder: FT_ arrays (a row per trace) and Fit_ "
                "curves. Esc or Progress Cancel stops the run")
-    GUESS_COLOR = "#7c3aed"  # where it starts: purple, apart from the fit's red
     NONLINEAR = ("exp", "exp2", "gauss", "boltzmann")  # fits that start from guesses
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
@@ -86,6 +86,9 @@ class FitToolTab(SelectionRunTab):
         self._failed: dict[str, str] = {}  # Fit this trace's failures: why
         self._auto: tuple[Any, dict | None] | None = None  # Auto fit's last
         self._shown_fit: dict | None = None  # the fit in the Fit column
+        # Plot guess's curve (#580): (data, func, xbgn, xend, x, y), drawn
+        # until another trace, a fit, or another function or X range
+        self._guess: tuple | None = None
         self._last_run_names: list | None = None  # the run before this one's
         self._loading = False
         # "Choose…" until a function is chosen (or set by a command)
@@ -204,7 +207,21 @@ class FitToolTab(SelectionRunTab):
         copy_action.triggered.connect(self.copy_selected)
         copy_all_action = QtGui.QAction("Copy Table", self.param_table)
         copy_all_action.triggered.connect(self.copy_table)
-        self.param_table.addActions([copy_action, copy_all_action])
+        separator = QtGui.QAction(self.param_table)
+        separator.setSeparator(True)
+        # The Fit column as the guesses, and the curve the guesses make (#580)
+        self.use_fit_action = QtGui.QAction("Use Fit as guesses", self.param_table)
+        self.use_fit_action.setToolTip("Copy the Fit column into the Guess column")
+        self.use_fit_action.setEnabled(False)
+        self.use_fit_action.triggered.connect(self.use_as_guesses)
+        self.plot_guess_action = QtGui.QAction("Plot guess", self.param_table)
+        self.plot_guess_action.setToolTip(
+            "Draw the curve the guesses make (where a fit starts) over the trace, "
+            "once: a fit, another trace, function or X range replaces it")
+        self.plot_guess_action.setEnabled(False)
+        self.plot_guess_action.triggered.connect(self.plot_guess)
+        self.param_table.addActions([copy_action, copy_all_action, separator,
+                                     self.use_fit_action, self.plot_guess_action])
         self.param_table.setContextMenuPolicy(
             QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
         layout.addWidget(self.param_table, stretch=1)
@@ -216,20 +233,11 @@ class FitToolTab(SelectionRunTab):
             "Fit this trace: results appear in Plot and "
             "Fit1 table (nothing is saved)")
         try_row.addWidget(self.fit_trace_button)
-        self.use_guesses_button = QtWidgets.QPushButton("Use as guesses", self)
-        self.use_guesses_button.setToolTip("Copy Fit results column into Guess column")
-        self.use_guesses_button.setEnabled(False)
-        try_row.addWidget(self.use_guesses_button)
         # Settings › Fit's "Auto fit when changing traces", here too
         self.auto_fit_box = QtWidgets.QCheckBox("Auto fit", self)
         self.auto_fit_box.setToolTip(
             "Fit each trace as it's plotted (e.g. stepping with < >)")
         try_row.addWidget(self.auto_fit_box)
-        # The curve the guesses make: where a nonlinear fit starts
-        self.show_guess_box = QtWidgets.QCheckBox("Plot guess", self)
-        self.show_guess_box.setToolTip(
-            "Draw the curve using Guess values (dashed purple).")
-        try_row.addWidget(self.show_guess_box)
         try_row.addStretch(1)
         layout.addLayout(try_row)
         # Review a run's saved fits, trace by trace with < > (#578)
@@ -272,8 +280,6 @@ class FitToolTab(SelectionRunTab):
             edit.editingFinished.connect(self._save_controls)
         self.param_table.itemChanged.connect(self._on_param_edited)
         self.fit_trace_button.clicked.connect(self.fit_this_trace)
-        self.use_guesses_button.clicked.connect(self.use_as_guesses)
-        self.show_guess_box.toggled.connect(lambda _on: self.marks_changed.emit())
         self.auto_fit_box.toggled.connect(
             lambda on: self.set_config_option("auto_fit", bool(on)))
         self.review_box.toggled.connect(self._on_review_toggled)
@@ -353,7 +359,6 @@ class FitToolTab(SelectionRunTab):
         self.degree_label.setVisible(poly)
         self.degree_spin.setVisible(poly)
         self.reset_button.setEnabled(func is not None)
-        self.show_guess_box.setEnabled(func in self.NONLINEAR)
         guesses = self._guesses.get(func, {})
         holds = self._holds.get(func, set())
         table = self.param_table
@@ -518,6 +523,8 @@ class FitToolTab(SelectionRunTab):
 
     def set_trace(self, data) -> None:
         self._trace = data
+        if self._guess is not None and self._guess[0] is not data:
+            self._guess = None  # Plot guess: once, for the trace it was for
         if self._folder() is not self._review_folder:  # another folder: its runs
             self._refresh_review_combo()
         self._update_review_buttons()
@@ -536,6 +543,8 @@ class FitToolTab(SelectionRunTab):
                 and name in tool._epoch_names):
             index = len(tool._epoch_names) - 1 - tool._epoch_names[::-1].index(name)
             return tool._fit_results[index]
+        if self._guess_for(data) is not None:  # Plot guess: not fitted (#580)
+            return None
         reviewed = self.reviewed()
         if reviewed is not None:  # the saved fit, not Auto fit's (#578)
             try:
@@ -573,6 +582,7 @@ class FitToolTab(SelectionRunTab):
             return None
         if not self._save_controls():
             return None
+        self._guess = None  # the fit replaces Plot guess's curve
         try:
             result = self._fit(data)
         except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
@@ -642,8 +652,12 @@ class FitToolTab(SelectionRunTab):
                 item.setText(text)
                 item.setData(QtCore.Qt.ItemDataRole.UserRole, full)
         table.blockSignals(False)
-        self.use_guesses_button.setEnabled(fit is not None)
-        if fit is not None and data is not None:
+        self.use_fit_action.setEnabled(fit is not None)
+        self.plot_guess_action.setEnabled(
+            data is not None and data.nparray is not None and self.func_name() in self.NONLINEAR)
+        if self._guess_for(data) is not None:
+            self.fit_info_label.setText(f"{data.name}: Guess (not fitted)")
+        elif fit is not None and data is not None:
             points = fit.get("n")
             self.fit_info_label.setText(
                 f"{data.name}: R² = {fit['r2']:.6g}"
@@ -654,6 +668,8 @@ class FitToolTab(SelectionRunTab):
                 "failed": f"{data.name}: the fit failed (NaN)",
                 "cleared": f"{data.name}: cleared",
                 "absent": f"{data.name}: not fitted in this run",
+                "not fitted": f"{data.name}: not fitted in this run",
+                "omitted": f"{data.name}: omitted from this run (Refit to fit it)",
             }.get(status, ""))
         elif data is not None and data.name in self._failed:
             self.fit_info_label.setText(
@@ -709,12 +725,14 @@ class FitToolTab(SelectionRunTab):
             self._save_controls()
 
     def plot_marks(self, data) -> list[PlotMark]:
-        """The fitted curve of the trace shown, if it has one, and with Show
-        guess, the curve the guesses make (dashed)."""
+        """The fitted curve of the trace shown, if it has one, or Plot
+        guess's curve (in the fit's red, #580)."""
         marks = []
-        guess = self._guess_mark(data)
+        guess = self._guess_for(data)
         if guess is not None:
-            marks.append(guess)
+            x, y = guess
+            return [PlotMark("line", [float(v) for v in x], [float(v) for v in y],
+                             self.CURVE_COLOR, label="guess")]
         fit = self.fit_of(data)
         if fit is None or not fit.get("converged", True):
             return marks
@@ -725,16 +743,40 @@ class FitToolTab(SelectionRunTab):
                               self.CURVE_COLOR, label="fit"))
         return marks
 
-    def _guess_mark(self, data) -> PlotMark | None:
-        if (not self.show_guess_box.isChecked() or data is None
-                or self.func_name() not in self.NONLINEAR):
-            return None
+    def plot_guess(self) -> bool:
+        """Plot guess (#580): draw the curve the guesses make over the trace
+        shown, once, in place of its fit (the Fit column empty). A fit,
+        another trace, function or X range replaces it; an edited guess
+        isn't redrawn until Plot guess again. False (and why) if it can't."""
+        data = self._trace
+        if data is None or data.nparray is None:
+            self.show_warning("No trace shown")
+            return False
+        if self.func_name() not in self.NONLINEAR:
+            self.show_warning("Line and Poly fits don't start from guesses")
+            return False
+        if not self._save_controls():
+            return False
         try:
             x, y = self._tool.guess_curve(data)
-        except (ValueError, FloatingPointError):
+        except (ValueError, FloatingPointError) as error:
+            self.show_warning(f"No guess to plot: {error}")
+            return False
+        tool = self._tool
+        self._guess = (data, tool.func_name, tool.xbgn, tool.xend, x, y)
+        self.marks_changed.emit()
+        self._show_fit_values()
+        return True
+
+    def _guess_for(self, data) -> tuple | None:
+        """Plot guess's (x, y) if it's for *data* and still stands (the same
+        function and X range); else None."""
+        guess, tool = self._guess, self._tool
+        if guess is None or data is None or guess[0] is not data:
             return None
-        return PlotMark("line", [float(v) for v in x], [float(v) for v in y],
-                        self.GUESS_COLOR, dashed=True, label="guess")
+        if guess[1:4] != (tool.func_name, tool.xbgn, tool.xend):
+            return None
+        return guess[4], guess[5]
 
     # --- Review a run's fits (#578) ----------------------------------------------
 
@@ -876,7 +918,7 @@ class FitToolTab(SelectionRunTab):
         except ValueError as error:
             self.show_warning(str(error))
             return False
-        self.set_status(f"Cleared {data.name}'s fit")
+        self.set_status("Ready")  # "cleared": Fit1's line says it
         self._after_review_change()
         return True
 
@@ -890,8 +932,7 @@ class FitToolTab(SelectionRunTab):
         except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
             self.show_warning(f"{data.name} not refitted: {error}")
             return None
-        self.set_status(f"Refitted {data.name}: R² = {result['r2']:.6g}")
-        self._after_review_change()
+        self._after_review_change()  # its R²: Fit1's line says it
         return result
 
     # --- Run -------------------------------------------------------------------
@@ -982,6 +1023,7 @@ class FitToolTab(SelectionRunTab):
         "ignore_nans": "Ignore NaNs",
         "overwrite": "Overwrite results",
         "results_errors": "Save parameter errors (FT_err_ arrays)",
+        "results_all_epochs": "FT_ arrays: one point per epoch",
         "results_fit_array": "Save fit curves (Fit_ arrays)",
         "results_residuals": "Save residuals (Res_ arrays)",
         "results_fit_extend": "Extrapolate fit curves to the entire x range",
@@ -992,6 +1034,9 @@ class FitToolTab(SelectionRunTab):
         "overwrite": "Clear and reuse the run's first Fit subfolder (…_0), "
                      "instead of making a new one each run",
         "results_errors": "Save each parameter's standard error, e.g. FT_err_Tau",
+        "results_all_epochs": "For a data series, one point per epoch of the series "
+                              "(NaN where an epoch wasn't fitted), so FT_ arrays "
+                              "line up with the series",
         "results_fit_array": "Save each array's fit curve in the Fit subfolder, "
                              "e.g. Fit_RecordA0",
         "results_residuals": "Save each array's residuals (data − fit, over the X "
