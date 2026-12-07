@@ -226,46 +226,48 @@ class FitToolTab(SelectionRunTab):
             QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
         layout.addWidget(self.param_table, stretch=1)
 
-        # Fit this trace (saves nothing), and its values as the guesses
-        try_row = QtWidgets.QHBoxLayout()
-        self.fit_trace_button = QtWidgets.QPushButton("Fit this trace", self)
-        self.fit_trace_button.setToolTip(
-            "Fit this trace: results appear in Plot and "
-            "Fit1 table (nothing is saved)")
-        try_row.addWidget(self.fit_trace_button)
-        # Settings › Fit's "Auto fit when changing traces", here too
-        self.auto_fit_box = QtWidgets.QCheckBox("Auto fit", self)
-        self.auto_fit_box.setToolTip(
-            "Fit each trace as it's plotted (e.g. stepping with < >)")
-        try_row.addWidget(self.auto_fit_box)
-        try_row.addStretch(1)
-        layout.addLayout(try_row)
-        # Review a run's saved fits, trace by trace with < > (#578)
+        # A Fit subfolder to work on (#578, #581): a run's, to review, or a
+        # new empty one (New…), to fit by hand
+        # Edit, beside the Subfolder picker
         review_row = QtWidgets.QHBoxLayout()
-        self.review_box = QtWidgets.QCheckBox("Review", self)
+        self.review_box = QtWidgets.QCheckBox("Edit", self)
         self.review_box.setToolTip(
-            "Step through a saved run's fits with < >: each trace's fit over it and "
-            "its values in the table (Auto fit off). Its function is used, and locked")
+            "Edit a Fit subfolder, trace by trace with < >: each trace's saved fit "
+            "over it and its values in the table; Fit this trace, then Save or Clear. "
+            "Its function is used, and locked")
         review_row.addWidget(self.review_box)
         self.review_combo = QtWidgets.QComboBox(self)
+        self.review_combo.setPlaceholderText("Subfolder")  # none chosen yet
         self.review_combo.setObjectName("fitReviewFolder")
-        self.review_combo.setToolTip("The Fit subfolder reviewed")
+        self.review_combo.setToolTip(
+            "The Fit subfolder: a run's, or New Subfolder… (empty, for the strip's "
+            "selection, to fit by hand)")
         # As wide as its subfolder names (e.g. Fit_Exp_Record_A_All_0)
         self.review_combo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
         review_row.addWidget(self.review_combo)
+        review_row.addStretch(1)
+        layout.addLayout(review_row)
+        # Fit this trace (saved by Save, in the subfolder), Clear (Auto fit:
+        # Settings › Fit)
+        try_row = QtWidgets.QHBoxLayout()
+        self.fit_trace_button = QtWidgets.QPushButton("Fit this trace", self)
+        self.fit_trace_button.setToolTip(
+            "Fit this trace: results appear in Plot and Fit1 table "
+            "(saved only by Save, with Edit on)")
+        try_row.addWidget(self.fit_trace_button)
+        self.save_fit_button = QtWidgets.QPushButton("Save", self)
+        self.save_fit_button.setToolTip(
+            "Save this trace's fit in its row of the subfolder: its values, and "
+            "its Fit_ (and Res_) arrays")
+        try_row.addWidget(self.save_fit_button)
         self.clear_fit_button = QtWidgets.QPushButton("Clear", self)
         self.clear_fit_button.setToolTip(
             "Clear this trace's fit in the subfolder: its row NaN, its Fit_ and "
             "Res_ arrays deleted")
-        review_row.addWidget(self.clear_fit_button)
-        self.refit_button = QtWidgets.QPushButton("Refit", self)
-        self.refit_button.setToolTip(
-            "Fit this trace again with the guesses, holds, X range and X0 here, "
-            "saving it in its row of the subfolder")
-        review_row.addWidget(self.refit_button)
-        review_row.addStretch(1)
-        layout.addLayout(review_row)
+        try_row.addWidget(self.clear_fit_button)
+        try_row.addStretch(1)
+        layout.addLayout(try_row)
         self.fit_info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: R² = 0.998, 200 points"
         self.fit_info_label.setWordWrap(True)
         self.fit_info_label.setTextInteractionFlags(
@@ -280,12 +282,10 @@ class FitToolTab(SelectionRunTab):
             edit.editingFinished.connect(self._save_controls)
         self.param_table.itemChanged.connect(self._on_param_edited)
         self.fit_trace_button.clicked.connect(self.fit_this_trace)
-        self.auto_fit_box.toggled.connect(
-            lambda on: self.set_config_option("auto_fit", bool(on)))
         self.review_box.toggled.connect(self._on_review_toggled)
         self.review_combo.currentIndexChanged.connect(self._on_review_folder_changed)
         self.clear_fit_button.clicked.connect(self.clear_this_fit)
-        self.refit_button.clicked.connect(self.refit_this_trace)
+        self.save_fit_button.clicked.connect(self.save_this_fit)
         self.run_finished.connect(self._on_run_finished)
         self.mode_tabs.currentChanged.connect(self._on_mode_tab_changed)
 
@@ -338,9 +338,6 @@ class FitToolTab(SelectionRunTab):
         self._chosen = self._chosen or func != self._initial_func
         shown = ("poly" if func.startswith("poly") else func) if self._chosen else None
         self.function_combo.setCurrentIndex(self.function_combo.findData(shown))
-        self.auto_fit_box.blockSignals(True)
-        self.auto_fit_box.setChecked(tool.auto_fit)
-        self.auto_fit_box.blockSignals(False)
         self.xbgn_edit.setText(self._format_bound(tool.xbgn))
         self.xend_edit.setText(self._format_bound(tool.xend))
         self.weights_edit.setText(tool.weights_prefix)
@@ -546,24 +543,36 @@ class FitToolTab(SelectionRunTab):
         if self._guess_for(data) is not None:  # Plot guess: not fitted (#580)
             return None
         reviewed = self.reviewed()
-        if reviewed is not None:  # the saved fit, not Auto fit's (#578)
+        if reviewed is not None:  # (#578, #581)
+            if name in self._preview:  # Fit this trace's: Save saves it
+                return self._preview[name]
             try:
-                return self._tool.saved_fit(reviewed, data)
+                saved = self._tool.saved_fit(reviewed, data)
             except (ValueError, KeyError):
+                saved = None
+            if saved is not None or not tool.auto_fit:
+                return saved
+            if self._review_status(data) == "cleared":  # Clear: stays NaN
                 return None
+            return self._auto_fit(data)  # none saved: Auto fit's (Save saves it)
         if name in self._run_fits:
             return self._run_fits[name][1]
         if name in self._preview:
             return self._preview[name]
-        if tool.auto_fit:  # once per trace (the Plot and the table both ask)
-            if self._auto is None or self._auto[0] is not data:
-                try:
-                    result = self._fit(data)
-                except (ValueError, RuntimeError, np.linalg.LinAlgError):
-                    result = None
-                self._auto = (data, result)
-            return self._auto[1]
+        if tool.auto_fit:
+            return self._auto_fit(data)
         return None
+
+    def _auto_fit(self, data) -> dict | None:
+        """Auto fit's fit of *data*, once per trace (the Plot and the table
+        both ask)."""
+        if self._auto is None or self._auto[0] is not data:
+            try:
+                result = self._fit(data)
+            except (ValueError, RuntimeError, np.linalg.LinAlgError):
+                result = None
+            self._auto = (data, result)
+        return self._auto[1]
 
     def _fit(self, data) -> dict:
         """A fit of *data* with the tool's settings, saving nothing."""
@@ -653,23 +662,27 @@ class FitToolTab(SelectionRunTab):
                 item.setData(QtCore.Qt.ItemDataRole.UserRole, full)
         table.blockSignals(False)
         self.use_fit_action.setEnabled(fit is not None)
+        self._update_review_buttons()  # Save: a fit shown, not saved
         self.plot_guess_action.setEnabled(
             data is not None and data.nparray is not None and self.func_name() in self.NONLINEAR)
         if self._guess_for(data) is not None:
             self.fit_info_label.setText(f"{data.name}: Guess (not fitted)")
         elif fit is not None and data is not None:
             points = fit.get("n")
+            unsaved = self.reviewed() is not None and not fit.get("saved")
             self.fit_info_label.setText(
                 f"{data.name}: R² = {fit['r2']:.6g}"
-                + (f", {points} points" if points is not None else ""))
+                + (f", {points} points" if points is not None else "")
+                + (" (not saved)" if unsaved else ""))
         elif data is not None and self.reviewed() is not None:
             status = self._review_status(data)
             self.fit_info_label.setText({
                 "failed": f"{data.name}: the fit failed (NaN)",
                 "cleared": f"{data.name}: cleared",
                 "absent": f"{data.name}: not fitted in this run",
-                "not fitted": f"{data.name}: not fitted in this run",
-                "omitted": f"{data.name}: omitted from this run (Refit to fit it)",
+                "not fitted": f"{data.name}: not fitted "
+                              + ("yet" if self._manual_subfolder() else "in this run"),
+                "omitted": f"{data.name}: omitted from this run",
             }.get(status, ""))
         elif data is not None and data.name in self._failed:
             self.fit_info_label.setText(
@@ -781,6 +794,8 @@ class FitToolTab(SelectionRunTab):
     # --- Review a run's fits (#578) ----------------------------------------------
 
     _review_folder = None  # the folder whose Fit subfolders are listed
+    _last_review_name: str | None = None  # the subfolder chosen (not New…)
+    NEW, NEW_TEXT = "\x00new", "New Subfolder…"  # the picker's last item (#581)
 
     def _folder(self):
         folder = self.selection.get("folder") if self.selection else None
@@ -791,9 +806,17 @@ class FitToolTab(SelectionRunTab):
         if not self.review_box.isChecked():
             return None
         folder, name = self._folder(), self.review_combo.currentData()
-        if folder is None or name is None:
+        if folder is None or name is None or name == self.NEW:
             return None
         return folder.toolfolders.get(name)
+
+    def _manual_subfolder(self) -> bool:
+        """True if the subfolder is fitted by hand (made by New…, #581)."""
+        reviewed = self.reviewed()
+        try:
+            return reviewed is not None and self._tool.run_settings(reviewed)["manual"]
+        except ValueError:
+            return False
 
     def _refresh_review_combo(self, select: str | None = None) -> None:
         """List the folder's Fit subfolders, keeping the one chosen (else
@@ -811,14 +834,24 @@ class FitToolTab(SelectionRunTab):
         self.review_combo.clear()
         for name in names:
             self.review_combo.addItem(name, name)
+        self.review_combo.addItem(self.NEW_TEXT, self.NEW)  # an empty one (#581)
         self.review_combo.setCurrentIndex(names.index(chosen) if chosen else -1)
+        self._last_review_name = chosen
         self.review_combo.blockSignals(False)
-        self.review_box.setEnabled(bool(names))
-        if not names and self.review_box.isChecked():
-            self.review_box.setChecked(False)  # nothing to review
-        elif self.review_box.isChecked() and chosen != previous:
+        # Edit: whenever there's a folder (New… makes its first subfolder);
+        # the picker, while Edit is on
+        self.review_box.setEnabled(folder is not None)
+        if folder is None and self.review_box.isChecked():
+            self.review_box.setChecked(False)
+        self._enable_picker()
+        if self.review_box.isChecked() and chosen != previous:
             self._apply_run_settings()
+            self._lock_for_review(self.reviewed() is not None)
         self._update_review_buttons()
+
+    def _enable_picker(self) -> None:
+        on = self.review_box.isChecked() and self.review_box.isEnabled()
+        self.review_combo.setEnabled(on)
 
     def review(self, name: str) -> None:
         """Review Fit subfolder *name* in Fit1 (Fit2's Review in Fit1…)."""
@@ -833,12 +866,23 @@ class FitToolTab(SelectionRunTab):
     def _on_review_toggled(self, on: bool) -> None:
         if on:
             self._apply_run_settings()
-        self._lock_for_review(on)
+        self._enable_picker()
+        # Its function, locked; none chosen yet (only New…): not locked
+        self._lock_for_review(on and self.reviewed() is not None)
         self._emit_changed()
 
     def _on_review_folder_changed(self, _index: int) -> None:
+        name = self.review_combo.currentData()
+        if name == self.NEW:
+            self.new_subfolder()
+            return
+        self._last_review_name = name
+        if name is not None and not self.review_box.isChecked():
+            self.review_box.setChecked(True)  # chosen (Review in Fit1…): edited
+            return
         if self.review_box.isChecked():
             self._apply_run_settings()
+            self._lock_for_review(self.reviewed() is not None)
         self._update_review_buttons()
         self._emit_changed()
 
@@ -855,6 +899,8 @@ class FitToolTab(SelectionRunTab):
             return
         tool = self._tool
         for key, value in settings.items():
+            if key == "manual":  # how it was made, not a setting
+                continue
             if key == "x_origin" and settings["func_name"] not in ("exp", "exp2"):
                 continue
             if value != getattr(tool, key) and (key != "func_name" or value):
@@ -865,12 +911,9 @@ class FitToolTab(SelectionRunTab):
         self._lock_for_review(True)
 
     def _lock_for_review(self, on: bool) -> None:
-        """Reviewing: the run's function, locked; no Auto fit or Fit this trace."""
+        """With Edit on: its function, locked (the rest editable)."""
         for widget in (self.function_combo, self.degree_spin, self.reset_button):
             widget.setEnabled(not on)
-        self.auto_fit_box.setEnabled(not on)
-        self.fit_trace_button.setEnabled(not on)
-        self.review_combo.setEnabled(on)
         if not on:
             self.reset_button.setEnabled(self.func_name() is not None)
         self._update_review_buttons()
@@ -885,16 +928,21 @@ class FitToolTab(SelectionRunTab):
             return "absent"
 
     def _update_review_buttons(self) -> None:
+        """Save: a fit shown that isn't saved, for a trace in the subfolder;
+        Clear: a trace saved (or failed)."""
         status = self._review_status(self._trace)
+        fit = self._shown_fit
+        self.save_fit_button.setEnabled(
+            status != "absent" and fit is not None and not fit.get("saved"))
         self.clear_fit_button.setEnabled(status in ("fitted", "failed"))
-        self.refit_button.setEnabled(status != "absent")
 
     def _confirm(self, title: str, text: str) -> bool:
-        """Ask before a change that can't be undone (replaced in tests)."""
+        """Ask before a change that can't be undone (replaced in tests); OK
+        is the default (Return), Cancel still a click or Esc away."""
         answer = QtWidgets.QMessageBox.question(
             self, title, text,
             QtWidgets.QMessageBox.StandardButton.Ok | QtWidgets.QMessageBox.StandardButton.Cancel,
-            QtWidgets.QMessageBox.StandardButton.Cancel)
+            QtWidgets.QMessageBox.StandardButton.Ok)
         return answer == QtWidgets.QMessageBox.StandardButton.Ok
 
     def _after_review_change(self) -> None:
@@ -911,29 +959,75 @@ class FitToolTab(SelectionRunTab):
             return False
         if not self._confirm("Clear Fit", f"Clear {data.name}'s fit in {reviewed.name}? "
                              "Its row becomes NaN and its Fit_ and Res_ arrays are "
-                             "deleted (Refit can fit it again)."):
+                             "deleted (Fit this trace and Save can fit it again)."):
             return False
         try:
             self._tool.clear_fit(reviewed, data.name)
         except ValueError as error:
             self.show_warning(str(error))
             return False
+        self._preview.pop(data.name, None)
+        self._auto = None  # Auto fit doesn't fit it again
         self.set_status("Ready")  # "cleared": Fit1's line says it
         self._after_review_change()
         return True
 
-    def refit_this_trace(self) -> dict | None:
-        """Refit (#578): the trace again, with the settings here, into its row."""
+    def save_this_fit(self) -> dict | None:
+        """Save (#581): the fit shown (Fit this trace's, or Auto fit's) in the
+        trace's row of the subfolder; nm.fit.save_fit fits it again, with the
+        same settings, so the command repeats it."""
         reviewed, data = self.reviewed(), self._trace
         if reviewed is None or data is None or not self._save_controls():
             return None
         try:
-            result = self._tool.refit(reviewed, data)
+            result = self._tool.save_fit(reviewed, data)
         except (ValueError, RuntimeError, np.linalg.LinAlgError) as error:
-            self.show_warning(f"{data.name} not refitted: {error}")
+            self.show_warning(f"{data.name} not saved: {error}")
             return None
+        self._preview.pop(data.name, None)  # saved: the subfolder's shown
+        self._failed.pop(data.name, None)
         self._after_review_change()  # its R²: Fit1's line says it
+        if self._tool.auto_advance:  # Settings › Fit: on to the next (#581)
+            self.trace_step_requested.emit("next")
         return result
+
+    def new_subfolder(self) -> str | None:
+        """New… (#581): an empty Fit subfolder for the strip's selection
+        (nm.fit.new_results), edited (Edit on). Its name, or None
+        (and why)."""
+        previous = self._review_folder_name
+        try:
+            if self.func_name() is None:
+                raise RuntimeError(CHOOSE_TEXT)
+            if not self._save_controls():
+                raise RuntimeError(self.warnings[-1] if self.warnings else "Check the settings")
+            if self._scope_runs() is not None:
+                raise RuntimeError("New… makes one subfolder: choose one channel, "
+                                   "Epoch Set or Group")
+            targets = self._selected_targets()
+            if not targets:
+                raise RuntimeError("Nothing selected to fit")
+            source, args = self._run_selection_args(targets, self.selection)
+            folder = self._tool.new_results(source, **args)
+        except (RuntimeError, ValueError) as error:
+            self.show_warning(str(error))
+            self._select_review_name(previous)
+            return None
+        self.fit2.refresh()
+        self.review(folder.name)
+        self.set_status(f"New subfolder {folder.name}: fit each trace, then Save")
+        return folder.name
+
+    @property
+    def _review_folder_name(self) -> str | None:
+        """The subfolder chosen before New… was (to go back to)."""
+        return self._last_review_name
+
+    def _select_review_name(self, name: str | None) -> None:
+        self.review_combo.blockSignals(True)
+        index = self.review_combo.findData(name) if name else -1
+        self.review_combo.setCurrentIndex(index)
+        self.review_combo.blockSignals(False)
 
     # --- Run -------------------------------------------------------------------
 
@@ -1028,6 +1122,7 @@ class FitToolTab(SelectionRunTab):
         "results_residuals": "Save residuals (Res_ arrays)",
         "results_fit_extend": "Extrapolate fit curves to the entire x range",
         "auto_fit": "Auto fit when changing traces",
+        "auto_advance": "Advance to the next trace after Save",
     }
     _CONFIG_TIPS = {
         "ignore_nans": "Leave NaNs out of the fit (off: a NaN in the X range results in a failed fit)",
@@ -1044,7 +1139,11 @@ class FitToolTab(SelectionRunTab):
         "results_fit_extend": "Draw and save fit curves over the data's whole x "
                               "range, extrapolated beyond X begin and X end (the "
                               "fit itself uses only X begin to X end)",
-        "auto_fit": "Fit each trace as it's plotted (e.g. stepping with < >)",
+        "auto_fit": "Fit each trace as it's plotted (e.g. stepping with < >); "
+                    "with Edit on, a trace with no saved fit (Save saves it), "
+                    "but not a cleared one",
+        "auto_advance": "Fitting by hand in a subfolder: after Save, step to the "
+                        "next trace (as >)",
     }
 
     def config_options(self) -> list[tuple]:
@@ -1074,10 +1173,6 @@ class FitToolTab(SelectionRunTab):
         config = self._tool.config
         if config is not None and key in config._schema:
             setattr(config, key, value)
-        if key == "auto_fit" and self.auto_fit_box.isChecked() != value:
-            self.auto_fit_box.blockSignals(True)  # Settings and Fit1: the same
-            self.auto_fit_box.setChecked(value)
-            self.auto_fit_box.blockSignals(False)
         if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
             self.marks_changed.emit()
             self._show_fit_values()

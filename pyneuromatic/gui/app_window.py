@@ -2145,6 +2145,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         # A run or a deleted subfolder changes the Subfolder list
         tab.results_changed.connect(self.selection_strip.refresh_options)
         tab.view_requested.connect(lambda view, n=name: self._show_tool_view(n, view))
+        tab.trace_step_requested.connect(self.plot_widget._go_to)  # as < > (#581)
         tab.run_finished.connect(self._on_tool_run_finished)
 
     def _show_run_trace(self, data, channel: str) -> None:
