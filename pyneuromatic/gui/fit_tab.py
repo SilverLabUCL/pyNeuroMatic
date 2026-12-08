@@ -167,6 +167,13 @@ class FitToolTab(SelectionRunTab):
         fit_number_edit(self.xend_edit)
         x_row.addWidget(QtWidgets.QLabel("X end", self))
         x_row.addWidget(self.xend_edit)
+        # Settings › Fit's "Plot residuals above the trace", here too (#589)
+        self.residuals_box = QtWidgets.QCheckBox("Residuals", self)
+        self.residuals_box.setToolTip(
+            "Plot the fit's residuals (data − fit) in a pane above the trace")
+        self.residuals_box.toggled.connect(
+            lambda on: self.set_config_option("plot_residuals", bool(on)))
+        x_row.addWidget(self.residuals_box)
         x_row.addStretch(1)
         layout.addLayout(x_row)
 
@@ -337,6 +344,9 @@ class FitToolTab(SelectionRunTab):
         tool = self._tool
         self._loading = True
         self.fit2.set_window_arrays(tool.show_window_arrays)  # Settings › Fit (#585)
+        self.residuals_box.blockSignals(True)  # Settings › Fit (#589)
+        self.residuals_box.setChecked(tool.plot_residuals)
+        self.residuals_box.blockSignals(False)
         func = tool.func_name
         self._guesses[func] = {k: f"{v:.10g}" for k, v in (tool.p0 or {}).items()}
         for name, value in (tool.hold or {}).items():
@@ -784,7 +794,19 @@ class FitToolTab(SelectionRunTab):
             return marks
         marks.append(PlotMark("line", [float(v) for v in x], [float(v) for v in y],
                               self.CURVE_COLOR, label="fit"))
+        # Its residuals, in the pane above the trace (#589)
+        if self._tool.plot_residuals and "residuals" in fit and "x" in fit:
+            rx = np.asarray(fit["x"], dtype=float)
+            ry = np.asarray(fit["residuals"], dtype=float)
+            if rx.size and rx.size == ry.size:
+                marks.append(PlotMark("residuals", rx.tolist(), ry.tolist(),
+                                      self.CURVE_COLOR, label="residuals"))
         return marks
+
+    def residuals_pane(self) -> bool:
+        """The Plot keeps a residuals pane above the trace (#589): Settings ›
+        Fit's "Plot residuals above the trace"."""
+        return bool(self._tool.plot_residuals)
 
     def plot_guess(self) -> bool:
         """Plot guess (#580): draw the curve the guesses make over the trace
@@ -1402,6 +1424,7 @@ class FitToolTab(SelectionRunTab):
         "results_fit_array": "Save fit curves (Fit_ arrays)",
         "results_residuals": "Save residuals (Res_ arrays)",
         "results_fit_extend": "Extrapolate fit curves to the entire x range",
+        "plot_residuals": "Plot residuals above the trace",
         "auto_fit": "Auto fit when changing traces",
         "auto_advance": "Advance to the next trace after Save",
         "confirm_clear": "Ask before Clear",
@@ -1425,6 +1448,8 @@ class FitToolTab(SelectionRunTab):
         "results_fit_extend": "Draw and save fit curves over the data's whole x "
                               "range, extrapolated beyond X begin and X end (the "
                               "fit itself uses only X begin to X end)",
+        "plot_residuals": "Plot the fit's residuals (data − fit, over the X range "
+                          "fitted) in a pane above the trace, its x the trace's",
         "auto_fit": "Fit each trace as it's plotted (e.g. stepping with < >); "
                     "with Edit on, a trace with no saved fit (Save saves it), "
                     "but not a cleared one",
@@ -1464,6 +1489,11 @@ class FitToolTab(SelectionRunTab):
             setattr(config, key, value)
         if key == "show_window_arrays":
             self.fit2.set_window_arrays(value)
+        if key == "plot_residuals":
+            self.residuals_box.blockSignals(True)  # shows it, asks nothing
+            self.residuals_box.setChecked(bool(value))
+            self.residuals_box.blockSignals(False)
+            self.marks_changed.emit()
         if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
             self.marks_changed.emit()
             self._show_fit_values()

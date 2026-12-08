@@ -500,3 +500,42 @@ def test_switching_function_and_channel(qtbot):
     assert edit("A", "boltzmann") == "Fit_Boltz_Record_A_All_0"  # A's again
     assert list(folder.toolfolders) == ["Fit_Boltz_Record_A_All_0", "Fit_Line_Record_A_All_0",
                                         "Fit_Boltz_Record_B_All_0", "Fit_Line_Record_B_All_0"]
+
+
+def test_residuals_above_the_trace(app):
+    """The fit's residuals in a pane above the trace (#589), off by default:
+    on, the pane stays put (empty with no fit); Fit this trace's, a saved
+    fit's (Save); x linked; Fit1's Residuals checkbox sets it; another tool: none."""
+    tab, plot = app.fit, app.plot_widget
+    pane, overlay = plot.residuals_widget, plot.mark_overlay
+    assert tab.fit_tool.plot_residuals is False and not tab.residuals_box.isChecked()
+    tab.fit_this_trace()
+    assert pane.isHidden() and overlay.residuals == []  # off
+    tab.residuals_box.click()  # on
+    assert tab.fit_tool.plot_residuals is True and tab.fit_tool.config.plot_residuals is True
+    assert not pane.isHidden()
+    assert [m.label for m in overlay.residuals] == ["residuals"]
+    assert _marks(app) == ["fit"]  # the trace's marks as before
+    res = overlay.residuals[0]
+    assert len(res.x) == 200 and max(abs(v) for v in res.y) < 1e-6  # an exact fit
+    assert pane.getViewBox().linkedView(0) is plot.plot_widget.getViewBox()
+    # A saved fit's, from its values (no Res_ arrays)
+    _new(app)
+    tab.fit_this_trace()
+    tab.save_this_fit()
+    assert overlay.residuals and len(overlay.residuals[0].x) == 200
+    # Not fitted: the pane stays, empty
+    _step(app, "E1")
+    assert not pane.isHidden() and overlay.residuals == []
+    _step(app, "E0")
+    assert not pane.isHidden() and overlay.residuals
+    # Off: hidden
+    tab.set_config_option("plot_residuals", False)
+    assert not tab.residuals_box.isChecked() and pane.isHidden()
+    assert _marks(app) == ["fit"]
+    tab.set_config_option("plot_residuals", True)
+    # Another tool: hidden
+    app.tool_rail.select_tool("Main")
+    assert pane.isHidden()
+    app.tool_rail.select_tool("Fit")
+    assert not pane.isHidden()

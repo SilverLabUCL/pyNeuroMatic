@@ -1978,3 +1978,42 @@ class TestNMToolFitWindow(unittest.TestCase):
         self.assertEqual(self.fit.saved_range(f, self.data[0]), (1.0, 40.0))
         self.fit.clear_fit(f, "RecordA2")
         self.assertIsNone(self.fit.saved_range(f, self.data[2]))
+
+
+class TestNMToolFitSavedResiduals(unittest.TestCase):
+    """A saved fit's residuals (#589): its Res_ array, else data − fit over
+    the range it was fitted with."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.data = self.series.channels["A"].data
+        rng = np.random.default_rng(0)
+        for d in self.data:
+            d.nparray = np.asarray(d.nparray) + rng.normal(0, 0.1, 200)
+
+    def test_from_its_res_array(self):
+        self.fit.results_residuals = True
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        saved = self.fit.saved_fit(f, self.data[1])
+        res = f.data["Res_RecordA1"]
+        self.assertTrue(np.array_equal(saved["residuals"], res.nparray))
+        self.assertEqual(len(saved["x"]), len(res.nparray))
+
+    def test_from_its_values(self):
+        self.fit.results_residuals = False
+        self.fit.xbgn, self.fit.xend = 1.0, 40.0
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        fresh = self.fit.fit_data(self.data[1])
+        saved = self.fit.saved_fit(f, self.data[1])
+        self.assertEqual(saved["x"][0], 1.0)
+        self.assertEqual(saved["x"][-1], 40.0)
+        self.assertTrue(np.allclose(saved["residuals"], fresh["residuals"], atol=1e-6))
+        # Saved with another range: that range's
+        self.fit.xbgn, self.fit.xend = 10.0, 20.0
+        self.fit.save_fit(f, self.data[2])
+        saved = self.fit.saved_fit(f, self.data[2])
+        self.assertEqual((saved["x"][0], saved["x"][-1]), (10.0, 20.0))

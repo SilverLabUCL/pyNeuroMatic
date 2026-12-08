@@ -174,6 +174,7 @@ class NMToolFitConfig(NMToolConfig):
         "auto_advance":        {"type": bool,  "default": False},
         "confirm_clear":       {"type": bool,  "default": True},
         "show_window_arrays":  {"type": bool,  "default": True},
+        "plot_residuals":      {"type": bool,  "default": False},
         "results_all_epochs":  {"type": bool,  "default": False},
     }
 
@@ -242,6 +243,8 @@ class NMToolFit(NMTool):
         show_window_arrays: Fit2 lists each row's window and points
             (FT_xbgn, FT_xend, FT_n, FT_nans, #585). Default True (off:
             they're saved, but not listed).
+        plot_residuals: The GUI plots the fit's residuals (data − fit) in a
+            pane above the trace (#589). Default False.
         results_all_epochs: For a data series run, FT_ arrays with one row
             per epoch of the series (#580): NaN (Converged NaN) and a blank
             FT_data_names entry where an epoch wasn't fitted (not in the
@@ -288,6 +291,7 @@ class NMToolFit(NMTool):
         self.__auto_advance: bool = self._config.auto_advance
         self.__confirm_clear: bool = self._config.confirm_clear
         self.__show_window_arrays: bool = self._config.show_window_arrays
+        self.__plot_residuals: bool = self._config.plot_residuals
         self._results_all_epochs: bool = self._config.results_all_epochs
 
         # Function-specific / not TOML-serializable — not in config
@@ -581,6 +585,17 @@ class NMToolFit(NMTool):
         if not isinstance(value, bool):
             raise TypeError(nmu.type_error_str(value, "confirm_clear", "bool"))
         self.__confirm_clear = value
+
+    @property
+    def plot_residuals(self) -> bool:
+        """The GUI plots the residuals above the trace (#589)."""
+        return self.__plot_residuals
+
+    @plot_residuals.setter
+    def plot_residuals(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "plot_residuals", "bool"))
+        self.__plot_residuals = value
 
     @property
     def show_window_arrays(self) -> bool:
@@ -936,6 +951,18 @@ class NMToolFit(NMTool):
         plotted = self.as_plotted(data)
         x, _y = self._window(plotted, settings["xbgn"], settings["xend"])
         result["n"] = int(x.size)
+        # Its residuals (#589): its Res_ array, else data − fit over the
+        # range it was fitted with
+        res = toolfolder.data.get("Res_" + data.name)
+        if res is not None and res.nparray is not None:
+            rx = (np.asarray(res.xarray, dtype=float) if res.xarray is not None
+                  else res.xscale.start + res.xscale.delta * np.arange(len(res.nparray)))
+            result["x"], result["residuals"] = rx, np.asarray(res.nparray, dtype=float)
+        else:
+            fitted_range = self.saved_range(toolfolder, data) or (
+                settings["xbgn"], settings["xend"])
+            rx, ry = self._window(plotted, *fitted_range)
+            result["x"], result["residuals"] = rx, ry - _eval_model(func, result, rx)
         curve = toolfolder.data.get("Fit_" + data.name)
         if curve is not None and curve.nparray is not None:
             cx = (np.asarray(curve.xarray, dtype=float) if curve.xarray is not None

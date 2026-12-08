@@ -610,17 +610,28 @@ class PlotPanel(QtWidgets.QWidget):
 
         if pg is not None:
             self.plot_widget = pg.PlotWidget(self)
+            # A pane above it for a tool's residuals (e.g. Fit's, #589): a
+            # quarter of the height, its x the trace's; shown only with some
+            self.residuals_widget = pg.PlotWidget(self)
+            self.residuals_widget.setBackground("w")
+            self.residuals_widget.setXLink(self.plot_widget)
+            self.residuals_widget.setLabel("left", "Res")
+            self.residuals_widget.getPlotItem().hideAxis("bottom")  # the trace's below
+            self.residuals_widget.setMouseEnabled(x=True, y=False)
+            self.residuals_widget.hide()
+            trace_layout.addWidget(self.residuals_widget, stretch=1)
             # The chosen tool's X ranges, with draggable edges (#436)
             self.range_overlay = RangeOverlay(self.plot_widget, self)
             # ... its Y levels, as draggable lines (#527)
             self.level_overlay = LevelOverlay(self.plot_widget, self)
             # ... and its measurements of the trace shown (#463)
-            self.mark_overlay = MarkOverlay(self.plot_widget, self)
+            self.mark_overlay = MarkOverlay(self.plot_widget, self,
+                                            residuals_widget=self.residuals_widget)
             self.plot_widget.setBackground("w")
             # No title (the navigator names the trace); a small top margin
             # keeps the corner ⋯ button clear of the axis labels
             self.plot_widget.getPlotItem().setContentsMargins(0, 22, 4, 0)
-            trace_layout.addWidget(self.plot_widget)
+            trace_layout.addWidget(self.plot_widget, stretch=3)
             self._build_plot_right_click()
             self.graph_button = QtWidgets.QToolButton(self.plot_widget)
             self.graph_button.setText("⋯")
@@ -637,6 +648,7 @@ class PlotPanel(QtWidgets.QWidget):
             self.graph_button.move(2, 2)
         else:
             self.plot_widget = None
+            self.residuals_widget = None
             self.range_overlay = None
             self.level_overlay = None
             self.mark_overlay = None
