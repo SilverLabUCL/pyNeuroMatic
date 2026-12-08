@@ -1906,3 +1906,75 @@ class TestNMToolFitCurveSeries(unittest.TestCase):
         series = f.dataseries["Fit_Record"]
         self.fit.save_fit(f, self.data[1])  # saved again: as it was
         self.assertIs(f.dataseries["Fit_Record"], series)
+
+
+class TestNMToolFitWindow(unittest.TestCase):
+    """Each row's window and points (#585): FT_xbgn, FT_xend, FT_n,
+    FT_nans; and the X range a saved fit was made with."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.data = self.series.channels["A"].data
+        y = np.array(self.data[1].nparray)
+        y[20:25] = np.nan  # x 5 to 6: 5 NaNs, in the window
+        self.data[1].nparray = y
+
+    def _rows(self, f):
+        return [list(f.data[n].nparray) for n in NMToolFit.WINDOW_ARRAYS]
+
+    def test_a_run_saves_each_window(self):
+        self.fit.xbgn, self.fit.xend = 2.1, 100.0  # clipped: 2.25 to 49.75
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        xbgn, xend, n, nans = self._rows(f)
+        self.assertEqual(xbgn, [2.25] * 5)
+        self.assertEqual(xend, [49.75] * 5)
+        self.assertEqual(n, [191, 186, 191, 191, 191])  # NaNs skipped
+        self.assertEqual(nans, [0, 5, 0, 0, 0])
+        self.assertEqual(f.data["FT_xbgn"].yscale.units, "ms")
+        self.assertFalse(f.data["FT_n"].yscale.units)
+
+    def test_save_clear_and_new(self):
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        self.fit.xbgn, self.fit.xend = 10.0, 20.0
+        self.fit.save_fit(f, self.data[2])
+        self.assertEqual([r[2] for r in self._rows(f)], [10.0, 20.0, 41.0, 0.0])
+        self.fit.clear_fit(f, "RecordA0")
+        self.assertTrue(all(np.isnan(r[0]) for r in self._rows(f)))
+        g = self.fit.new_results(self.series, channel="A", epochs="all")
+        self.assertTrue(np.isnan(self._rows(g)).all())
+
+    def test_save_fit_makes_them_in_an_older_subfolder(self):
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        for name in NMToolFit.WINDOW_ARRAYS:  # as made before #585
+            f.data.pop(name)
+        self.fit.save_fit(f, self.data[3])
+        xbgn, _xend, n, _nans = self._rows(f)
+        self.assertEqual(len(n), 5)
+        self.assertTrue(np.isnan([n[i] for i in (0, 1, 2, 4)]).all())
+        self.assertEqual((xbgn[3], n[3]), (0.0, 200.0))
+        self.assertEqual(f.data["FT_xbgn"].yscale.units, "ms")
+
+    def test_one_point_per_epoch(self):
+        self.fit.results_all_epochs = True
+        self.fit.run_selection(self.series, channel="A", epochs="Set1")  # E1, E3
+        n = list(self.fit.toolfolder.data["FT_n"].nparray)
+        self.assertEqual(len(n), 5)
+        self.assertTrue(np.isnan([n[i] for i in (0, 2, 4)]).all())
+        self.assertEqual((n[1], n[3]), (195.0, 200.0))
+
+    def test_saved_range(self):
+        self.fit.xbgn, self.fit.xend = 1.0, 40.0
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        self.assertEqual(self.fit.saved_range(f, self.data[0]), (1.0, 40.0))  # the run's
+        self.fit.xbgn, self.fit.xend = 10.0, float("inf")
+        self.fit.save_fit(f, self.data[2])
+        self.assertEqual(self.fit.saved_range(f, self.data[2]), (10.0, float("inf")))
+        self.assertEqual(self.fit.saved_range(f, self.data[0]), (1.0, 40.0))
+        self.fit.clear_fit(f, "RecordA2")
+        self.assertIsNone(self.fit.saved_range(f, self.data[2]))
