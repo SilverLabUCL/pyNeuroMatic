@@ -244,12 +244,18 @@ class FitToolTab(SelectionRunTab):
         # As wide as its subfolder names, as Fit2's (_refresh_review_combo)
         review_row.addWidget(self.review_combo)
         review_row.addWidget(self._subfolder_menu_button())
+        # How the subfolder was made: Run, or Manual (New Subfolder…)
+        self.subfolder_kind_label = QtWidgets.QLabel("", self)
+        self.subfolder_kind_label.setEnabled(False)  # grey: a note, not a control
+        review_row.addWidget(self.subfolder_kind_label)
         review_row.addStretch(1)
         layout.addLayout(review_row)
 
         # Fit this trace (saved by Save, in the subfolder), Clear (Auto fit:
-        # Settings › Fit)
+        # Settings › Fit); < > either side, as the Plot's (#587)
         try_row = QtWidgets.QHBoxLayout()
+        self.previous_trace_button = self._step_button("previous", "Previous trace")
+        try_row.addWidget(self.previous_trace_button)
         self.fit_trace_button = QtWidgets.QPushButton("Fit this trace", self)
         self.fit_trace_button.setToolTip(
             "Fit this trace: results appear in Plot and Fit1 table "
@@ -265,6 +271,8 @@ class FitToolTab(SelectionRunTab):
             "Clear this trace's fit in its subfolder: NaN values, delete Fit_ "
             "(Res_) array")
         try_row.addWidget(self.clear_fit_button)
+        self.next_trace_button = self._step_button("next", "Next trace")
+        try_row.addWidget(self.next_trace_button)
         try_row.addStretch(1)
         layout.addLayout(try_row)
         self.fit_info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: R² = 0.998, 200 points"
@@ -566,6 +574,8 @@ class FitToolTab(SelectionRunTab):
         if reviewed is not None:  # (#578, #581)
             if name in self._preview:  # Fit this trace's: Save saves it
                 return self._preview[name]
+            if self._subfolder_function(reviewed.name) != tool.func_name:
+                return None  # another function's (e.g. as a new subfolder is made)
             try:
                 saved = self._tool.saved_fit(reviewed, data)
             except (ValueError, KeyError):
@@ -850,8 +860,32 @@ class FitToolTab(SelectionRunTab):
         self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
         return self.subfolder_menu_button
 
+    def _step_button(self, where: str, tip: str) -> QtWidgets.QToolButton:
+        """< or > (#587): steps the Plot's trace, as its < > do (its step,
+        its first and last); the app gives it the Plot's icon."""
+        button = QtWidgets.QToolButton(self)
+        button.setText("<" if where == "previous" else ">")
+        button.setToolTip(tip)
+        button.setFixedSize(28, 28)
+        button.setEnabled(False)  # until the Plot says there's somewhere to go
+        button.clicked.connect(lambda _checked=False: self.trace_step_requested.emit(where))
+        return button
+
+    def set_step_icons(self, previous: QtGui.QIcon, next_: QtGui.QIcon) -> None:
+        """The Plot's < > icons, on Fit1's < > too (#587)."""
+        for button, icon in ((self.previous_trace_button, previous),
+                             (self.next_trace_button, next_)):
+            button.setIcon(icon)
+            button.setIconSize(QtCore.QSize(22, 22))
+
+    def set_step_enabled(self, previous: bool, next_: bool) -> None:
+        """As the Plot's < >: greyed out with nowhere to go (#587)."""
+        self.previous_trace_button.setEnabled(previous)
+        self.next_trace_button.setEnabled(next_)
+
     _review_folder = None  # the folder whose Fit subfolders are listed
     _edited = None  # the subfolder chosen: followed when renamed (#583)
+    _named = False  # review(name): that subfolder, whatever function is chosen
 
     def _folder(self):
         folder = self.selection.get("folder") if self.selection else None
@@ -896,6 +930,9 @@ class FitToolTab(SelectionRunTab):
         self.review_combo.clear()
         for name in names:
             self.review_combo.addItem(name, name)
+            self.review_combo.setItemData(
+                self.review_combo.count() - 1, self._kind_tip(name),
+                QtCore.Qt.ItemDataRole.ToolTipRole)
         fit_names_width(self.review_combo, names, "Fit_")  # as Fit2's
         self.review_combo.setCurrentIndex(names.index(chosen) if chosen else -1)
         self._edited = folder.toolfolders.get(chosen) if chosen else None
@@ -917,6 +954,29 @@ class FitToolTab(SelectionRunTab):
         self.review_combo.setEnabled(on)
         self.subfolder_menu_button.setEnabled(on)
         self._update_subfolder_actions()
+        self._show_subfolder_kind()
+
+    def _subfolder_kind(self, name: str | None) -> str:
+        """"Manual" (made by New Subfolder…), "Run", or "" (none)."""
+        folder = self._folder()
+        toolfolder = folder.toolfolders.get(name) if folder is not None and name else None
+        if toolfolder is None:
+            return ""
+        try:
+            return "Manual" if self._tool.run_settings(toolfolder)["manual"] else "Run"
+        except ValueError:
+            return ""
+
+    def _kind_tip(self, name: str) -> str:
+        kind = self._subfolder_kind(name)
+        return {"Manual": "Made by New Subfolder…, to fit by hand",
+                "Run": "Made by Run"}.get(kind, "")
+
+    def _show_subfolder_kind(self) -> None:
+        """Beside ⋯: how the subfolder in the dropdown was made."""
+        name = self.review_combo.currentData()
+        self.subfolder_kind_label.setText(self._subfolder_kind(name))
+        self.subfolder_kind_label.setToolTip(self._kind_tip(name) if name else "")
 
     def _update_subfolder_actions(self) -> None:
         """⋯: New Subfolder…, always; the rest, for a subfolder chosen."""
@@ -935,11 +995,17 @@ class FitToolTab(SelectionRunTab):
         index = self.review_combo.findData(name)
         if index < 0:
             return
-        self.review_combo.setCurrentIndex(index)
-        self.review_box.setChecked(True)
+        self._named = True  # this one, whatever function is chosen
+        try:
+            self.review_combo.setCurrentIndex(index)
+            self.review_box.setChecked(True)
+        finally:
+            self._named = False
         self.mode_tabs.setCurrentWidget(self.fit1_page)
 
     def _on_review_toggled(self, on: bool) -> None:
+        if on and not self._edit_the_function_chosen():
+            return  # a new subfolder made (edited), or Edit off again
         if on:
             self._apply_run_settings()
         self._enable_picker()
@@ -948,6 +1014,66 @@ class FitToolTab(SelectionRunTab):
         self._emit_changed()
         if on and self.review_combo.count() == 0 and self._folder() is not None:
             self._offer_new_subfolder()
+
+    def _subfolder_function(self, name: str) -> str | None:
+        folder = self._folder()
+        toolfolder = folder.toolfolders.get(name) if folder is not None else None
+        try:
+            return self._tool.run_settings(toolfolder)["func_name"] if toolfolder else None
+        except ValueError:
+            return None
+
+    def _fits_the_choice(self, name: str, func: str) -> bool:
+        """Subfolder *name* has function *func* and the trace shown (e.g.
+        not another channel's)."""
+        if self._subfolder_function(name) != func:
+            return False
+        folder = self._folder()
+        if self._trace is None or folder is None:
+            return True
+        try:
+            return self._tool.fit_status(folder.toolfolders[name], self._trace) != "absent"
+        except (ValueError, KeyError):
+            return False
+
+    def _edit_the_function_chosen(self) -> bool:
+        """Edit on, with a function chosen: the dropdown's subfolder if it
+        has it and the trace shown, else the newest that does, else offer
+        to make one (as New Subfolder…; Cancel: Edit off). False if it made
+        one or turned Edit off (nothing more to do)."""
+        func, name = self.func_name(), self.review_combo.currentData()
+        if (self._named or func is None or name is None
+                or self._fits_the_choice(name, func)):
+            return True
+        names = [self.review_combo.itemData(i) for i in range(self.review_combo.count())]
+        match = next((n for n in reversed(names) if self._fits_the_choice(n, func)), None)
+        if match is not None:  # the newest with it
+            self.review_combo.blockSignals(True)
+            self.review_combo.setCurrentIndex(self.review_combo.findData(match))
+            self.review_combo.blockSignals(False)
+            folder = self._folder()
+            self._edited = folder.toolfolders.get(match) if folder is not None else None
+            return True
+        try:
+            if self._scope_runs() is not None:
+                raise RuntimeError("choose one channel, Epoch Set or Group")
+            targets = self._selected_targets()
+            if not targets:
+                raise RuntimeError("nothing selected to fit")
+        except RuntimeError as error:
+            self.show_warning(f"No Fit subfolders for {self.function_combo.currentText()}: "
+                              f"{error}")
+            self.review_box.setChecked(False)
+            return False
+        label = self.function_combo.currentText()
+        if self._confirm("New Subfolder", f"No {label} Fit subfolder for this selection "
+                         "yet. Make a new one to fit by hand?\n\n"
+                         + self._new_subfolder_text(targets)):
+            if self.new_subfolder() is not None:  # asked already
+                self._enable_picker()
+                return False
+        self.review_box.setChecked(False)
+        return False
 
     def _offer_new_subfolder(self) -> None:
         """Edit on, no Fit subfolders yet: offer to make one (as ⋯ › New
@@ -999,6 +1125,7 @@ class FitToolTab(SelectionRunTab):
         folder = self._folder()
         self._edited = folder.toolfolders.get(name) if folder and name else None
         self._update_subfolder_actions()
+        self._show_subfolder_kind()
         if name is not None and not self.review_box.isChecked():
             self.review_box.setChecked(True)  # chosen (Edit in Fit1…): edited
             return

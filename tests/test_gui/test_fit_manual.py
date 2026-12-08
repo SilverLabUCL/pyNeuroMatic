@@ -6,6 +6,8 @@ import pytest
 pytest.importorskip("PyQt6")
 pytest.importorskip("pyqtgraph")
 
+from PyQt6 import QtCore  # noqa: E402
+
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.app_window import NMAppWindow
 
@@ -375,3 +377,126 @@ def test_fit1_and_fit2_subfolder_lists_match_in_width(app):
     assert tab.review_combo.width() == tab.fit2.folder_combo.width()
     assert tab.review_combo.width() > tab.review_combo.fontMetrics().horizontalAdvance(
         "Fit_Exp_Record_A_All_0")
+
+
+def test_fit1_steps_as_the_plot_does(app):
+    """Fit1's < > (#587): step the Plot's trace, greyed out at the first and
+    last as the Plot's, with Edit on or off; with the Plot's icons."""
+    tab, plot = app.fit, app.plot_widget
+    previous, next_ = tab.previous_trace_button, tab.next_trace_button
+    assert previous.toolTip() == "Previous trace" and next_.toolTip() == "Next trace"
+    assert not previous.icon().isNull() and not next_.icon().isNull()
+    assert tab._trace.name == "RecordA0"
+    assert not previous.isEnabled() and next_.isEnabled()  # the first
+    next_.click()
+    assert tab._trace.name == "RecordA1"
+    assert previous.isEnabled() and next_.isEnabled()
+    assert previous.isEnabled() == plot.trace_previous_button.isEnabled()
+    next_.click()
+    assert tab._trace.name == "RecordA2"
+    assert previous.isEnabled() and not next_.isEnabled()  # the last
+    next_.click()  # nowhere to go
+    assert tab._trace.name == "RecordA2"
+    _new(app)  # Edit on: the same
+    previous.click()
+    assert tab._trace.name == "RecordA1"
+    assert tab.fit_info_label.text() == "RecordA1: not fitted"
+
+
+def test_edit_keeps_the_function_chosen(app):
+    """Edit on with another function chosen than the subfolder's: its
+    newest subfolder with that function, else asked to make one (Cancel:
+    Edit off, the function kept)."""
+    tab = app.fit
+    _new(app)  # Fit_Exp_Record_A_All_0
+    tab.review_box.setChecked(False)
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
+    asked = []
+    tab._confirm = lambda title, text: asked.append(text) or False
+    tab.review_box.setChecked(True)  # Cancel
+    assert asked == ["No Line Fit subfolder for this selection yet. Make a new one "
+                     "to fit by hand?\n\nLine · Record · channel A · All epochs (3 traces)"]
+    assert not tab.review_box.isChecked() and tab.func_name() == "line"
+    tab._confirm = lambda *_a: True
+    tab.review_box.setChecked(True)  # OK
+    assert tab.reviewed().name == "Fit_Line_Record_A_All_0"
+    assert tab.func_name() == "line" and not tab.function_combo.isEnabled()
+    # Back to Exp: its subfolder, not asked
+    tab.review_box.setChecked(False)
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("exp"))
+    tab._confirm = lambda *_a: pytest.fail("asked")
+    tab.review_box.setChecked(True)
+    assert tab.reviewed().name == "Fit_Exp_Record_A_All_0" and tab.func_name() == "exp"
+    # Line again: its subfolder
+    tab.review_box.setChecked(False)
+    tab.function_combo.setCurrentIndex(tab.function_combo.findData("line"))
+    tab.review_box.setChecked(True)
+    assert tab.reviewed().name == "Fit_Line_Record_A_All_0"
+
+
+def test_run_or_manual_beside_the_subfolder(app):
+    """Beside ⋯: how the subfolder in the dropdown was made, Run or Manual;
+    each item's tooltip says so too."""
+    tab = app.fit
+    combo, label = tab.review_combo, tab.subfolder_kind_label
+    assert label.text() == ""  # none yet
+    tab.run_button.click()  # Fit_Exp_Record_A_All_0
+    assert label.text() == "Run"
+    _new(app)  # Fit_Exp_Record_A_All_1
+    assert label.text() == "Manual"
+    assert label.toolTip() == "Made by New Subfolder…, to fit by hand"
+    tips = [combo.itemData(i, QtCore.Qt.ItemDataRole.ToolTipRole)
+            for i in range(combo.count())]
+    assert tips == ["Made by Run", "Made by New Subfolder…, to fit by hand"]
+    combo.setCurrentIndex(0)
+    assert label.text() == "Run"
+    tab.review_box.setChecked(False)  # still said, greyed with the dropdown
+    assert label.text() == "Run"
+    # Fit2's Folder too
+    fit2 = tab.fit2
+    fit2.refresh(select="Fit_Exp_Record_A_All_1")
+    assert fit2.folder_kind_label.text() == "Manual"
+    fit2.refresh(select="Fit_Exp_Record_A_All_0")
+    assert fit2.folder_kind_label.text() == "Run"
+    assert fit2.folder_kind_label.toolTip() == "Made by Run"
+    tips = [fit2.folder_combo.itemData(i, QtCore.Qt.ItemDataRole.ToolTipRole)
+            for i in range(fit2.folder_combo.count())]
+    assert tips == ["Made by Run", "Made by New Subfolder…, to fit by hand"]
+
+
+def test_switching_function_and_channel(qtbot):
+    """A saved Boltzmann fit shown, then Line: its new subfolder is made
+    (not stopped by the Boltzmann fit read as Line's); on channel B, Edit
+    edits channel B's subfolders, not A's."""
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo", select=False)
+    series = folder.new_dataseries("Record", n_channels=2, n_epochs=3, n_points=200)
+    for channel in "AB":
+        for number, data in enumerate(series.channels[channel].data):
+            data.nparray = (10.0 + number) / (1 + np.exp((20 - X) / 3)) - 70.0
+            data.xscale.delta = 0.25
+    manager.select_keys = {"folder": folder.name, "dataseries": series.name,
+                           "channel": "A", "epoch": "E0"}
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.tool_rail.select_tool("Fit")
+    window.selection_model.update(epoch_set="All")
+    tab = window.tool_tabs["Fit"]
+    tab._confirm = lambda *_a: True
+
+    def edit(channel, func):
+        window.selection_model.update(channel=series.channels[channel])
+        tab.review_box.setChecked(False)
+        tab.function_combo.setCurrentIndex(tab.function_combo.findData(func))
+        tab.review_box.setChecked(True)
+        return tab.reviewed().name
+
+    assert edit("A", "boltzmann") == "Fit_Boltz_Record_A_All_0"
+    tab.fit_this_trace()
+    tab.save_this_fit()  # a saved Boltzmann fit shown
+    assert edit("A", "line") == "Fit_Line_Record_A_All_0"
+    assert edit("B", "boltzmann") == "Fit_Boltz_Record_B_All_0"  # not A's
+    assert edit("B", "line") == "Fit_Line_Record_B_All_0"
+    assert edit("A", "boltzmann") == "Fit_Boltz_Record_A_All_0"  # A's again
+    assert list(folder.toolfolders) == ["Fit_Boltz_Record_A_All_0", "Fit_Line_Record_A_All_0",
+                                        "Fit_Boltz_Record_B_All_0", "Fit_Line_Record_B_All_0"]
