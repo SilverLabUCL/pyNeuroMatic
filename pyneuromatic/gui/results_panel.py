@@ -72,6 +72,16 @@ def menu_button(menu: QtWidgets.QMenu, tip: str,
     return button
 
 
+def fit_names_width(combo: QtWidgets.QComboBox, names: list[str], prefix: str) -> None:
+    """*combo* as wide as its longest subfolder name (none: an example, e.g.
+    Fit_Record_A_All_0), so the panels' subfolder lists match (Fit1's and
+    Fit2's, #583)."""
+    metrics = combo.fontMetrics()
+    example = f"{prefix}Record_A_All_0"
+    longest = max(names, key=metrics.horizontalAdvance) if names else example
+    combo.setFixedWidth(metrics.horizontalAdvance(longest) + 44)
+
+
 class ResultsPanel(QtWidgets.QWidget):
     """A tool's results: a subfolder (Folder) and an array in it (Array).
 
@@ -318,10 +328,7 @@ class ResultsPanel(QtWidgets.QWidget):
         for name in names:
             self.folder_combo.addItem(name, name)
         self._folder_names = names
-        metrics = self.folder_combo.fontMetrics()
-        example = f"{self.TOOLFOLDER_PREFIX}Record_A_All_0"
-        longest = max(names, key=metrics.horizontalAdvance) if names else example
-        self.folder_combo.setFixedWidth(metrics.horizontalAdvance(longest) + 44)
+        fit_names_width(self.folder_combo, names, self.TOOLFOLDER_PREFIX)
 
         # The one before, else the newest
         index = names.index(previous) if previous in names else len(names) - 1
@@ -486,8 +493,11 @@ class ResultsPanel(QtWidgets.QWidget):
     def show_folder_notes(self) -> None:
         """Notes… (Folder ⋯): the subfolder's notes, in the Notes window
         (#501, #505); the run's own note is first, read-only."""
-        toolfolder = self.toolfolder()
-        if toolfolder is not None:
+        self.show_subfolder_notes(self.toolfolder())
+
+    def show_subfolder_notes(self, toolfolder: NMToolFolder | None) -> None:
+        """*toolfolder*'s notes, in the Notes window (also Fit1's ⋯, #583)."""
+        if toolfolder is not None and self._folder is not None:
             folders = self._folder.toolfolders
             # The tool's other subfolders listed here, to switch to (#509)
             choices = NotesChoices(
@@ -520,31 +530,59 @@ class ResultsPanel(QtWidgets.QWidget):
     def rename_folder(self) -> None:
         """Rename… (the strip's prompt, starting on the subfolder shown); then
         show its new name."""
-        toolfolder = self.toolfolder()
-        if toolfolder is not None and self._folder_actions is not None:
-            name = self._folder_actions.rename_subfolder(toolfolder)
-            self.refresh(select=name)
+        self.rename_subfolder(self.toolfolder())
 
     def copy_folder(self) -> None:
         """Copy… (the strip's prompt, starting on the subfolder shown); then
         show the copy."""
-        toolfolder = self.toolfolder()
-        if toolfolder is not None and self._folder_actions is not None:
-            name = self._folder_actions.duplicate_subfolder(toolfolder)
+        name = self.copy_subfolder(self.toolfolder())
+        if name is not None:
             self.refresh(select=name)
 
     def delete_folder(self) -> None:
         """Delete… (the strip's prompt, starting on the subfolder shown); then
         the one shown, or else the newest."""
-        toolfolder = self.toolfolder()
-        if toolfolder is not None and self._folder_actions is not None:
-            self._folder_actions.delete_subfolder(toolfolder)
-            self.refresh()
+        self.delete_subfolder(self.toolfolder())
 
     def show_folder_in_browser(self) -> None:
-        toolfolder = self.toolfolder()
+        self.show_subfolder_in_browser(self.toolfolder())
+
+    # The Folder ⋯ actions, for any of the tool's subfolders (also Fit1's ⋯,
+    # #583): the one shown here stays shown (renamed: its new name)
+
+    def rename_subfolder(self, toolfolder: NMToolFolder | None) -> str | None:
+        """Rename *toolfolder* (the strip's prompt); its new name, or None."""
+        if toolfolder is None or self._folder_actions is None:
+            return None
+        shown = self.toolfolder()  # the prompt can rename another
+        name = self._folder_actions.rename_subfolder(toolfolder)
+        self.refresh(select=shown.name if shown is not None else None)
+        return name
+
+    def copy_subfolder(self, toolfolder: NMToolFolder | None) -> str | None:
+        """Copy *toolfolder* (the strip's prompt); the copy's name, or None."""
+        if toolfolder is None or self._folder_actions is None:
+            return None
+        name = self._folder_actions.duplicate_subfolder(toolfolder)
+        self.refresh()
+        return name
+
+    def delete_subfolder(self, toolfolder: NMToolFolder | None) -> bool:
+        """Delete *toolfolder* (the strip's prompt); True if it was."""
+        if toolfolder is None or self._folder_actions is None:
+            return False
+        folder, name = self._folder, toolfolder.name
+        self._folder_actions.delete_subfolder(toolfolder)  # or another
+        self.refresh()
+        return folder is None or name not in folder.toolfolders
+
+    def show_subfolder_in_browser(self, toolfolder: NMToolFolder | None) -> None:
         if toolfolder is not None and self._folder_actions is not None:
             self._folder_actions.subfolder_in_browser(toolfolder)
 
+    def has_folder_actions(self) -> bool:
+        """True once the app's folder actions are set (Rename, Copy...)."""
+        return self._folder_actions is not None
 
-__all__ = ["ResultsPanel", "menu_button", "note_fields", "runs_text"]
+
+__all__ = ["ResultsPanel", "fit_names_width", "menu_button", "note_fields", "runs_text"]

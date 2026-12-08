@@ -26,6 +26,7 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.fit2_view import Fit2Panel, FitPlotView
 from pyneuromatic.gui.plot_marks import PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
+from pyneuromatic.gui.results_panel import fit_names_width, menu_button
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_fit import NMToolFit, fit_params
@@ -36,7 +37,7 @@ FIT_FUNCTIONS = (("Choose…", None), ("Line", "line"), ("Poly N", "poly"),
                  ("Exp", "exp"), ("Exp2", "exp2"), ("Gauss", "gauss"),
                  ("Boltzmann", "boltzmann"))
 POLY_DEGREES = (2, 9)  # Poly N's N: the tool's poly2 to poly9
-CHOOSE_TEXT = "Choose function: Line, Poly N, Exp… "
+CHOOSE_TEXT = "Choose a function to fit"
 
 _SUPERSCRIPTS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
@@ -112,7 +113,7 @@ class FitToolTab(SelectionRunTab):
         self.function_combo.setObjectName("fitFunction")
         for shown, func_name in FIT_FUNCTIONS:
             self.function_combo.addItem(shown, func_name)
-        self.function_combo.setToolTip("Choose a fit function: Line, Poly N, Exp…")
+        self.function_combo.setToolTip("Choose a fit function")
         function_row.addWidget(self.function_combo)
         # Poly N: its degree, N
         self.degree_label = QtWidgets.QLabel("N", self)
@@ -126,7 +127,7 @@ class FitToolTab(SelectionRunTab):
         function_row.addWidget(self.degree_spin)
         self.reset_button = QtWidgets.QPushButton("Reset", self)
         self.reset_button.setToolTip(
-            "Reset function parameters to default values: clear X begin, X end, Guess, Hold, X0")
+            "Reset function parameters X begin/end, Guess, Hold, X0")
         self.reset_button.clicked.connect(self.reset_function)
         function_row.addWidget(self.reset_button)
         # Weighting: each array's standard deviations, by a prefix
@@ -216,8 +217,7 @@ class FitToolTab(SelectionRunTab):
         self.use_fit_action.triggered.connect(self.use_as_guesses)
         self.plot_guess_action = QtGui.QAction("Plot guess", self.param_table)
         self.plot_guess_action.setToolTip(
-            "Draw the curve the guesses make (where a fit starts) over the trace, "
-            "once: a fit, another trace, function or X range replaces it")
+            "Plot function using Guess values")
         self.plot_guess_action.setEnabled(False)
         self.plot_guess_action.triggered.connect(self.plot_guess)
         self.param_table.addActions([copy_action, copy_all_action, separator,
@@ -227,27 +227,26 @@ class FitToolTab(SelectionRunTab):
         layout.addWidget(self.param_table, stretch=1)
 
         # A Fit subfolder to work on (#578, #581): a run's, to review, or a
-        # new empty one (New…), to fit by hand
-        # Edit, beside the Subfolder picker
+        # new empty one (⋯ › New Subfolder…), to fit by hand
+        # Edit, beside the Subfolder picker and its ⋯ menu (#583)
         review_row = QtWidgets.QHBoxLayout()
         self.review_box = QtWidgets.QCheckBox("Edit", self)
         self.review_box.setToolTip(
-            "Edit a Fit subfolder, trace by trace with < >: each trace's saved fit "
-            "over it and its values in the table; Fit this trace, then Save or Clear. "
-            "Its function is used, and locked")
+            "Edit a Fit subfolder trace by trace via < >, "
+            "Fit this trace, Save, Clear. ")
         review_row.addWidget(self.review_box)
         self.review_combo = QtWidgets.QComboBox(self)
         self.review_combo.setPlaceholderText("Subfolder")  # none chosen yet
         self.review_combo.setObjectName("fitReviewFolder")
         self.review_combo.setToolTip(
-            "The Fit subfolder: a run's, or New Subfolder… (empty, for the strip's "
-            "selection, to fit by hand)")
-        # As wide as its subfolder names (e.g. Fit_Exp_Record_A_All_0)
-        self.review_combo.setSizeAdjustPolicy(
-            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+            "Edit a Fit subfolder created by Run or ⋯ New Subfolder "
+            "(empty, to fit manually)")
+        # As wide as its subfolder names, as Fit2's (_refresh_review_combo)
         review_row.addWidget(self.review_combo)
+        review_row.addWidget(self._subfolder_menu_button())
         review_row.addStretch(1)
         layout.addLayout(review_row)
+
         # Fit this trace (saved by Save, in the subfolder), Clear (Auto fit:
         # Settings › Fit)
         try_row = QtWidgets.QHBoxLayout()
@@ -258,13 +257,13 @@ class FitToolTab(SelectionRunTab):
         try_row.addWidget(self.fit_trace_button)
         self.save_fit_button = QtWidgets.QPushButton("Save", self)
         self.save_fit_button.setToolTip(
-            "Save this trace's fit in its row of the subfolder: its values, and "
-            "its Fit_ (and Res_) arrays")
+            "Save this trace's fit to its subfolder: fit values and "
+            "Fit_ (Res_) array")
         try_row.addWidget(self.save_fit_button)
         self.clear_fit_button = QtWidgets.QPushButton("Clear", self)
         self.clear_fit_button.setToolTip(
-            "Clear this trace's fit in the subfolder: its row NaN, its Fit_ and "
-            "Res_ arrays deleted")
+            "Clear this trace's fit in its subfolder: NaN values, delete Fit_ "
+            "(Res_) array")
         try_row.addWidget(self.clear_fit_button)
         try_row.addStretch(1)
         layout.addLayout(try_row)
@@ -669,19 +668,19 @@ class FitToolTab(SelectionRunTab):
             self.fit_info_label.setText(f"{data.name}: Guess (not fitted)")
         elif fit is not None and data is not None:
             points = fit.get("n")
-            unsaved = self.reviewed() is not None and not fit.get("saved")
+            saved = ("" if self.reviewed() is None  # Edit off: nothing to save
+                     else " (saved)" if fit.get("saved") else " (not saved)")
             self.fit_info_label.setText(
                 f"{data.name}: R² = {fit['r2']:.6g}"
-                + (f", {points} points" if points is not None else "")
-                + (" (not saved)" if unsaved else ""))
+                + (f", {points} points" if points is not None else "") + saved)
         elif data is not None and self.reviewed() is not None:
             status = self._review_status(data)
             self.fit_info_label.setText({
                 "failed": f"{data.name}: the fit failed (NaN)",
                 "cleared": f"{data.name}: cleared",
                 "absent": f"{data.name}: not fitted in this run",
-                "not fitted": f"{data.name}: not fitted "
-                              + ("yet" if self._manual_subfolder() else "in this run"),
+                "not fitted": f"{data.name}: not fitted"
+                              + ("" if self._manual_subfolder() else " in this run"),
                 "omitted": f"{data.name}: omitted from this run",
             }.get(status, ""))
         elif data is not None and data.name in self._failed:
@@ -793,9 +792,45 @@ class FitToolTab(SelectionRunTab):
 
     # --- Review a run's fits (#578) ----------------------------------------------
 
+    def _subfolder_menu_button(self) -> QtWidgets.QToolButton:
+        """The Subfolder ⋯ menu (#583): New Subfolder…, and Fit2's subfolder
+        actions, for the subfolder edited."""
+        menu = QtWidgets.QMenu("Subfolder", self)
+        menu.setToolTipsVisible(True)
+        self.new_subfolder_action = menu.addAction("New Subfolder…")
+        self.new_subfolder_action.setToolTip(
+            "A new empty Fit subfolder, for manual fitting")
+        menu.addSeparator()
+        self.rename_subfolder_action = menu.addAction("Rename…")
+        self.rename_subfolder_action.setToolTip(
+            "Rename the subfolder (its name keeps Fit_)")
+        self.copy_subfolder_action = menu.addAction("Copy…")
+        self.copy_subfolder_action.setToolTip("Copy the subfolder")
+        self.notes_subfolder_action = menu.addAction("Notes…")
+        self.notes_subfolder_action.setToolTip(
+            "Show, add, edit, delete the subfolder's notes")
+        self.delete_subfolder_action = menu.addAction("Delete…")
+        self.delete_subfolder_action.setToolTip("Delete the subfolder and its data")
+        menu.addSeparator()
+        self.fit2_subfolder_action = menu.addAction("Show in Fit2")
+        self.fit2_subfolder_action.setToolTip(
+            "Show the subfolder in Fit2")
+        self.browse_subfolder_action = menu.addAction("Show in Browser")
+        self.browse_subfolder_action.setToolTip("Show the subfolder in the browser")
+        self.subfolder_menu = menu
+        menu.aboutToShow.connect(self._update_subfolder_actions)
+        self.new_subfolder_action.triggered.connect(lambda: self.new_subfolder(ask=True))
+        self.rename_subfolder_action.triggered.connect(lambda: self.rename_subfolder())
+        self.copy_subfolder_action.triggered.connect(lambda: self.copy_subfolder())
+        self.notes_subfolder_action.triggered.connect(lambda: self.subfolder_notes())
+        self.delete_subfolder_action.triggered.connect(lambda: self.delete_subfolder())
+        self.fit2_subfolder_action.triggered.connect(lambda: self.show_in_fit2())
+        self.browse_subfolder_action.triggered.connect(lambda: self.subfolder_in_browser())
+        self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
+        return self.subfolder_menu_button
+
     _review_folder = None  # the folder whose Fit subfolders are listed
-    _last_review_name: str | None = None  # the subfolder chosen (not New…)
-    NEW, NEW_TEXT = "\x00new", "New Subfolder…"  # the picker's last item (#581)
+    _edited = None  # the subfolder chosen: followed when renamed (#583)
 
     def _folder(self):
         folder = self.selection.get("folder") if self.selection else None
@@ -806,7 +841,7 @@ class FitToolTab(SelectionRunTab):
         if not self.review_box.isChecked():
             return None
         folder, name = self._folder(), self.review_combo.currentData()
-        if folder is None or name is None or name == self.NEW:
+        if folder is None or name is None:
             return None
         return folder.toolfolders.get(name)
 
@@ -825,23 +860,30 @@ class FitToolTab(SelectionRunTab):
         names = ([n for n in folder.toolfolders.keys() if n.startswith("Fit_")]
                  if folder is not None else [])
         previous = self.review_combo.currentData()
+        gone = False  # the subfolder edited, deleted (#583)
         if folder is not self._review_folder:
             previous = None  # another folder's runs
+        elif previous is not None and previous not in names:
+            # Renamed (e.g. ⋯ › Rename…): its new name; else deleted
+            previous = next((n for n in names
+                             if folder.toolfolders.get(n) is self._edited), None)
+            gone = previous is None
         self._review_folder = folder
         chosen = select if select in names else previous if previous in names else (
-            names[-1] if names else None)
+            None if gone else names[-1] if names else None)
         self.review_combo.blockSignals(True)
         self.review_combo.clear()
         for name in names:
             self.review_combo.addItem(name, name)
-        self.review_combo.addItem(self.NEW_TEXT, self.NEW)  # an empty one (#581)
+        fit_names_width(self.review_combo, names, "Fit_")  # as Fit2's
         self.review_combo.setCurrentIndex(names.index(chosen) if chosen else -1)
-        self._last_review_name = chosen
+        self._edited = folder.toolfolders.get(chosen) if chosen else None
         self.review_combo.blockSignals(False)
-        # Edit: whenever there's a folder (New… makes its first subfolder);
-        # the picker, while Edit is on
+        # Edit: whenever there's a folder (⋯ › New Subfolder… makes its
+        # first subfolder); the picker and ⋯, while Edit is on. Its subfolder
+        # deleted: Edit off, not another's fits edited instead
         self.review_box.setEnabled(folder is not None)
-        if folder is None and self.review_box.isChecked():
+        if (folder is None or (gone and chosen is None)) and self.review_box.isChecked():
             self.review_box.setChecked(False)
         self._enable_picker()
         if self.review_box.isChecked() and chosen != previous:
@@ -852,9 +894,22 @@ class FitToolTab(SelectionRunTab):
     def _enable_picker(self) -> None:
         on = self.review_box.isChecked() and self.review_box.isEnabled()
         self.review_combo.setEnabled(on)
+        self.subfolder_menu_button.setEnabled(on)
+        self._update_subfolder_actions()
+
+    def _update_subfolder_actions(self) -> None:
+        """⋯: New Subfolder…, always; the rest, for a subfolder chosen."""
+        chosen = self.reviewed() is not None
+        shared = chosen and self.fit2.has_folder_actions()
+        self.new_subfolder_action.setEnabled(True)
+        for action in (self.rename_subfolder_action, self.copy_subfolder_action,
+                       self.delete_subfolder_action, self.browse_subfolder_action):
+            action.setEnabled(shared)
+        self.notes_subfolder_action.setEnabled(chosen)
+        self.fit2_subfolder_action.setEnabled(chosen)
 
     def review(self, name: str) -> None:
-        """Review Fit subfolder *name* in Fit1 (Fit2's Review in Fit1…)."""
+        """Edit Fit subfolder *name* in Fit1 (Fit2's Edit in Fit1…)."""
         self._refresh_review_combo(select=name)
         index = self.review_combo.findData(name)
         if index < 0:
@@ -867,18 +922,64 @@ class FitToolTab(SelectionRunTab):
         if on:
             self._apply_run_settings()
         self._enable_picker()
-        # Its function, locked; none chosen yet (only New…): not locked
+        # Its function, locked; none chosen yet: not locked
         self._lock_for_review(on and self.reviewed() is not None)
         self._emit_changed()
+        if on and self.review_combo.count() == 0 and self._folder() is not None:
+            self._offer_new_subfolder()
+
+    def _offer_new_subfolder(self) -> None:
+        """Edit on, no Fit subfolders yet: offer to make one (as ⋯ › New
+        Subfolder…); Cancel turns Edit off again. With no function, or a
+        selection that makes several, says how instead."""
+        if self.func_name() is None:
+            self.set_status("No Fit subfolders: choose a function, then "
+                            "⋯ › New Subfolder…")
+            return
+        if self._scope_runs() is not None:
+            self.set_status("No Fit subfolders: choose one channel, Epoch Set or "
+                            "Group, then ⋯ › New Subfolder…")
+            return
+        try:
+            targets = self._selected_targets()
+        except RuntimeError as error:
+            self.show_warning(str(error))
+            return
+        if not targets:
+            self.set_status("No Fit subfolders: nothing selected to fit")
+            return
+        if not self._confirm("New Subfolder", "No Fit subfolders yet. Make a new "
+                             "one to fit by hand?\n\n" + self._new_subfolder_text(targets)):
+            self.review_box.setChecked(False)
+            return
+        self.new_subfolder()  # asked already
+
+    def _new_subfolder_text(self, targets: list) -> str:
+        """What New Subfolder… makes, e.g. "Exp · Record · channel A ·
+        All epochs (3 traces)"."""
+        source, args = self._run_selection_args(targets, self.selection)
+        parts = [self.function_combo.currentText(), getattr(source, "name", str(source))]
+        if "channel" in args:
+            parts.append(f"channel {args['channel']}")
+            epochs = args.get("epochs")
+            if epochs == "all":
+                parts.append("All epochs")
+            elif epochs is not None:
+                parts.append(str(epochs))
+            if args.get("group") is not None:
+                parts.append(f"Group {args['group']}")
+        else:
+            parts.append(str(args.get("data")))
+        n = len(targets)
+        return " · ".join(parts) + f" ({n} trace{'s' * (n != 1)})"
 
     def _on_review_folder_changed(self, _index: int) -> None:
         name = self.review_combo.currentData()
-        if name == self.NEW:
-            self.new_subfolder()
-            return
-        self._last_review_name = name
+        folder = self._folder()
+        self._edited = folder.toolfolders.get(name) if folder and name else None
+        self._update_subfolder_actions()
         if name is not None and not self.review_box.isChecked():
-            self.review_box.setChecked(True)  # chosen (Review in Fit1…): edited
+            self.review_box.setChecked(True)  # chosen (Edit in Fit1…): edited
             return
         if self.review_box.isChecked():
             self._apply_run_settings()
@@ -957,9 +1058,11 @@ class FitToolTab(SelectionRunTab):
         reviewed, data = self.reviewed(), self._trace
         if reviewed is None or data is None:
             return False
-        if not self._confirm("Clear Fit", f"Clear {data.name}'s fit in {reviewed.name}? "
-                             "Its row becomes NaN and its Fit_ and Res_ arrays are "
-                             "deleted (Fit this trace and Save can fit it again)."):
+        # Settings › Fit: "Ask before Clear" (on by default)
+        if self._tool.confirm_clear and not self._confirm(
+                "Clear Fit", f"Clear {data.name}'s fit in {reviewed.name}? "
+                "Its row becomes NaN and its Fit_ and Res_ arrays are "
+                "deleted (Fit this trace and Save can fit it again)."):
             return False
         try:
             self._tool.clear_fit(reviewed, data.name)
@@ -991,43 +1094,72 @@ class FitToolTab(SelectionRunTab):
             self.trace_step_requested.emit("next")
         return result
 
-    def new_subfolder(self) -> str | None:
-        """New… (#581): an empty Fit subfolder for the strip's selection
-        (nm.fit.new_results), edited (Edit on). Its name, or None
-        (and why)."""
-        previous = self._review_folder_name
+    def new_subfolder(self, ask: bool = False) -> str | None:
+        """⋯ › New Subfolder… (#581, #583): an empty Fit subfolder for the
+        strip's selection (nm.fit.new_results), edited (Edit on). With *ask*,
+        what it makes is shown first, to OK (the ⋯ menu's). Its name, or
+        None (and why; or cancelled)."""
         try:
             if self.func_name() is None:
                 raise RuntimeError(CHOOSE_TEXT)
             if not self._save_controls():
                 raise RuntimeError(self.warnings[-1] if self.warnings else "Check the settings")
             if self._scope_runs() is not None:
-                raise RuntimeError("New… makes one subfolder: choose one channel, "
+                raise RuntimeError("New Subfolder… makes one subfolder: choose one channel, "
                                    "Epoch Set or Group")
             targets = self._selected_targets()
             if not targets:
                 raise RuntimeError("Nothing selected to fit")
+            if ask and not self._confirm(
+                    "New Subfolder", "Make a new Fit subfolder to fit by hand?\n\n"
+                    + self._new_subfolder_text(targets)):
+                return None
             source, args = self._run_selection_args(targets, self.selection)
             folder = self._tool.new_results(source, **args)
         except (RuntimeError, ValueError) as error:
             self.show_warning(str(error))
-            self._select_review_name(previous)
             return None
         self.fit2.refresh()
         self.review(folder.name)
         self.set_status(f"New subfolder {folder.name}: fit each trace, then Save")
         return folder.name
 
-    @property
-    def _review_folder_name(self) -> str | None:
-        """The subfolder chosen before New… was (to go back to)."""
-        return self._last_review_name
+    # --- the Subfolder ⋯ menu's actions (#583): Fit2's, for the one edited ---
 
-    def _select_review_name(self, name: str | None) -> None:
-        self.review_combo.blockSignals(True)
-        index = self.review_combo.findData(name) if name else -1
-        self.review_combo.setCurrentIndex(index)
-        self.review_combo.blockSignals(False)
+    def rename_subfolder(self) -> str | None:
+        """Rename… (the strip's prompt, starting on the subfolder edited);
+        still edited, by its new name."""
+        name = self.fit2.rename_subfolder(self.reviewed())
+        self._refresh_review_combo()  # followed (_edited)
+        return name
+
+    def copy_subfolder(self) -> str | None:
+        """Copy… (the strip's prompt, starting on the subfolder edited); the
+        original still edited."""
+        name = self.fit2.copy_subfolder(self.reviewed())
+        self._refresh_review_combo()
+        return name
+
+    def delete_subfolder(self) -> bool:
+        """Delete… (the strip's prompt, starting on the subfolder edited);
+        if it's deleted, Edit is turned off."""
+        deleted = self.fit2.delete_subfolder(self.reviewed())
+        self._refresh_review_combo()
+        return deleted
+
+    def subfolder_notes(self) -> None:
+        self.fit2.show_subfolder_notes(self.reviewed())
+
+    def subfolder_in_browser(self) -> None:
+        self.fit2.show_subfolder_in_browser(self.reviewed())
+
+    def show_in_fit2(self) -> None:
+        """Show in Fit2: the subfolder edited, in Fit2 (as Edit in Fit1…'s
+        counterpart)."""
+        reviewed = self.reviewed()
+        if reviewed is not None:
+            self.fit2.show_toolfolder(reviewed)
+            self.mode_tabs.setCurrentWidget(self.fit2)
 
     # --- Run -------------------------------------------------------------------
 
@@ -1123,6 +1255,7 @@ class FitToolTab(SelectionRunTab):
         "results_fit_extend": "Extrapolate fit curves to the entire x range",
         "auto_fit": "Auto fit when changing traces",
         "auto_advance": "Advance to the next trace after Save",
+        "confirm_clear": "Ask before Clear",
     }
     _CONFIG_TIPS = {
         "ignore_nans": "Leave NaNs out of the fit (off: a NaN in the X range results in a failed fit)",
@@ -1144,6 +1277,9 @@ class FitToolTab(SelectionRunTab):
                     "but not a cleared one",
         "auto_advance": "Fitting by hand in a subfolder: after Save, step to the "
                         "next trace (as >)",
+        "confirm_clear": "Ask before Clear clears a trace's fit (off: Clear "
+                         "clears it straight away; Fit this trace and Save "
+                         "can fit it again)",
     }
 
     def config_options(self) -> list[tuple]:

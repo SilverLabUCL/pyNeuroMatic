@@ -172,6 +172,7 @@ class NMToolFitConfig(NMToolConfig):
         "weights_prefix":      {"type": str,   "default": ""},
         "auto_fit":            {"type": bool,  "default": False},
         "auto_advance":        {"type": bool,  "default": False},
+        "confirm_clear":       {"type": bool,  "default": True},
         "results_all_epochs":  {"type": bool,  "default": False},
     }
 
@@ -235,6 +236,8 @@ class NMToolFit(NMTool):
             Default False (#580): fits are made with Fit this trace or Run.
         auto_advance: The GUI steps to the next trace after Fit1's Save
             (fitting by hand, #581). Default False.
+        confirm_clear: The GUI asks before Fit1's Clear clears a trace's fit.
+            Default True.
         results_all_epochs: For a data series run, FT_ arrays with one row
             per epoch of the series (#580): NaN (Converged NaN) and a blank
             FT_data_names entry where an epoch wasn't fitted (not in the
@@ -279,6 +282,7 @@ class NMToolFit(NMTool):
         self.__weights_prefix: str = self._config.weights_prefix
         self.__auto_fit: bool = self._config.auto_fit
         self.__auto_advance: bool = self._config.auto_advance
+        self.__confirm_clear: bool = self._config.confirm_clear
         self._results_all_epochs: bool = self._config.results_all_epochs
 
         # Function-specific / not TOML-serializable — not in config
@@ -561,6 +565,17 @@ class NMToolFit(NMTool):
         if not isinstance(value, bool):
             raise TypeError(nmu.type_error_str(value, "auto_advance", "bool"))
         self.__auto_advance = value
+
+    @property
+    def confirm_clear(self) -> bool:
+        """The GUI asks before Fit1's Clear clears a trace's fit."""
+        return self.__confirm_clear
+
+    @confirm_clear.setter
+    def confirm_clear(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "confirm_clear", "bool"))
+        self.__confirm_clear = value
 
     # ------------------------------------------------------------------
     # One fit, and its curve (#571)
@@ -867,6 +882,35 @@ class NMToolFit(NMTool):
         return [n for n in toolfolder.data.keys()
                 if n.startswith("FT_") and n not in self._ROW_ARRAYS]
 
+    _CURVE_PREFIXES = ("Fit_", "Res_")
+
+    @classmethod
+    def curve_series(cls, toolfolder: NMToolFolder) -> None:
+        """The subfolder's Fit_ and Res_ arrays as data series (#583), to
+        select and analyse as any: e.g. Fit_RecordA0, Fit_RecordA2 make
+        Fit_Record, a channel A and an epoch each (in epoch order: E0, E1).
+        Made again as fits are saved or cleared (only if they changed)."""
+        wanted: dict[str, dict] = {}
+        for name in toolfolder.data.keys():
+            if not name.startswith(cls._CURVE_PREFIXES):
+                continue
+            parsed = nmu.parse_data_name(name)
+            if parsed is not None:  # not a series' (e.g. Fit_Wave): left out
+                prefix, channel, epoch = parsed
+                wanted.setdefault(prefix, {})[(channel, epoch)] = toolfolder.data[name]
+        container = toolfolder.dataseries
+        for prefix in [n for n in container.keys() if n.startswith(cls._CURVE_PREFIXES)]:
+            series = container.get(prefix)
+            have = {id(d) for ch in series.channels.values() for d in ch.data}
+            matches = wanted.get(prefix)
+            full = all(len(ep.data) > 0 for ep in series.epochs.values())  # none cleared
+            if matches is not None and full and have == {id(d) for d in matches.values()}:
+                del wanted[prefix]  # as it is
+                continue
+            container.pop(prefix, quiet=True)  # made again (or none left)
+        for prefix, matches in wanted.items():
+            toolfolder.build_dataseries(prefix, matches)
+
     @nmch.records_command
     def clear_fit(self, toolfolder: NMToolFolder, name: str) -> None:
         """Clear trace *name*'s fit in *toolfolder* (#578): its row NaN in
@@ -888,6 +932,7 @@ class NMToolFit(NMTool):
         for prefix in ("Fit_", "Res_"):
             if prefix + name in toolfolder.data:
                 toolfolder.data.pop(prefix + name)
+        self.curve_series(toolfolder)
         toolfolder.notes.add("%s cleared" % name, readonly=True)
         nmch.add_nm_command("%s.clear_fit(%s, %r)" % (self._name, nm_ref(toolfolder), name))
 
@@ -1013,6 +1058,7 @@ class NMToolFit(NMTool):
             else:
                 toolfolder.data.new(prefix + data.name, nparray=np.asarray(y, dtype=float),
                                     xarray=np.asarray(x, dtype=float), **units)
+        self.curve_series(toolfolder)
         how = ["x %g to %g" % (self._xbgn, self._xend)]
         if func in ("exp", "exp2"):
             how.append("x_origin %g" % self.__x_origin)
@@ -1385,6 +1431,8 @@ class NMToolFit(NMTool):
                     **curve_scales,
                 )
                 self._add_note(d, note)
+
+        self.curve_series(f)
 
         # The rows, as Stats' (#476, #570): the arrays' paths and, for a
         # data series, their epoch numbers

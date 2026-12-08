@@ -73,7 +73,7 @@ def row_labels(toolfolder: NMToolFolder) -> list[str]:
 
 def unfitted_rows(toolfolder: NMToolFolder) -> list[int]:
     """The rows not fitted: an epoch not in the run (one point per epoch,
-    #580: a blank name) or a row not fitted yet (Converged NaN, e.g. a
+    #580: a blank name) or a row not fitted (Converged NaN, e.g. a
     subfolder fitted by hand, #581)."""
     converged = toolfolder.data.get("FT_Converged")
     values = (np.asarray(converged.nparray, dtype=float)
@@ -89,7 +89,7 @@ def is_manual(toolfolder: NMToolFolder) -> bool:
 
 
 def not_fitted_text(toolfolder: NMToolFolder) -> str:
-    return "not fitted yet" if is_manual(toolfolder) else "not fitted in this run"
+    return "not fitted" if is_manual(toolfolder) else "not fitted in this run"
 
 
 def not_fitted(toolfolder: NMToolFolder) -> list[str]:
@@ -222,7 +222,7 @@ class Fit2Panel(ResultsPanel):
 
     # Plot with Fit_ or Res_ chosen: the curves (selected_curves)
     curves_requested = QtCore.pyqtSignal()
-    # Folder ⋯ › Review in Fit1…: the subfolder's name (#578)
+    # Folder ⋯ › Edit in Fit1…: the subfolder's name (#578)
     review_requested = QtCore.pyqtSignal(str)
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
@@ -231,10 +231,11 @@ class Fit2Panel(ResultsPanel):
             "Plot the chosen array: an FT_ array against its epochs, the fit "
             "curves (Fit_) over the data they fit, or the residuals (Res_)")
         self.tables.column_selected.connect(self._on_table_column_selected)
-        # Review its fits trace by trace, in Fit1 (#578)
-        self.review_action = QtGui.QAction("Review in Fit1…", self.folder_menu)
+        # Edit its fits trace by trace, in Fit1 (#578, #583)
+        self.review_action = QtGui.QAction("Edit in Fit1…", self.folder_menu)
         self.review_action.setToolTip(
-            "Step through the subfolder's fits in Fit1 with < >, to clear or refit them")
+            "Edit the subfolder in Fit1: step through its traces with < >, to "
+            "fit, save or clear them")
         self.folder_menu.insertAction(self.rename_folder_action, self.review_action)
         self.folder_menu.insertSeparator(self.rename_folder_action)
         self.review_action.triggered.connect(self._request_review)

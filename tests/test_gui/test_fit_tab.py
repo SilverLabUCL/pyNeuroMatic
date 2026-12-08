@@ -82,12 +82,12 @@ def test_choose_is_first_and_nothing_is_fitted(qtbot):
     qtbot.addWidget(window)
     tab = window.tool_tabs["Fit"]
     assert tab.function_combo.currentText() == "Choose…" and tab.func_name() is None
-    assert tab.equation_label.text().startswith("Choose function: Line, Poly N")
+    assert tab.equation_label.text() == "Choose a function to fit"
     assert tab.param_table.rowCount() == 0
     assert tab.fit_this_trace() is None
     assert tab.status_label.text() == "Warning: Choose a function to fit"
     tab.run_button.click()
-    assert tab.status_label.text().startswith("Failed: Choose function")
+    assert tab.status_label.text().startswith("Failed: Choose a function")
 
 
 def test_choosing_a_function_is_a_command_even_the_default(qtbot):
@@ -392,13 +392,16 @@ def test_settings_options(app):
     keys = [option[0] for option in tab.config_options()]
     assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
                     "results_fit_array", "results_residuals", "results_fit_extend",
-                    "auto_fit", "auto_advance", "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
+                    "auto_fit", "auto_advance", "confirm_clear", "results_fit_npts",
+                    "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
     assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
     assert labels["auto_fit"] == "Auto fit when changing traces"
     assert labels["results_all_epochs"] == "FT_ arrays: one point per epoch"
     assert labels["auto_advance"] == "Advance to the next trace after Save"
     assert tool.auto_advance is False  # off by default
+    assert labels["confirm_clear"] == "Ask before Clear"
+    assert tool.confirm_clear is True  # on by default
     assert labels["maxfev"] == "Max evaluations"
     assert tool.results_errors is True and tool.maxfev == 1000  # defaults
     tab.set_config_option("maxfev", 500)
