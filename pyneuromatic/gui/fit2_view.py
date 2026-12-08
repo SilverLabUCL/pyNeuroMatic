@@ -259,6 +259,31 @@ class Fit2Panel(ResultsPanel):
         super()._update_folder_actions()
         if hasattr(self, "review_action"):
             self.review_action.setEnabled(self.toolfolder() is not None)
+        self._show_folder_kind()
+
+    def _add_folder_info(self, row: QtWidgets.QHBoxLayout) -> None:
+        # How the subfolder was made, as Fit1's: Run, or Manual
+        self.folder_kind_label = QtWidgets.QLabel("", self)
+        self.folder_kind_label.setEnabled(False)  # grey: a note, not a control
+        row.addWidget(self.folder_kind_label)
+
+    def _show_folder_kind(self) -> None:
+        if not hasattr(self, "folder_kind_label"):
+            return
+        toolfolder = self.toolfolder()
+        manual = toolfolder is not None and is_manual(toolfolder)
+        self.folder_kind_label.setText(
+            "" if toolfolder is None else "Manual" if manual else "Run")
+        self.folder_kind_label.setToolTip(
+            "" if toolfolder is None else "Made by New Subfolder…, to fit by hand"
+            if manual else "Made by Run")
+        combo = self.folder_combo  # each subfolder's tooltip, as Fit1's list
+        folder = self._folder
+        for i in range(combo.count()):
+            item = folder.toolfolders.get(combo.itemData(i)) if folder is not None else None
+            tip = "" if item is None else ("Made by New Subfolder…, to fit by hand"
+                                           if is_manual(item) else "Made by Run")
+            combo.setItemData(i, tip, QtCore.Qt.ItemDataRole.ToolTipRole)
 
     # --- Fit's parts of the panel --------------------------------------------
 

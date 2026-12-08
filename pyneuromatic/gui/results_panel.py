@@ -188,6 +188,7 @@ class ResultsPanel(QtWidgets.QWidget):
         self.browse_folder_action.setToolTip("Show the subfolder in the browser")
         self.folder_menu_button = menu_button(self.folder_menu, "Subfolder actions", self)
         row.addWidget(self.folder_menu_button)
+        self._add_folder_info(row)
         row.addStretch(1)
         return row
 
@@ -234,6 +235,9 @@ class ResultsPanel(QtWidgets.QWidget):
 
     def _add_rows(self, form: QtWidgets.QFormLayout) -> None:
         """Rows between Folder and Array (none)."""
+
+    def _add_folder_info(self, row: QtWidgets.QHBoxLayout) -> None:
+        """After the Folder ⋯ (nothing; Fit2: Run or Manual)."""
 
     def _add_plot_options(self, menu: QtWidgets.QMenu) -> None:
         """Array ⋯ items after Plot (none)."""

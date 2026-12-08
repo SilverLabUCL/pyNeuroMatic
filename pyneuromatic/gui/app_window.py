@@ -327,6 +327,8 @@ class PlotPanel(QtWidgets.QWidget):
     trace_style_set = QtCore.pyqtSignal(dict)
     # The current trace drawn, as plotted (transformed, if the channel is); None
     trace_drawn = QtCore.pyqtSignal(object)
+    # Whether < and > have somewhere to go (previous, next), e.g. for Fit1's (#587)
+    step_targets_changed = QtCore.pyqtSignal(bool, bool)
 
     # The trace menu's choices (right-click a trace)
     TRACE_WIDTHS = (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
@@ -1027,6 +1029,8 @@ class PlotPanel(QtWidgets.QWidget):
                               ("next", self.trace_next_button),
                               ("last", self.trace_last_button)):
             button.setEnabled(self._target_row(where) is not None)
+        self.step_targets_changed.emit(self.trace_previous_button.isEnabled(),
+                                       self.trace_next_button.isEnabled())
         self._sync_slider()
 
     # --- the slider (#567) ------------------------------------------------
@@ -2146,6 +2150,13 @@ class NMAppWindow(QtWidgets.QMainWindow):
         tab.results_changed.connect(self.selection_strip.refresh_options)
         tab.view_requested.connect(lambda view, n=name: self._show_tool_view(n, view))
         tab.trace_step_requested.connect(self.plot_widget._go_to)  # as < > (#581)
+        if hasattr(tab, "set_step_enabled"):  # its own < > (Fit1's, #587)
+            plot = self.plot_widget
+            tab.set_step_icons(_navigator_icon("previous", plot.palette()),
+                               _navigator_icon("next", plot.palette()))
+            plot.step_targets_changed.connect(tab.set_step_enabled)
+            tab.set_step_enabled(plot.trace_previous_button.isEnabled(),
+                                 plot.trace_next_button.isEnabled())
         tab.run_finished.connect(self._on_tool_run_finished)
 
     def _show_run_trace(self, data, channel: str) -> None:
