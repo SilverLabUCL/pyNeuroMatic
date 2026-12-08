@@ -392,7 +392,7 @@ def test_settings_options(app):
     keys = [option[0] for option in tab.config_options()]
     assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
                     "show_window_arrays", "results_fit_array", "results_residuals", "results_fit_extend",
-                    "auto_fit", "auto_advance", "confirm_clear", "results_fit_npts",
+                    "plot_residuals", "auto_fit", "auto_advance", "confirm_clear", "results_fit_npts",
                     "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
     assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
