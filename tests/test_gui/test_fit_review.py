@@ -284,3 +284,25 @@ def test_an_omitted_epoch_is_fitted_and_saved_in_review(app):
     assert len(folder.data["FT_A"].nparray) == 3
     assert tab.fit_info_label.text().startswith("RecordA1: R² = 1")
     assert tab.clear_fit_button.isEnabled()
+
+
+def test_stepping_sets_each_saved_fit_s_x_range(app):
+    """Edit on (#585): stepping to a trace with a saved fit sets X begin and
+    X end to the range it was fitted with; one not fitted keeps them."""
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E1")
+    tab.xbgn_edit.setText("10")
+    tab.xend_edit.setText("inf")
+    tab.save_this_fit()  # E1: x 10 to inf
+    _step(app, "E0")  # the run's: x 1 to 40
+    assert (tab.xbgn_edit.text(), tab.xend_edit.text()) == ("1", "40")
+    assert (tab.fit_tool.xbgn, tab.fit_tool.xend) == (1.0, 40.0)
+    _step(app, "E1")
+    assert (tab.xbgn_edit.text(), tab.xend_edit.text()) == ("10", "inf")
+    tab.fit_tool.clear_fit(app.toolfolder, "RecordA2")
+    _step(app, "E2")  # cleared: kept
+    assert (tab.xbgn_edit.text(), tab.xend_edit.text()) == ("10", "inf")
+    tab.review_box.setChecked(False)
+    _step(app, "E0")  # Edit off: kept
+    assert tab.xbgn_edit.text() == "10"

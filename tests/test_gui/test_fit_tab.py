@@ -391,7 +391,7 @@ def test_settings_options(app):
     tab, tool = app.fit, app.fit.fit_tool
     keys = [option[0] for option in tab.config_options()]
     assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
-                    "results_fit_array", "results_residuals", "results_fit_extend",
+                    "show_window_arrays", "results_fit_array", "results_residuals", "results_fit_extend",
                     "auto_fit", "auto_advance", "confirm_clear", "results_fit_npts",
                     "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
@@ -401,6 +401,22 @@ def test_settings_options(app):
     assert labels["auto_advance"] == "Advance to the next trace after Save"
     assert tool.auto_advance is False  # off by default
     assert labels["confirm_clear"] == "Ask before Clear"
+    assert labels["show_window_arrays"] == "Show window and count FT_ arrays"
+    assert tool.show_window_arrays is True  # on by default
+    action = tab.fit2.window_arrays_action
+    assert action.isChecked() and tab.fit2.tables.window_arrays
+    tab.set_config_option("show_window_arrays", False)
+    assert not action.isChecked() and not tab.fit2.tables.window_arrays
+    tab.set_config_option("show_window_arrays", True)
+    assert tab.fit2.tables.window_arrays and tool.config.show_window_arrays
+    assert action.isChecked()  # Fit2's Array ⋯ shows it
+    action.trigger()  # and sets it
+    assert tool.show_window_arrays is False and tool.config.show_window_arrays is False
+    assert not tab.fit2.tables.window_arrays
+    action.trigger()
+    assert tool.show_window_arrays is True
+    tab.set_config_option("show_window_arrays", False)
+    assert not action.isChecked()
     assert tool.confirm_clear is True  # on by default
     assert labels["maxfev"] == "Max evaluations"
     assert tool.results_errors is True and tool.maxfev == 1000  # defaults

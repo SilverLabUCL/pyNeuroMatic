@@ -173,6 +173,7 @@ class NMToolFitConfig(NMToolConfig):
         "auto_fit":            {"type": bool,  "default": False},
         "auto_advance":        {"type": bool,  "default": False},
         "confirm_clear":       {"type": bool,  "default": True},
+        "show_window_arrays":  {"type": bool,  "default": True},
         "results_all_epochs":  {"type": bool,  "default": False},
     }
 
@@ -238,6 +239,9 @@ class NMToolFit(NMTool):
             (fitting by hand, #581). Default False.
         confirm_clear: The GUI asks before Fit1's Clear clears a trace's fit.
             Default True.
+        show_window_arrays: Fit2 lists each row's window and points
+            (FT_xbgn, FT_xend, FT_n, FT_nans, #585). Default True (off:
+            they're saved, but not listed).
         results_all_epochs: For a data series run, FT_ arrays with one row
             per epoch of the series (#580): NaN (Converged NaN) and a blank
             FT_data_names entry where an epoch wasn't fitted (not in the
@@ -283,6 +287,7 @@ class NMToolFit(NMTool):
         self.__auto_fit: bool = self._config.auto_fit
         self.__auto_advance: bool = self._config.auto_advance
         self.__confirm_clear: bool = self._config.confirm_clear
+        self.__show_window_arrays: bool = self._config.show_window_arrays
         self._results_all_epochs: bool = self._config.results_all_epochs
 
         # Function-specific / not TOML-serializable — not in config
@@ -577,6 +582,17 @@ class NMToolFit(NMTool):
             raise TypeError(nmu.type_error_str(value, "confirm_clear", "bool"))
         self.__confirm_clear = value
 
+    @property
+    def show_window_arrays(self) -> bool:
+        """Fit2 lists FT_xbgn, FT_xend, FT_n and FT_nans (#585)."""
+        return self.__show_window_arrays
+
+    @show_window_arrays.setter
+    def show_window_arrays(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "show_window_arrays", "bool"))
+        self.__show_window_arrays = value
+
     # ------------------------------------------------------------------
     # One fit, and its curve (#571)
 
@@ -614,7 +630,7 @@ class NMToolFit(NMTool):
         """
         self._check_hold()
         degree = _poly_degree(self.__func_name) if self.__func_name.startswith("poly") else 2
-        return fit_nmdata(
+        result = fit_nmdata(
             data,
             func_name=self.__func_name,
             xbgn=self._xbgn,
@@ -628,6 +644,40 @@ class NMToolFit(NMTool):
             hold=self.__hold,
             weights=weights,
         )
+        result["window"] = self.window_counts(data, self._xbgn, self._xend, result)
+        return result
+
+    # The window each row was fitted over, and its points (#585): FT_xbgn,
+    # FT_xend (x units), FT_n, FT_nans
+    WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+
+    @classmethod
+    def window_counts(cls, data: NMData, xbgn: float, xend: float,
+                      result: dict | None = None) -> tuple[float, float, float, float]:
+        """*data*'s window from *xbgn* to *xend*, clipped to its x values:
+        (first x, last x, points fitted, NaNs in it, which a fit with Ignore
+        NaNs skips); points fitted from *result* if given. NaN if it's
+        empty (#585)."""
+        nan = math.nan
+        if data.nparray is None:
+            return nan, nan, nan, nan
+        xstart = data.xscale.start if data.xscale.start is not None else 0.0
+        xdelta = data.xscale.delta if data.xscale.delta is not None else 1.0
+        xarray = None if data.xarray is None else np.asarray(data.xarray, dtype=float)
+        x, y = nm_math._extract_xy_window(
+            np.asarray(data.nparray, dtype=float), xstart, xdelta, xarray,
+            xbgn, xend, ignore_nans=False)
+        if x.size == 0:
+            return nan, nan, nan, nan
+        nans = int(np.isnan(y).sum())
+        fitted = result.get("n") if result is not None else None
+        if fitted is None:
+            fitted = (len(result["x"]) if result is not None and "x" in result
+                      else int(x.size) - nans)
+        return float(x[0]), float(x[-1]), float(fitted), float(nans)
+
+    def _window_units(self, name: str, xunits: str | None) -> str:
+        return (xunits or "") if name in ("FT_xbgn", "FT_xend") else ""
 
     # ------------------------------------------------------------------
     # Reviewing a run's fits (#578): a Fit subfolder's saved rows
@@ -766,6 +816,21 @@ class NMToolFit(NMTool):
             array.nparray = np.insert(np.asarray(array.nparray, dtype=dtype), row,
                                       value).astype(dtype)
 
+    def _window_array(self, toolfolder: NMToolFolder, name: str,
+                      xunits: str | None) -> None:
+        """FT_ array *name* (FT_xbgn...), all NaN, if *toolfolder* hasn't
+        one (made before #585), as long as its other FT_ arrays."""
+        if name in toolfolder.data:
+            return
+        rows = toolfolder.data.get("FT_data_names")
+        if rows is None or rows.nparray is None:
+            return
+        units = self._window_units(name, xunits)
+        d = toolfolder.data.new(name, nparray=np.full(len(rows.nparray), math.nan),
+                                xscale={"start": 0.0, "delta": 1.0, "units": "epoch"},
+                                yscale={"units": units} if units else None)
+        self._add_note(d, self._note_str())
+
     def _row_value(self, toolfolder: NMToolFolder, name: str, row: int) -> float:
         data = toolfolder.data.get(name)
         values = data.nparray if data is not None else None
@@ -807,6 +872,28 @@ class NMToolFit(NMTool):
                 "FT_Converged" in toolfolder.data:  # never fitted (#581)
             return "not fitted"
         return "failed"
+
+    _SAVED_RANGE = re.compile(r": x (\S+) to ([^;\s]+)")
+
+    def saved_range(self, toolfolder: NMToolFolder,
+                    data: NMData) -> tuple[float, float] | None:
+        """The X begin and X end *data*'s saved fit was made with, as typed
+        (#585): its last Save's (its note, e.g. "RecordA3 saved: x 2 to
+        40"), else the run's. None if it has no saved fit."""
+        if self.fit_status(toolfolder, data) != "fitted":
+            return None
+        for note in reversed(list(toolfolder.notes)):
+            text = str(note["note"])
+            if text.startswith((data.name + " saved: ", data.name + " refitted: ")):
+                found = self._SAVED_RANGE.search(text)
+                if found is not None:
+                    try:
+                        return float(found.group(1)), float(found.group(2))
+                    except ValueError:
+                        break
+                break
+        settings = self.run_settings(toolfolder)
+        return float(settings["xbgn"]), float(settings["xend"])
 
     def as_plotted(self, data: NMData) -> NMData:
         """*data* as it's fitted: with its channel's filters and transforms,
@@ -1033,6 +1120,10 @@ class NMToolFit(NMTool):
         self._set_row(toolfolder, "FT_R2", row, result["r2"])
         self._set_row(toolfolder, "FT_ChiSqr", row, result["chi_sqr"])
         self._set_row(toolfolder, "FT_Converged", row, 1.0)
+        # Its window and points (#585); an older subfolder: the arrays made
+        for name, value in zip(self.WINDOW_ARRAYS, result["window"]):
+            self._window_array(toolfolder, name, fitted.xscale.units)
+            self._set_row(toolfolder, name, row, value)
         names_array = toolfolder.data.get("FT_data_names")
         if names_array is not None and not str(names_array.nparray[row]):
             paths = np.array(names_array.nparray, dtype=object)
@@ -1401,6 +1492,10 @@ class NMToolFit(NMTool):
         if self._manual or (func not in ("line",) and not func.startswith("poly")):
             _write("Converged", [nan if math.isnan(f) else float(r is not None)
                                  for r, f in zip(results, fitted_rows)])
+        # Each row's window and points (#585)
+        for i, name in enumerate(self.WINDOW_ARRAYS):
+            _write(name[3:], [r["window"][i] if r is not None and "window" in r else nan
+                              for r in results], self._window_units(name, self._xunits))
         if self.__results_errors:
             for name in fit_params(func):
                 _write("err_" + p(name), [row[name][1] if row else nan for row in rows],

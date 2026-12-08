@@ -8,7 +8,7 @@ pytest.importorskip("pyqtgraph")
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.app_window import NMAppWindow
-from pyneuromatic.gui.fit2_view import CURVES, RESIDUALS, FitTables
+from pyneuromatic.gui.fit2_view import CURVES, RESIDUALS, WINDOW_ARRAYS, Fit2Panel, FitTables
 
 pytestmark = pytest.mark.gui
 
@@ -78,8 +78,13 @@ def test_the_arrays_listed(app):
     fit2 = app.fit2
     names = [fit2.array_combo.itemData(i) for i in range(fit2.array_combo.count())]
     assert names == ["FT_A", "FT_Tau", "FT_X0", "FT_Y0", "FT_R2", "FT_ChiSqr",
-                     "FT_Converged", "FT_err_A", "FT_err_Tau", "FT_err_Y0",
+                     "FT_Converged", "FT_xbgn", "FT_xend", "FT_n", "FT_nans",
+                     "FT_err_A", "FT_err_Tau", "FT_err_Y0",
                      CURVES, RESIDUALS]  # each series once; not the rows' arrays
+    # Without "Show window and count FT_ arrays" (#585, on by default)
+    app.fit.set_config_option("show_window_arrays", False)
+    names = [fit2.array_combo.itemData(i) for i in range(fit2.array_combo.count())]
+    assert "FT_n" not in names and "FT_xbgn" not in names
 
 
 def test_an_ft_array_plots_against_its_epochs(app):
@@ -238,7 +243,7 @@ def test_results_summary_and_all_epochs(app):
     assert len(lines) == 4
     assert lines[1].startswith("RecordA0: A = 10 ± ")
     assert "; Tau = 5 ± " in lines[1] and "; X0 = 0; Y0 = -70 ± " in lines[1]
-    assert lines[1].endswith("; R² = 1")
+    assert lines[1].endswith("; R² = 1; x = 0 to 49.75 ms, 200 points")  # its window (#585)
     # The same, whichever array is chosen
     fit2.select_array(CURVES)
     assert fit2.details.toPlainText().split("\n") == lines
@@ -306,3 +311,37 @@ def test_one_point_per_epoch_in_fit2_and_review(qtbot):
         "RecordA0", "RecordA1", "RecordA2"]
     window.selection_model.update(epoch=series.epochs["E2"])
     assert tab.fit_info_label.text().startswith("RecordA2: R² = 1")
+
+
+def test_window_arrays_listed_only_if_asked(qtbot):
+    """FT_xbgn, FT_xend, FT_n and FT_nans (#585): saved, but listed in Fit2
+    (Array list and table) only with "Show window and count FT_ arrays"."""
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo", select=False)
+    series = _series(folder)
+    fit = manager.fit
+    fit.func_name = "exp"
+    fit.run_selection(series, channel="A", epochs="all")
+    toolfolder = fit.toolfolder
+    assert all(name in toolfolder.data for name in WINDOW_ARRAYS)
+    fit2 = Fit2Panel(manager)
+    qtbot.addWidget(fit2)
+    fit2.show_toolfolder(toolfolder)
+    combo = fit2.array_combo
+    fit2.select_array("FT_A")  # the FT_ arrays' table
+
+    def listed():
+        return [combo.itemData(i) for i in range(combo.count())]
+
+    def columns():
+        return fit2.tables._columns
+
+    assert not set(WINDOW_ARRAYS) & set(listed())
+    assert not set(WINDOW_ARRAYS) & set(columns())
+    fit2.set_window_arrays(True)
+    assert set(WINDOW_ARRAYS) <= set(listed())
+    assert set(WINDOW_ARRAYS) <= set(columns())
+    fit2.select_array("FT_n")
+    assert "\nFT_n\nmean  " in fit2.details.toPlainText()  # its own summary
+    fit2.set_window_arrays(False)
+    assert not set(WINDOW_ARRAYS) & set(listed())

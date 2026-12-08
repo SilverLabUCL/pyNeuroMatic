@@ -34,11 +34,17 @@ FIT_COLOR = "#dc2626"  # as Fit1's fit curve
 RESIDUAL_COLOR = "#000000"
 
 
-def ft_arrays(toolfolder: NMToolFolder) -> list[str]:
+# Each row's window and points (#585): listed only if asked
+WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+
+
+def ft_arrays(toolfolder: NMToolFolder, window: bool = False) -> list[str]:
     """The subfolder's FT_ arrays, a row per trace (parameters, errors,
-    R², χ², Converged), in the order saved."""
+    R², χ², Converged), in the order saved; with *window*, also each row's
+    window and points (FT_xbgn, FT_xend, FT_n, FT_nans)."""
     return [name for name in toolfolder.data.keys()
-            if name.startswith("FT_") and name not in ROW_ARRAYS]
+            if name.startswith("FT_") and name not in ROW_ARRAYS
+            and (window or name not in WINDOW_ARRAYS)]
 
 
 def per_trace(toolfolder: NMToolFolder, prefix: str) -> list[NMData]:
@@ -112,6 +118,7 @@ class FitTables(ResultsTables):
     """
 
     decimals = None
+    window_arrays = False  # FT_xbgn, FT_xend, FT_n, FT_nans too (#585; Fit1 sets it)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -120,7 +127,7 @@ class FitTables(ResultsTables):
     def _column_names(self, toolfolder: NMToolFolder, key, **_options) -> list[str]:
         if key in (CURVES, RESIDUALS):
             return [d.name for d in per_trace(toolfolder, key)]
-        return ft_arrays(toolfolder)
+        return ft_arrays(toolfolder, window=self.window_arrays)
 
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
         if key in (CURVES, RESIDUALS):
@@ -224,6 +231,8 @@ class Fit2Panel(ResultsPanel):
     curves_requested = QtCore.pyqtSignal()
     # Folder ⋯ › Edit in Fit1…: the subfolder's name (#578)
     review_requested = QtCore.pyqtSignal(str)
+    # Array ⋯ › Show window and count arrays: the Fit preference (#585)
+    window_arrays_requested = QtCore.pyqtSignal(bool)
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(manager, parent)
@@ -266,6 +275,16 @@ class Fit2Panel(ResultsPanel):
         self.data_action.setToolTip("Plot the fit curves (Fit_) over the data they fit")
         self.data_action.toggled.connect(lambda _on: self.array_changed.emit())
 
+    def _add_array_tools(self, menu: QtWidgets.QMenu) -> None:
+        # Settings › Fit's "Show window and count FT_ arrays", here too (#585)
+        self.window_arrays_action = menu.addAction("Show window and count arrays")
+        self.window_arrays_action.setCheckable(True)
+        self.window_arrays_action.setToolTip(
+            "Also list each fit's window and points: FT_xbgn and FT_xend (the x "
+            "range fitted), FT_n (points fitted) and FT_nans (NaNs skipped). "
+            "As Settings › Fit")
+        self.window_arrays_action.toggled.connect(self.window_arrays_requested)
+
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         group = QtWidgets.QGroupBox(self)  # untitled, as Stats2's and Spike2's
         group_layout = QtWidgets.QVBoxLayout(group)
@@ -292,6 +311,20 @@ class Fit2Panel(ResultsPanel):
 
     def no_results_message(self) -> str:
         return f"No saved Fit results in {self._folder.name}. Run a fit in Fit1."
+
+    def set_window_arrays(self, on: bool) -> None:
+        """Settings › Fit: "Show window and count FT_ arrays" (#585): list
+        FT_xbgn, FT_xend, FT_n and FT_nans, and show them in the table."""
+        self.window_arrays_action.blockSignals(True)  # shows it, asks nothing
+        self.window_arrays_action.setChecked(bool(on))
+        self.window_arrays_action.blockSignals(False)
+        if bool(on) == self.tables.window_arrays:
+            return
+        self.tables.window_arrays = bool(on)
+        self._table_shown = None  # its columns change
+        if self.toolfolder() is not None:
+            self._refresh_array_combo()
+            self._show_table(self.selected_array())
 
     def _on_toolfolder_changed(self) -> None:
         self._table_shown = None  # filled again for the array chosen
@@ -326,7 +359,7 @@ class Fit2Panel(ResultsPanel):
         toolfolder = self.toolfolder()
         if toolfolder is None:
             return []
-        names = ft_arrays(toolfolder)
+        names = ft_arrays(toolfolder, window=self.tables.window_arrays)
         for prefix in (CURVES, RESIDUALS):  # an array per trace, listed as one
             if per_trace(toolfolder, prefix):
                 names.append(prefix)
@@ -577,8 +610,26 @@ class Fit2Panel(ResultsPanel):
                 steps.append(text)
             if "FT_R2" in toolfolder.data:
                 steps.append(f"R² = {at('FT_R2', row):.6g}")
+            window = self._window_text(toolfolder, row, at)
+            if window:
+                steps.append(window)
             lines.append(f"{label}: " + "; ".join(steps))
         return "\n".join(lines)
+
+    @staticmethod
+    def _window_text(toolfolder: NMToolFolder, row: int, at) -> str:
+        """Row *row*'s window and points (#585), e.g. "x = 2 to 40 ms, 153
+        points" (", 5 NaNs" if it skipped any); "" if not saved."""
+        xbgn, xend, n = at("FT_xbgn", row), at("FT_xend", row), at("FT_n", row)
+        if not all(math.isfinite(v) for v in (xbgn, xend, n)):
+            return ""
+        units = toolfolder.data.get("FT_xbgn").yscale.units or ""
+        text = f"x = {xbgn:.6g} to {xend:.6g}" + (f" {units}" if units else "")
+        text += f", {int(n)} point{'s' * (int(n) != 1)}"
+        nans = at("FT_nans", row)
+        if math.isfinite(nans) and nans > 0:
+            text += f", {int(nans)} NaN{'s' * (int(nans) != 1)}"
+        return text
 
     def array_details(self, toolfolder: NMToolFolder, name: str) -> str:
         """Results (Summary), as Stats2's: array *name*'s units and the run's
@@ -629,4 +680,4 @@ class Fit2Panel(ResultsPanel):
         return "\n".join(lines)
 
 
-__all__ = ["CURVES", "RESIDUALS", "Fit2Panel", "FitPlotView", "FitTables"]
+__all__ = ["CURVES", "RESIDUALS", "WINDOW_ARRAYS", "Fit2Panel", "FitPlotView", "FitTables"]

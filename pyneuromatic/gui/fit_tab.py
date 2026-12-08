@@ -296,6 +296,8 @@ class FitToolTab(SelectionRunTab):
         self.fit2.curves_requested.connect(self._show_plot_values)
         self.fit2.table_requested.connect(lambda: self.view_requested.emit("table"))
         self.fit2.review_requested.connect(self.review)
+        self.fit2.window_arrays_requested.connect(  # Array ⋯'s toggle (#585)
+            lambda on: self.set_config_option("show_window_arrays", bool(on)))
         # The plot follows the array chosen in Fit2
         self.fit2.array_changed.connect(self._plot_selected_array)
         self._plot_selected_array()
@@ -326,6 +328,7 @@ class FitToolTab(SelectionRunTab):
         """The controls show the tool's settings (without saving them)."""
         tool = self._tool
         self._loading = True
+        self.fit2.set_window_arrays(tool.show_window_arrays)  # Settings › Fit (#585)
         func = tool.func_name
         self._guesses[func] = {k: f"{v:.10g}" for k, v in (tool.p0 or {}).items()}
         for name, value in (tool.hold or {}).items():
@@ -523,8 +526,26 @@ class FitToolTab(SelectionRunTab):
             self._guess = None  # Plot guess: once, for the trace it was for
         if self._folder() is not self._review_folder:  # another folder: its runs
             self._refresh_review_combo()
+        self._use_saved_range(data)
         self._update_review_buttons()
         self._show_fit_values()
+
+    def _use_saved_range(self, data) -> None:
+        """Edit on (#585): a trace with a saved fit sets X begin and X end
+        to the range it was fitted with, to fit it again as it was (a trace
+        not fitted keeps them)."""
+        reviewed = self.reviewed()
+        if reviewed is None or data is None or self.running:
+            return
+        try:
+            saved = self._tool.saved_range(reviewed, data)
+        except (ValueError, KeyError):
+            return
+        if saved is None or saved == (self._tool.xbgn, self._tool.xend):
+            return
+        self.xbgn_edit.setText(self._format_bound(saved[0]))
+        self.xend_edit.setText(self._format_bound(saved[1]))
+        self._save_controls()
 
     def fit_of(self, data) -> dict | None:
         """The fit to show for *data* (the trace shown): the run's (while
@@ -1250,6 +1271,7 @@ class FitToolTab(SelectionRunTab):
         "overwrite": "Overwrite results",
         "results_errors": "Save parameter errors (FT_err_ arrays)",
         "results_all_epochs": "FT_ arrays: one point per epoch",
+        "show_window_arrays": "Show window and count FT_ arrays",
         "results_fit_array": "Save fit curves (Fit_ arrays)",
         "results_residuals": "Save residuals (Res_ arrays)",
         "results_fit_extend": "Extrapolate fit curves to the entire x range",
@@ -1265,6 +1287,10 @@ class FitToolTab(SelectionRunTab):
         "results_all_epochs": "For a data series, one point per epoch of the series "
                               "(NaN where an epoch wasn't fitted), so FT_ arrays "
                               "line up with the series",
+        "show_window_arrays": "Also list each fit's window and points in Fit2's "
+                              "Array list and table: FT_xbgn and FT_xend (the "
+                              "x range fitted), FT_n (points fitted) and FT_nans "
+                              "(NaNs skipped). They're always saved",
         "results_fit_array": "Save each array's fit curve in the Fit subfolder, "
                              "e.g. Fit_RecordA0",
         "results_residuals": "Save each array's residuals (data − fit, over the X "
@@ -1309,6 +1335,8 @@ class FitToolTab(SelectionRunTab):
         config = self._tool.config
         if config is not None and key in config._schema:
             setattr(config, key, value)
+        if key == "show_window_arrays":
+            self.fit2.set_window_arrays(value)
         if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
             self.marks_changed.emit()
             self._show_fit_values()
