@@ -1849,3 +1849,60 @@ class TestNMToolFitManual(unittest.TestCase):
         self.fit.refit(f, self.data[1])
         command = self.nm.command_history.buffer[-1]["command"]
         self.assertTrue(command.startswith("nm.fit.save_fit("))
+
+
+class TestNMToolFitCurveSeries(unittest.TestCase):
+    """Fit_ and Res_ arrays as data series in the subfolder (#583)."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.data = self.series.channels["A"].data
+
+    @staticmethod
+    def _epochs(series):
+        return [[d.name for d in ep.data] for ep in series.epochs.values()]
+
+    def test_a_run_makes_fit_and_res_series(self):
+        self.fit.results_fit_array = True
+        self.fit.results_residuals = True
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        self.assertEqual(sorted(f.dataseries.keys()), ["Fit_Record", "Res_Record"])
+        series = f.dataseries["Fit_Record"]
+        self.assertEqual(list(series.channels.keys()), ["A"])
+        self.assertEqual(self._epochs(series), [["Fit_RecordA%d" % i] for i in range(5)])
+        self.assertFalse(series.locked)  # its arrays can be cleared
+
+    def test_no_curves_no_series(self):
+        self.fit.results_fit_array = False
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        self.assertEqual(list(self.fit.toolfolder.dataseries.keys()), [])
+
+    def test_clear_and_save_keep_it_in_step(self):
+        self.fit.results_fit_array = True
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        f = self.fit.toolfolder
+        self.nm.command_history.enabled = True
+        count = len(self.nm.command_history.buffer)
+        self.fit.clear_fit(f, "RecordA1")
+        names = ["Fit_RecordA0", "Fit_RecordA2", "Fit_RecordA3", "Fit_RecordA4"]
+        self.assertEqual(self._epochs(f.dataseries["Fit_Record"]), [[n] for n in names])
+        self.fit.save_fit(f, self.data[1])
+        self.assertEqual(self._epochs(f.dataseries["Fit_Record"]),
+                         [["Fit_RecordA%d" % i] for i in range(5)])
+        commands = [e["command"] for e in self.nm.command_history.buffer][count:]
+        self.assertEqual(len(commands), 2)  # clear_fit, save_fit: no more
+
+    def test_by_hand_in_epoch_order(self):
+        self.fit.results_fit_array = True
+        f = self.fit.new_results(self.series, channel="A", epochs="all")
+        self.assertEqual(list(f.dataseries.keys()), [])
+        self.fit.save_fit(f, self.data[3])
+        self.fit.save_fit(f, self.data[1])
+        self.assertEqual(self._epochs(f.dataseries["Fit_Record"]),
+                         [["Fit_RecordA1"], ["Fit_RecordA3"]])
+        series = f.dataseries["Fit_Record"]
+        self.fit.save_fit(f, self.data[1])  # saved again: as it was
+        self.assertIs(f.dataseries["Fit_Record"], series)

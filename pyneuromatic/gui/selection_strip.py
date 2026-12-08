@@ -119,7 +119,7 @@ class SelectionStrip(QtWidgets.QWidget):
         )),
     )
     _MIN_CONTENT_LENGTH = {
-        "folder": 14,
+        "folder": 20,
         "toolfolder": 9,
         "data": 14,
         "data_set": 9,

@@ -81,7 +81,7 @@ def test_stepping_shows_each_saved_fit(app):
         _step(app, epoch)
         assert float(_fit_column(tab)["A"]) == pytest.approx(a_at(a, 1.0), rel=1e-4)
         assert tab.fit_info_label.text().startswith(f"RecordA{epoch[1]}: R² = 1")
-        assert tab.fit_info_label.text().endswith(", 157 points")  # x 1 to 40
+        assert tab.fit_info_label.text().endswith(", 157 points (saved)")  # x 1 to 40
         assert _marks(app) == ["fit"]
     # Its curve: its saved Fit_ array
     mark = app.plot_widget.mark_overlay.marks[0]
@@ -136,7 +136,7 @@ def test_auto_fit_shows_saved_fits_and_skips_cleared_ones(app):
     assert not tab.save_fit_button.isEnabled()  # nothing to save
     _step(app, "E2")  # saved: its saved fit, not Auto fit's
     assert _marks(app) == ["fit"]
-    assert not tab.fit_info_label.text().endswith("(not saved)")
+    assert tab.fit_info_label.text().endswith(" (saved)")
     assert not tab.save_fit_button.isEnabled()
     _step(app, "E1")
     tab.fit_this_trace()
@@ -182,6 +182,23 @@ def test_clear_this_fit(app):
     assert tab.save_fit_button.isEnabled()  # Fit this trace's: to Save
 
 
+
+def test_clear_without_asking(app):
+    """Settings › Fit: "Ask before Clear" off: Clear clears straight away."""
+    tab = app.fit
+    tab.review("Fit_Exp_Record_A_All_0")
+    _step(app, "E1")
+    asked = []
+    tab._confirm = lambda *a: asked.append(a) or False  # would cancel
+    tab.set_config_option("confirm_clear", False)
+    assert tab.fit_tool.confirm_clear is False
+    assert tab.fit_tool.config.confirm_clear is False
+    assert tab.clear_this_fit()
+    assert asked == [] and np.isnan(app.toolfolder.data["FT_A"].nparray[1])
+    tab.set_config_option("confirm_clear", True)  # on: asked again
+    _step(app, "E2")
+    assert not tab.clear_this_fit() and len(asked) == 1
+
 def test_fit_this_trace_then_save(app):
     tab = app.fit
     tab.review("Fit_Exp_Record_A_All_0")
@@ -207,7 +224,7 @@ def test_fit_this_trace_then_save(app):
     assert str(list(app.toolfolder.notes)[-1]["note"]).startswith("RecordA2 saved: x 2 to 40")
     assert _marks(app) == ["fit"]
     assert tab.fit_info_label.text().startswith("RecordA2: R² = 1")
-    assert not tab.fit_info_label.text().endswith("(not saved)")
+    assert tab.fit_info_label.text().endswith(" (saved)")
     assert not tab.save_fit_button.isEnabled()  # saved
     assert tab.status_label.text() == "Ready"  # not said twice
 

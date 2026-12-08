@@ -50,34 +50,39 @@ def _commands(app):
 
 
 def _new(app):
-    """Edit on, then New… in the Subfolder picker."""
-    app.fit.review_box.setChecked(True)
-    combo = app.fit.review_combo
-    assert combo.isEnabled()
-    combo.setCurrentIndex(combo.findData(app.fit.NEW))
+    """Edit on (with no Fit subfolders: its prompt, OK'd, makes one), else
+    ⋯ › New Subfolder… (#583)."""
+    tab = app.fit
+    before = set(app.folder.toolfolders)
+    tab.review_box.setChecked(True)
+    if set(app.folder.toolfolders) == before:
+        assert tab.subfolder_menu_button.isEnabled()
+        assert tab.new_subfolder_action.isEnabled()
+        tab.new_subfolder_action.trigger()
 
 
 def test_new_makes_an_empty_subfolder_and_works_on_it(app):
     tab = app.fit
     combo = tab.review_combo
-    assert [combo.itemText(i) for i in range(combo.count())] == ["New Subfolder…"]
+    assert combo.count() == 0  # subfolders only (#583)
     assert tab.review_box.text() == "Edit"
     assert combo.currentIndex() == -1 and combo.placeholderText() == "Subfolder"
     assert tab.review_box.isEnabled()  # no subfolders yet: for New…
     assert not combo.isEnabled()  # Edit off
+    assert not tab.subfolder_menu_button.isEnabled()
     count = len(_commands(app))
     _new(app)
     folder = app.folder.toolfolders["Fit_Exp_Record_A_All_0"]
     assert tab.review_box.isChecked() and tab.reviewed() is folder
     assert combo.currentText() == "Fit_Exp_Record_A_All_0"
-    assert combo.itemText(combo.count() - 1) == "New Subfolder…"  # still last
+    assert [combo.itemText(i) for i in range(combo.count())] == [folder.name]
     assert not tab.function_combo.isEnabled()  # its function, locked
     assert tab.fit_trace_button.isEnabled()
     assert _commands(app)[count:] == [
         "nm.fit.new_results(nm.folders['Demo'].dataseries['Record'], "
         "channel='A', epochs='all')"]
     assert tab.status_label.text().startswith("New subfolder Fit_Exp_Record_A_All_0")
-    assert tab.fit_info_label.text() == "RecordA0: not fitted yet"
+    assert tab.fit_info_label.text() == "RecordA0: not fitted"
     assert _marks(app) == []
     assert not tab.save_fit_button.isEnabled() and not tab.clear_fit_button.isEnabled()
 
@@ -87,7 +92,7 @@ def test_step_fit_save_and_clear(app):
     _new(app)
     folder = tab.reviewed()
     _step(app, "E1")
-    assert tab.fit_info_label.text() == "RecordA1: not fitted yet"
+    assert tab.fit_info_label.text() == "RecordA1: not fitted"
     tab.fit_this_trace()
     assert _marks(app) == ["fit"]
     assert tab.fit_info_label.text().endswith("(not saved)")
@@ -101,11 +106,11 @@ def test_step_fit_save_and_clear(app):
     assert _commands(app)[count:][-1] == (
         "nm.fit.save_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
         "nm.folders['Demo'].data['RecordA1'])")
-    assert not tab.fit_info_label.text().endswith("(not saved)")
+    assert tab.fit_info_label.text().endswith(" (saved)")
     assert not tab.save_fit_button.isEnabled() and tab.clear_fit_button.isEnabled()
     # Stepping away and back: its saved fit
     _step(app, "E2")
-    assert _marks(app) == [] and tab.fit_info_label.text() == "RecordA2: not fitted yet"
+    assert _marks(app) == [] and tab.fit_info_label.text() == "RecordA2: not fitted"
     _step(app, "E1")
     assert _marks(app) == ["fit"]
     assert tab.clear_this_fit()
@@ -122,7 +127,7 @@ def test_auto_fit_then_save(app):
     assert tab.fit_info_label.text().endswith("(not saved)")
     tab.save_fit_button.click()
     assert float(tab.reviewed().data["FT_A"].nparray[2]) == pytest.approx(12.0, rel=1e-3)
-    assert not tab.fit_info_label.text().endswith("(not saved)")
+    assert tab.fit_info_label.text().endswith(" (saved)")
 
 
 
@@ -152,11 +157,11 @@ def test_fit2_shows_the_rows_not_fitted_yet(app):
     tab.save_this_fit()
     fit2.select_array("FT_A")
     text = fit2.details.toPlainText()
-    assert text.endswith("Not fitted yet: RecordA0, RecordA2")
+    assert text.endswith("Not fitted: RecordA0, RecordA2")
     assert "NaN for" not in text
     fit2.results_combo.setCurrentIndex(fit2.results_combo.findData("epochs"))
     lines = fit2.details.toPlainText().split("\n")
-    assert "RecordA0: not fitted yet" in lines
+    assert "RecordA0: not fitted" in lines
     assert any(line.startswith("RecordA1: A = ") for line in lines)
 
 
@@ -167,7 +172,7 @@ def test_new_needs_a_function(app):
     assert "Choose" in tab.status_label.text()
     assert not app.folder.toolfolders or not any(
         n.startswith("Fit_") for n in app.folder.toolfolders)
-    assert tab.review_combo.currentData() != tab.NEW  # not left on New…
+    assert tab.review_combo.count() == 0 and tab.reviewed() is None
 
 
 def test_edit_and_the_subfolder_picker(app):
@@ -185,13 +190,65 @@ def test_edit_and_the_subfolder_picker(app):
     assert tab.reviewed().name == "Fit_Exp_Record_A_All_0"
 
 
-def test_edit_with_no_subfolders_leaves_the_function_free(app):
-    """Edit on, nothing chosen (only New…): the function can still be
-    chosen, for New…."""
+def test_edit_with_no_subfolders_asks_to_make_one(app):
+    """Edit on, no Fit subfolders (#583): asked to make one (OK: made, and
+    edited); Cancel: Edit off again."""
     tab = app.fit
+    asked = []
+    tab._confirm = lambda title, text: asked.append((title, text)) or False
     tab.review_box.setChecked(True)
-    assert tab.reviewed() is None
+    assert asked == [("New Subfolder", "No Fit subfolders yet. Make a new one to "
+                      "fit by hand?\n\nExp · Record · channel A · All epochs (3 traces)")]
+    assert not tab.review_box.isChecked() and not app.folder.toolfolders
+    tab._confirm = lambda *_a: True
+    tab.review_box.setChecked(True)
+    assert tab.reviewed().name == "Fit_Exp_Record_A_All_0"
+    tab.review_box.setChecked(False)
+    tab.review_box.setChecked(True)  # one now: not asked
+    assert len(app.folder.toolfolders) == 1
+
+
+
+def test_new_subfolder_asks_first(app):
+    """⋯ › New Subfolder…: what it makes, shown to OK (#583); Cancel makes
+    nothing."""
+    tab = app.fit
+    tab.run_button.click()  # Fit_Exp_Record_A_All_0
+    tab.review_box.setChecked(True)  # edited (a subfolder: not asked)
+    asked = []
+    tab._confirm = lambda title, text: asked.append((title, text)) or False
+    tab.new_subfolder_action.trigger()
+    assert asked == [("New Subfolder", "Make a new Fit subfolder to fit by hand?"
+                      "\n\nExp · Record · channel A · All epochs (3 traces)")]
+    assert list(app.folder.toolfolders) == ["Fit_Exp_Record_A_All_0"]
+    assert tab.reviewed().name == "Fit_Exp_Record_A_All_0"
+    tab._confirm = lambda *_a: True
+    tab.new_subfolder_action.trigger()
+    assert tab.reviewed().name == "Fit_Exp_Record_A_All_1"
+    # Not asked when it can't be made: told why
+    tab.function_combo.setCurrentIndex(0)  # Choose…
+    tab.review_box.setChecked(False)
+    tab._confirm = lambda *_a: pytest.fail("asked")
+    tab.new_subfolder(ask=True)
+    assert tab.status_label.text() == "Warning: Choose a function to fit"
+
+def test_edit_with_no_subfolders_leaves_the_function_free(app):
+    """Edit on, no subfolders, no function: not asked, but told how; the
+    function can still be chosen, for ⋯ › New Subfolder…; the rest of ⋯
+    needs a subfolder."""
+    tab = app.fit
+    tab.function_combo.setCurrentIndex(0)  # Choose…
+    tab._confirm = lambda *_a: pytest.fail("asked")
+    tab.review_box.setChecked(True)
+    assert tab.review_box.isChecked() and tab.reviewed() is None
+    assert tab.status_label.text() == ("No Fit subfolders: choose a function, "
+                                       "then ⋯ › New Subfolder…")
     assert tab.function_combo.isEnabled()
+    assert tab.subfolder_menu_button.isEnabled() and tab.new_subfolder_action.isEnabled()
+    for action in (tab.rename_subfolder_action, tab.copy_subfolder_action,
+                   tab.notes_subfolder_action, tab.delete_subfolder_action,
+                   tab.fit2_subfolder_action, tab.browse_subfolder_action):
+        assert not action.isEnabled()
 
 
 def test_auto_advance_after_save(app):
@@ -206,7 +263,7 @@ def test_auto_advance_after_save(app):
     tab.fit_this_trace()
     tab.save_fit_button.click()
     assert tab._trace.name == "RecordA2"  # on to the next, as >
-    assert tab.fit_info_label.text() == "RecordA2: not fitted yet"
+    assert tab.fit_info_label.text() == "RecordA2: not fitted"
     tab.fit_this_trace()
     tab.save_this_fit()  # the last: nowhere to go
     assert tab._trace.name == "RecordA2"
@@ -218,3 +275,103 @@ def test_auto_advance_after_save(app):
     tab.xend_edit.setText("200")
     assert tab.save_this_fit() is None
     assert tab._trace.name == "RecordA0"
+
+
+def _answer(app, asked, new):
+    """The strip's prompts (Rename, Copy, Delete Subfolder): the subfolder
+    they start on, and *new* (its new name; None: cancelled)."""
+    def choose(title, **options):
+        asked.append((title, options["current"]))
+        return (options["current"], new) if new is not False else None
+    app.fit.fit2._folder_actions._choose = choose
+
+
+def test_the_subfolder_menu(app):
+    """Edit's ⋯ (#583): New Subfolder…, and Fit2's subfolder actions, for
+    the subfolder edited."""
+    tab, fit2 = app.fit, app.fit.fit2
+    texts = [a.text() for a in tab.subfolder_menu.actions()]
+    assert texts == ["New Subfolder…", "", "Rename…", "Copy…", "Notes…", "Delete…",
+                     "", "Show in Fit2", "Show in Browser"]
+    _new(app)  # Fit_Exp_Record_A_All_0
+    tab.run_button.click()  # Fit_Exp_Record_A_All_1, now edited
+    combo = tab.review_combo
+    combo.setCurrentIndex(combo.findData("Fit_Exp_Record_A_All_0"))
+    edited = tab.reviewed()
+    for action in (tab.rename_subfolder_action, tab.copy_subfolder_action,
+                   tab.notes_subfolder_action, tab.delete_subfolder_action,
+                   tab.fit2_subfolder_action, tab.browse_subfolder_action):
+        assert action.isEnabled()
+    fit2.refresh(select="Fit_Exp_Record_A_All_1")  # Fit2 on another
+    asked = []
+
+    # Rename…: still edited, by its new name; Fit2 stays on its own
+    _answer(app, asked, "Fit_Control")
+    tab.rename_subfolder_action.trigger()
+    assert asked[-1] == ("Rename Subfolder", "Fit_Exp_Record_A_All_0")
+    assert tab.reviewed() is edited and edited.name == "Fit_Control"
+    assert combo.currentText() == "Fit_Control" and tab.review_box.isChecked()
+    assert fit2.toolfolder().name == "Fit_Exp_Record_A_All_1"
+
+    # Copy…: the original still edited
+    _answer(app, asked, "Fit_Control_copy")
+    tab.copy_subfolder_action.trigger()
+    assert asked[-1] == ("Copy Subfolder", "Fit_Control")
+    assert "Fit_Control_copy" in app.folder.toolfolders
+    assert tab.reviewed() is edited
+    assert fit2.toolfolder().name == "Fit_Exp_Record_A_All_1"
+
+    # Notes…, Show in Browser, Show in Fit2
+    opened = []
+    fit2._open_notes = lambda notes, owner, choices=None: opened.append(choices.current)
+    tab.notes_subfolder_action.trigger()
+    assert opened == ["Fit_Control"]
+    shown = []
+    fit2._folder_actions.browse_requested.connect(shown.append)
+    tab.browse_subfolder_action.trigger()
+    assert shown == [edited]
+    tab.fit2_subfolder_action.trigger()
+    assert fit2.toolfolder() is edited and tab.mode_tabs.currentWidget() is fit2
+    tab.mode_tabs.setCurrentWidget(tab.fit1_page)
+
+    # Delete… cancelled: still edited; deleted: Edit off (the picker, on
+    # the newest again, for Edit)
+    _answer(app, asked, False)
+    tab.delete_subfolder_action.trigger()
+    assert tab.reviewed() is edited
+    _answer(app, asked, None)
+    tab.delete_subfolder_action.trigger()
+    assert asked[-1] == ("Delete Subfolder", "Fit_Control")
+    assert "Fit_Control" not in app.folder.toolfolders
+    assert not tab.review_box.isChecked() and tab.reviewed() is None
+    assert combo.currentText() == "Fit_Control_copy"
+    assert not combo.isEnabled() and not tab.subfolder_menu_button.isEnabled()
+    assert tab.function_combo.isEnabled()
+
+
+def test_a_subfolder_deleted_elsewhere_turns_edit_off(app):
+    """Fit2's Delete… of the subfolder edited: Edit off, not another's fits
+    edited instead (#583)."""
+    tab = app.fit
+    tab.run_button.click()  # Fit_Exp_Record_A_All_0
+    _new(app)  # Fit_Exp_Record_A_All_1, edited
+    fit2 = tab.fit2
+    fit2.refresh(select="Fit_Exp_Record_A_All_1")
+    fit2._folder_actions._choose = lambda title, **options: (options["current"], None)
+    fit2.delete_folder_action.trigger()
+    tab.refresh()
+    assert not tab.review_box.isChecked() and tab.reviewed() is None
+
+
+def test_fit1_and_fit2_subfolder_lists_match_in_width(app):
+    """Fit1's Subfolder list is as wide as Fit2's (#583): an example name's
+    width with none, then the longest name's."""
+    tab = app.fit
+    assert tab.review_combo.width() == tab.fit2.folder_combo.width()
+    _new(app)
+    tab.fit2._folder_actions._choose = (
+        lambda title, **options: (options["current"], "Fit_A_much_longer_name_than_before"))
+    tab.rename_subfolder_action.trigger()
+    assert tab.review_combo.width() == tab.fit2.folder_combo.width()
+    assert tab.review_combo.width() > tab.review_combo.fontMetrics().horizontalAdvance(
+        "Fit_Exp_Record_A_All_0")

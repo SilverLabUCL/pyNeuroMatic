@@ -225,6 +225,20 @@ def show_tool_page(stack: QtWidgets.QStackedWidget, pages: dict, note: QtWidgets
     stack.setCurrentWidget(page)
 
 
+def _any_finite_point(x, y) -> bool:
+    """True if some point (x, y) has both finite; x None: y's index."""
+    try:
+        ys = np.asarray(y, dtype=float)
+        finite = np.isfinite(ys)
+        if x is not None:
+            xs = np.asarray(x, dtype=float)
+            if xs.shape == ys.shape:
+                finite &= np.isfinite(xs)
+    except (TypeError, ValueError):
+        return True  # not numbers: pyqtgraph's to say
+    return bool(finite.any())
+
+
 def _tick_symbol() -> QtGui.QPainterPath:
     """A raster's tick: a vertical line, the symbol's height (#529)."""
     path = QtGui.QPainterPath()
@@ -330,6 +344,9 @@ class ValuesPlot(QtWidgets.QWidget):
             )
         elif style == "waveforms":
             self._plot_waveforms(y, x)
+        elif not _any_finite_point(x, y):
+            pass  # e.g. a new Fit subfolder's FT_ array, all NaN: no points
+            # (pyqtgraph warns "All-NaN slice" sizing them)
         elif style == "raster":
             self.plot_widget.plot(
                 x,

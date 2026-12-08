@@ -299,3 +299,22 @@ def test_mean_at_max_shows_the_points_averaged(qtbot):
     assert app.stats.details.toPlainText().splitlines()[-1].endswith("(x 60 to 120, n = 5)")
     assert re.match(r"RecordA1: bsln mean = -70\.000 \(n = 41\); mean@max = \S+ at 80\.000 \(n = 5\); Δ",
                     _epochs(app)[2])
+
+
+def test_all_nan_values_draw_no_points(qtbot):
+    """All NaN (e.g. a new Fit subfolder's FT_ array, #583): no points, and
+    no pyqtgraph "All-NaN slice" warning; its title and labels still shown."""
+    import warnings
+    from pyneuromatic.gui.context_views import ValuesPlot
+    plot = ValuesPlot()
+    qtbot.addWidget(plot)
+    plot.resize(600, 400)
+    plot.show()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        plot.show_values("FT_A", np.full(3, np.nan), np.arange(3), "epoch", "A", "points")
+        plot.grab()  # painted
+    assert plot.plot_widget.listDataItems() == []
+    assert plot.plot_widget.getPlotItem().titleLabel.text == "FT_A"
+    plot.show_values("FT_A", np.array([1.0, np.nan, 3.0]), np.arange(3), "epoch", "A")
+    assert len(plot.plot_widget.listDataItems()) == 1
