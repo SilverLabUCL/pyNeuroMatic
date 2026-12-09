@@ -479,9 +479,11 @@ def test_average_with_a_stdv_or_sem_band(app):
 
 
 def test_main_range_lines_show_from_the_start(qtbot):
-    """Main is the tool chosen at start: its range lines are on the Plot
-    without choosing another tool and back."""
+    """Main as the tool chosen at start (Settings › General › Start with,
+    #592): its range lines are on the Plot without choosing another tool
+    and back."""
     manager = NMManager(quiet=True)
+    manager.settings.start_tool = "Main"
     folder = manager.folders.new("Demo", select=True)
     folder.new_dataseries("Record", n_channels=1, n_epochs=2, n_points=4)
     window = NMAppWindow(manager)

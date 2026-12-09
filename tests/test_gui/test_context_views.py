@@ -49,6 +49,7 @@ def two_channel_window(qtbot):
     }
     window = NMAppWindow(manager)
     qtbot.addWidget(window)
+    window.tool_rail.select_tool("Main")  # its Main2 tab too
     return window, folder, dataseries
 
 
@@ -110,6 +111,7 @@ def test_data_selection_shows_data_tab(qtbot):
     manager.select_value_set(data)
     window = NMAppWindow(manager)
     qtbot.addWidget(window)
+    window.tool_rail.select_tool("Main")  # its Main2 tab too
 
     table = window.table_panel
     assert _tab_texts(table.view_tabs) == ["Data", "Main2"]

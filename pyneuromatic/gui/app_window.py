@@ -70,6 +70,7 @@ from pyneuromatic.gui.tier_actions import (
 )
 from pyneuromatic.gui.stats_tab import StatsToolTab
 from pyneuromatic.gui.fit_tab import FitToolTab
+from pyneuromatic.gui.home_panel import LOGO_RED, HomePanel, simulated_ampa
 from pyneuromatic.gui.spike_tab import SpikeToolTab
 from pyneuromatic.gui.main_tab import MainToolTab
 from pyneuromatic.gui.tool_tab import ToolTabWidget
@@ -87,6 +88,7 @@ APP_NAME = "pyNeuroMatic"
 # The tool tabs, in the tool rail (None: a placeholder; the Browser is a tab
 # of the right-hand panel, Plot | Table | Browser, #537). The app
 # window registers each the same way: see ToolTabWidget and _register_tool_tab.
+HOME = "Home"  # the rail's first panel, not a tool (#592)
 TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Spike": SpikeToolTab,
              "Fit": FitToolTab}
 
@@ -601,6 +603,10 @@ class PlotPanel(QtWidgets.QWidget):
         self.selection_only_action.toggled.connect(self._update_step_buttons)
         # Rows of the traces in the strip's selection (None: no selection)
         self._scope_rows: list[int] | None = None
+        # Home's simulated AMPA trace (x, g), shown with no data (#592)
+        self._home_trace_on = False
+        self._home_trace: tuple | None = None
+        self.home_curve = None
         self._scope_text = ""
         self.overlay_count.valueChanged.connect(self._render_current_traces)
         self.grid_action.toggled.connect(self._show_grid)
@@ -1110,6 +1116,7 @@ class PlotPanel(QtWidgets.QWidget):
         if not self._trace_entries:
             self.trace_count_label.setText("of 0")
             self.overlay_status_label.setText("")
+            self._draw_home_trace()
             self.range_overlay.set_x(None)
             self.range_overlay.redraw()
             self.level_overlay.set_data(None)
@@ -1390,6 +1397,27 @@ class PlotPanel(QtWidgets.QWidget):
         self.trace_name_label.setText(data.name)
         self._render_current_traces()
 
+    def show_home_trace(self, on: bool) -> None:
+        """Home (#592): with no data, a simulated recording of AMPA
+        conductances in the logo's red, rather than an empty Plot."""
+        if on != self._home_trace_on:
+            self._home_trace_on = on
+            self._render_current_traces()
+
+    def _draw_home_trace(self) -> None:
+        self.home_curve = None
+        if not self._home_trace_on:
+            self.plot_widget.setLabel("bottom", "")
+            self.plot_widget.setLabel("left", "")
+            return
+        if self._home_trace is None:
+            self._home_trace = simulated_ampa()
+        x, g = self._home_trace
+        self.plot_widget.setLabel("bottom", "Time", units="ms")
+        self.plot_widget.setLabel("left", "AMPA conductance (nS)")  # no SI prefix: nS
+        self.home_curve = self.plot_widget.plot(x, g, pen=pg.mkPen(LOGO_RED, width=1.5))
+        self.plot_widget.enableAutoRange()
+
     def set_tool(self, tool) -> None:
         """Show the X ranges (#436), Y levels (#527) and measurements (#463)
         of *tool* (a tool tab), or none."""
@@ -1450,7 +1478,9 @@ class NMAppWindow(QtWidgets.QMainWindow):
         from pyneuromatic.gui.notes_view import NotesEditor
         NotesEditor.settings = self._manager.settings
         self.selection_model = SelectionModel(self._manager, self)
-        self.current_tool_name = next(iter(TOOL_TABS))  # the rail's first
+        # The panel to start on (Settings › General › Start with, #592)
+        start = getattr(self._manager.settings, "start_tool", HOME)
+        self.current_tool_name = start if start == HOME or start in TOOL_TABS else HOME
 
         self.setWindowTitle("pyNeuroMatic")
         # The icon (#545): the window's, and the app's (the Dock, app switcher)
@@ -1562,10 +1592,11 @@ class NMAppWindow(QtWidgets.QMainWindow):
         menu = self.view_menu
         self.tool_view_actions: dict[str, QtGui.QAction] = {}
         tools = QtGui.QActionGroup(self)
-        for number, name in enumerate(self.tool_rail.tool_names(), start=1):
+        # Home ⌘0, the tools ⌘1... as before Home (#592)
+        for number, name in enumerate(self.tool_rail.tool_names()):
             action = menu.addAction(name)
             action.setCheckable(True)
-            action.setShortcut(QtGui.QKeySequence(f"Ctrl+{number}"))  # ⌘1... on macOS
+            action.setShortcut(QtGui.QKeySequence(f"Ctrl+{number}"))  # ⌘0... on macOS
             action.triggered.connect(lambda _checked=False, n=name: self.tool_rail.select_tool(n))
             tools.addAction(action)
             self.tool_view_actions[name] = action
@@ -1671,10 +1702,14 @@ class NMAppWindow(QtWidgets.QMainWindow):
         strip.set_actions_menu("group", self.group_actions.group_menu(strip))
 
     def _build_tool_shell(self) -> None:
-        self.tool_rail = ToolRail(list(TOOL_TABS), self)
+        self.tool_rail = ToolRail([HOME, *TOOL_TABS], self)
         self.tool_rail.tool_selected.connect(self._on_tool_selected)
 
         self.tool_workspace = QtWidgets.QStackedWidget(self)
+        # Home (#592): getting started, Open / Import…; not a tool
+        self.home_panel = HomePanel(self.tool_workspace)
+        self.home_panel.open_requested.connect(self.folder_actions.open_action.trigger)
+        self.tool_workspace.addWidget(self.home_panel)
 
         # name -> tool tab (placeholders aren't tool tabs)
         self.tool_tabs: dict[str, ToolTabWidget] = {}
@@ -1744,9 +1779,13 @@ class NMAppWindow(QtWidgets.QMainWindow):
             self.browser_widget.set_set_actions(self.epoch_set_actions, self.group_actions)
         for name, tab in self.tool_tabs.items():
             self._register_tool_tab(name, tab)
-        # The tool chosen at start (Main): its X ranges on the Plot too, as
-        # when a tool is chosen in the rail (they showed only after one was)
+        # The panel chosen at start (Home, or a tool: its X ranges on the
+        # Plot too, as when a tool is chosen in the rail)
+        self.tool_rail.select_tool(self.current_tool_name, emit=False)
+        self.tool_workspace.setCurrentIndex(
+            self.tool_rail.index_for_name(self.current_tool_name))
         self.plot_widget.set_tool(self.tool_tabs.get(self.current_tool_name))
+        self.plot_widget.show_home_trace(self.current_tool_name == HOME)
         self._update_tool_tabs()
         # Future: Inspector tab reserved for later development.
         self.context_area.setMinimumWidth(280)
@@ -1808,6 +1847,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         self.current_tool_name = tool_name
         # The Plot shows the X ranges and measurements of the tool chosen only
         self.plot_widget.set_tool(self.tool_tabs.get(tool_name))
+        self.plot_widget.show_home_trace(tool_name == HOME)
         idx = self.tool_rail.index_for_name(tool_name)
         self.tool_workspace.setCurrentIndex(idx)
         action = getattr(self, "tool_view_actions", {}).get(tool_name)

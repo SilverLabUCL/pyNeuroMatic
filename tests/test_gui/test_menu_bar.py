@@ -43,14 +43,15 @@ def test_menus(app):
     assert _texts(app.edit_menu) == ["Copy", "Paste"]
     assert app.copy_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy)
     assert app.paste_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Paste)
-    assert _texts(app.view_menu) == ["Main", "Stats", "Spike", "Fit",
-                                     "Plot", "Table", "Browser", "History"]  # #537
+    assert _texts(app.view_menu) == ["Home", "Main", "Stats", "Spike", "Fit",
+                                     "Plot", "Table", "Browser", "History"]  # #537, #592
     assert app.tool_view_actions["Stats"].shortcut() == QtGui.QKeySequence("Ctrl+2")
+    assert app.tool_view_actions["Home"].shortcut() == QtGui.QKeySequence("Ctrl+0")
 
 
 def test_view_switches_the_tool_as_the_rail_does(app):
     actions = app.tool_view_actions
-    assert actions["Main"].isChecked()  # the rail's first
+    assert actions["Home"].isChecked()  # the rail's first (#592)
     actions["Stats"].trigger()
     assert app.current_tool_name == "Stats" and app.tool_rail.current_tool_name == "Stats"
     assert app.tool_workspace.currentWidget() is app.tool_tabs["Stats"]

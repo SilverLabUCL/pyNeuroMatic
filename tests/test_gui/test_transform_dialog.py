@@ -37,6 +37,7 @@ def app(qtbot):
     window = NMAppWindow(manager)
     qtbot.addWidget(window)
     window.series = series
+    window.tool_rail.select_tool("Main")  # its Main2 tab too (Home has none, #592)
     return window
 
 

@@ -35,6 +35,8 @@ TRACE_LINES = ("solid", "dash", "dot", "dash-dot", "none")
 TRACE_SYMBOLS = ("none", "circle", "square", "triangle", "diamond", "plus", "cross", "star")
 # While a tool runs, show each epoch: no/off, yes+wait, or yes+ask (#468)
 RUN_DISPLAYS = ("off", "each", "ask")
+# The panel pyNM opens on (#592): Home, or a tool
+START_TOOLS = ("Home", "Main", "Stats", "Spike", "Fit")
 
 
 class NMSettings(NMToolConfig):
@@ -50,6 +52,8 @@ class NMSettings(NMToolConfig):
     Parameters:
         table_nan: How tables show NaN values: ``"NaN"``, ``"NaN (grey)"``
             (shown in light grey) or ``"blank"`` (an empty cell).
+        start_tool: The panel pyNM opens on: ``"Home"`` (the default;
+            getting started, #592) or a tool (see ``START_TOOLS``).
         confirm_quit: Ask before quitting when the session has data or
             history to lose.
         ask_import_options: Before importing a file, ask what to import
@@ -83,6 +87,7 @@ class NMSettings(NMToolConfig):
     _schema = {
         "table_nan": {"type": str, "default": TABLE_NAN_TEXT,
                       "choices": [TABLE_NAN_TEXT, TABLE_NAN_GREY, TABLE_NAN_BLANK]},
+        "start_tool": {"type": str, "default": "Home", "choices": list(START_TOOLS)},
         "confirm_quit": {"type": bool, "default": True},
         "ask_import_options": {"type": bool, "default": True},
         "lock_imported": {"type": bool, "default": True},  # #549

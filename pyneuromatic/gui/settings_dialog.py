@@ -17,6 +17,7 @@ from pyneuromatic.core.nm_settings import (
     TRACE_LINES,
     TRACE_SYMBOLS,
     RUN_DISPLAYS,
+    START_TOOLS,
 )
 
 LINE_LABELS = {"solid": "Solid", "dash": "Dashed", "dot": "Dotted",
@@ -80,6 +81,21 @@ class SettingsDialog(QtWidgets.QDialog):
         table_layout.addWidget(tables)
         table_layout.addStretch(1)
 
+        # The panel pyNM opens on (#592)
+        start_row = QtWidgets.QHBoxLayout()
+        start_row.addWidget(QtWidgets.QLabel("Start with", general))
+        self.start_tool_combo = QtWidgets.QComboBox(general)
+        for name in START_TOOLS:
+            self.start_tool_combo.addItem(name, name)
+        self.start_tool_combo.setCurrentIndex(
+            max(self.start_tool_combo.findData(settings.start_tool), 0))
+        self.start_tool_combo.setToolTip(
+            "The panel pyNeuroMatic opens on: Home (getting started), or a tool")
+        self.start_tool_combo.currentIndexChanged.connect(
+            lambda _index: self._set("start_tool", self.start_tool_combo.currentData()))
+        start_row.addWidget(self.start_tool_combo)
+        start_row.addStretch(1)
+        general_layout.addLayout(start_row)
         self.confirm_quit_checkbox = QtWidgets.QCheckBox("Ask before quitting", general)
         self.confirm_quit_checkbox.setToolTip(
             "When quitting with data or history, ask first (and offer to export "

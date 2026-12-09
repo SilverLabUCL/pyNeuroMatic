@@ -61,7 +61,7 @@ def window(qtbot, monkeypatch):
 
 
 def test_every_tool_tab_is_registered_from_the_list(window):
-    assert window.tool_names == ["Main", "Stats", "Spike", "Fit"]
+    assert window.tool_names == ["Home", "Main", "Stats", "Spike", "Fit"]  # Home: not a tool
     assert list(window.tool_tabs) == ["Main", "Stats", "Spike", "Fit"]
     for name, tab in window.tool_tabs.items():
         assert window.tool_workspace.indexOf(tab) == window.tool_rail.index_for_name(name)

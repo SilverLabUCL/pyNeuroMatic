@@ -627,7 +627,7 @@ class FitToolTab(SelectionRunTab):
             self.show_warning("Choose a function to fit")
             return None
         if data is None or data.nparray is None:
-            self.show_warning("No trace shown to fit")
+            self.show_warning("No trace to fit")
             return None
         if not self._save_controls():
             return None
