@@ -112,6 +112,8 @@ def test_plot_channel_tab_is_the_strip_channel(qtbot, nm):
     def tabs():
         return [plot.view_tabs.tabText(i) for i in range(plot.view_tabs.count())]
 
+    assert tabs() == ["A"]  # Home (#592): no results tab
+    win.tool_rail.select_tool("Main")
     assert tabs() == ["A", "Main2"]  # Main: its Main2 tab, no Stats2 tab (#523, #550)
     assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "A"
     assert plot.current_trace is dataseries.get_data(channel="A", epoch="E0")
@@ -185,7 +187,8 @@ def test_app_window_builds_shell(qtbot, nm):
     assert win.context_panel.currentWidget() is win.plot_widget
     assert win.plot_widget.view_tabs is win.table_panel.view_tabs is win.view_tabs
     assert isinstance(win.browser_widget, FolderBrowserWidget)
-    assert win.tool_rail.tool_names() == ["Main", "Stats", "Spike", "Fit"]
+    assert win.tool_rail.tool_names() == ["Home", "Main", "Stats", "Spike", "Fit"]  # #592
+    assert win.tool_workspace.currentWidget() is win.home_panel  # Start with: Home
     win.show()
     qtbot.waitUntil(lambda: win.workspace_splitter.width() > 0)
     workspace_width, plot_width = win.workspace_splitter.sizes()[1:]
