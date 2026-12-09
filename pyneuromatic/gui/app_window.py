@@ -1111,6 +1111,7 @@ class PlotPanel(QtWidgets.QWidget):
         if self.plot_widget is None:
             return
         self.plot_widget.clear()
+        self.home_curve = None  # cleared too; drawn again with no data (#592)
         self.rendered_trace_count = 0
         self._drawn_curves = []  # (curve, is current)
 
@@ -1515,6 +1516,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(self.folder_actions.open_action)
+        file_menu.addAction(self.folder_actions.demo_action)  # #598
         file_menu.addAction(self.folder_actions.save_action)
         file_menu.addSeparator()
         # About pyNeuroMatic (Qt moves it to the pyNeuroMatic menu on macOS)
@@ -1711,6 +1713,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         # Home (#592): getting started, Open / Import…; not a tool
         self.home_panel = HomePanel(self.tool_workspace)
         self.home_panel.open_requested.connect(self.folder_actions.open_action.trigger)
+        self.home_panel.demo_requested.connect(self.folder_actions.demo_action.trigger)
         self.tool_workspace.addWidget(self.home_panel)
 
         # name -> tool tab (placeholders aren't tool tabs)

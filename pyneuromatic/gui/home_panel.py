@@ -2,21 +2,20 @@
 
 The pyNeuroMatic logo (icons/logo.png), its version, how to get started (tied to the
 window's layout: the File menu, the selection strip, the Plot's < >, the
-tool rail), and buttons to open data and to visit the project's page. Not a
-tool: no Run, Progress or results tab; the Plot, Table and Browser on the
-right are as they are, so data opened from here shows there straight away.
+tool rail), and buttons to open data or the demo data (#598) and to visit
+the project's page. Not a tool: no Run, Progress or results tab; the Plot,
+Table and Browser on the right are as they are, so data opened from here
+shows there straight away.
 With no data, the Plot shows a simulated recording of AMPA conductances
-(:func:`simulated_ampa`), in the logo's red.
+(:func:`~pyneuromatic.tools.nm_demo.simulated_ampa`), in the logo's red.
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
-import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from pyneuromatic.tools.nm_pulse_func import NMPulseFuncSynExp
+from pyneuromatic.tools.nm_demo import simulated_ampa  # Home's Plot (and the Demo's)
 
 ICONS = Path(__file__).resolve().parent / "icons"
 GITHUB_URL = "https://github.com/SilverLabUCL/pyNeuroMatic"
@@ -24,7 +23,9 @@ GITHUB_URL = "https://github.com/SilverLabUCL/pyNeuroMatic"
 GETTING_STARTED = (
     "<ol style='margin-left: 0px; -qt-list-indent: 1;'>"
     "<li><b>Open data</b>: File › Open / Import… (ABF, AxoGraph, Igor pxp), "
-    "or the button below. Each file becomes a folder in local memory.</li>"
+    "or the button below. Each file becomes a folder in local memory. "
+    "No data yet? <b>Open Demo Data</b> makes a folder of simulated "
+    "recordings to try the tools on.</li>"
     "<li><b>Choose what to analyse</b> in the strip above: Folder, Data "
     "Series, Channel, Epoch Set.</li>"
     "<li><b>Step through traces</b> with &lt; &gt; above the Plot.</li>"
@@ -43,46 +44,16 @@ GETTING_STARTED = (
 LOGO_RED = "#CB0000"  # the logo's trace (R 203, G 0, B 0)
 
 
-def simulated_ampa(
-    seed: int | None = 7,
-    duration: float = 200.0,
-    xdelta: float = 0.05,
-    rate: float = 60.0,
-    noise: float = 0.015,
-) -> tuple[np.ndarray, np.ndarray]:
-    """A simulated recording of AMPA conductances, for Home's Plot.
-
-    Events at random (Poisson, *rate* Hz) onsets over *duration* ms, each an
-    AMPA waveform (:class:`NMPulseFuncSynExp`: fast rise, ~1.5 ms decay)
-    with a random peak (lognormal, about 0.5 nS), on Gaussian noise of
-    stdv *noise* nS, smoothed a little as a recording's filter would.
-    Returns ``(x, g)``: time (ms) and conductance (nS) of
-    :class:`NMConductanceAMPA` (whose g(t) is given, as here).
-    """
-    rng = np.random.default_rng(seed)
-    n_points = int(round(duration / xdelta))
-    x = np.arange(n_points) * xdelta
-    g = np.zeros(n_points)
-    ampa = NMPulseFuncSynExp(tau_rise=0.2, tau_decay=1.5, power=2.0)
-    n_events = rng.poisson(rate * duration / 1000.0)
-    onsets = np.sort(rng.uniform(5.0, duration - 10.0, n_events))
-    for onset in onsets:
-        peak = rng.lognormal(mean=np.log(0.5), sigma=0.35)
-        g += ampa.waveform(n_points, 0.0, xdelta, amp=peak, onset=onset,
-                           duration=math.inf)
-    white = rng.normal(0.0, 1.0, n_points + 20)
-    kernel = np.exp(-np.arange(20) / 4.0)  # smoothed (0.2 ms), still stdv *noise*
-    smooth = np.convolve(white, kernel / np.sqrt(np.sum(kernel ** 2)), "valid")
-    return x, g + noise * smooth[:n_points]
-
-
 class HomePanel(QtWidgets.QWidget):
-    """Home: the logo, version, getting started, Open / Import… and GitHub."""
+    """Home: the logo, version, getting started, Open / Import…, Open Demo
+    Data and GitHub."""
 
     LOGO_HEIGHT = 100  # pixels (the logo is about 3 times as wide)
 
     # Open / Import…: the File menu's (the app connects it)
     open_requested = QtCore.pyqtSignal()
+    # Open Demo Data: the File menu's (the app connects it, #598)
+    demo_requested = QtCore.pyqtSignal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -120,6 +91,12 @@ class HomePanel(QtWidgets.QWidget):
             "Open / Import…)")
         self.open_button.clicked.connect(lambda _checked=False: self.open_requested.emit())
         buttons.addWidget(self.open_button)
+        self.demo_button = QtWidgets.QPushButton("Open Demo Data", self)
+        self.demo_button.setToolTip(
+            "A folder of simulated recordings to try the tools on: an "
+            "integrate-and-fire cell (channel A) driven by AMPA conductances (channel B)")
+        self.demo_button.clicked.connect(lambda _checked=False: self.demo_requested.emit())
+        buttons.addWidget(self.demo_button)
         self.github_button = QtWidgets.QPushButton("GitHub", self)
         self.github_button.setToolTip(f"The project's page, in your browser: {GITHUB_URL}")
         self.github_button.clicked.connect(lambda _checked=False: self.open_github())

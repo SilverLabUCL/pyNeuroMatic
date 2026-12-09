@@ -2210,6 +2210,57 @@ class NMFolderContainer(NMObjectContainer):
                     path=folder.history_path)  # names the file (#543)
         return folder
 
+    @nmch.records_command
+    def new_demo(
+        self,
+        name: str | None = None,
+        n_epochs: int = 10,
+        seed: int = 0,
+    ) -> NMFolder:
+        """A new folder of demo data to try pyNeuroMatic on (#598), as one
+        command, e.g. ``nm.folders.new_demo()``.
+
+        Data series Record: channel A, the membrane potential (mV) of an
+        integrate-and-fire granule cell, with recording noise and spikes;
+        channel B, the simulated AMPA conductances (nS) that drive it. The input rate
+        rises across the epochs (100 to 250 Hz). See
+        :mod:`pyneuromatic.tools.nm_demo`.
+
+        Args:
+            name: The new folder's name; default "Demo" (made unique, e.g.
+                "Demo_1").
+            n_epochs: Epochs to make (200 ms each).
+            seed: Random seed: the same seed makes the same data.
+
+        Returns:
+            The new folder.
+        """
+        if isinstance(n_epochs, bool) or not isinstance(n_epochs, int) or n_epochs < 1:
+            raise ValueError("n_epochs must be an int >= 1, got %r" % (n_epochs,))
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError("seed must be an int >= 0, got %r" % (seed,))
+        folder = self.new(unique_name(self, "Demo") if name is None else name)
+        if folder is None:
+            raise ValueError("cannot make folder %r" % name)
+        self._fill_demo(folder, n_epochs, seed)
+        nmch.add_nm_command("%s.new_demo(%s)" % (
+            self._nm_cmd_path,
+            nmu.kwargs_repr(self.new_demo, {"name": name, "n_epochs": n_epochs,
+                                            "seed": seed}).lstrip(", ")))
+        epochs = "E0" if n_epochs == 1 else "E0..E%d" % (n_epochs - 1)
+        nmh.history("simulated data series Record, channels A, B; epochs %s" % epochs,
+                    path=folder.history_path)
+        return folder
+
+    @staticmethod
+    @nmch.records_command
+    def _fill_demo(folder: NMFolder, n_epochs: int, seed: int) -> None:
+        """Make the demo data one level inside new_demo, so all it writes
+        are inner calls (as _read_file for import_file)."""
+        from pyneuromatic.tools.nm_demo import fill_demo_folder
+
+        fill_demo_folder(folder, n_epochs=n_epochs, seed=seed)
+
     @staticmethod
     @nmch.records_command
     def _read_file(read, file, folder: NMFolder, options: dict) -> None:
