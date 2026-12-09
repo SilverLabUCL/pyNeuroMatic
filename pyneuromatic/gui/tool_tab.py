@@ -522,6 +522,15 @@ class ToolTabWidget(QtWidgets.QWidget):
         "channel", or None to leave the view as it is (#523)."""
         return None
 
+    def show_panel_for_view(self, kind: str) -> None:
+        """The other way round from :meth:`preferred_view` (#600): the
+        Plot or Table's channel tab (or Data) clicked chooses tool 1's panel
+        (e.g. Stats1); the tool's results tab, tool 2's (Stats2)."""
+        tabs = getattr(self, "mode_tabs", None)
+        if tabs is None or tabs.count() < 2:
+            return  # no tool 1 and 2 (e.g. a placeholder)
+        tabs.setCurrentIndex(1 if kind == "tool" else 0)
+
     def config_options(self) -> list[tuple[str, str, bool, str]]:
         """(key, label, value, tip) of each option in Settings; none: no page."""
         return []
