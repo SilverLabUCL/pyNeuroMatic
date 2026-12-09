@@ -1163,6 +1163,10 @@ class FolderActions(TierActions):
                                  "Create an empty folder")
         self.open_action = action("Open / Import…", self.open_files, Key.Open,
                                   "Import ABF, AxoGraph or Igor files, one folder per file")
+        self.demo_action = action("Open Demo Data", self.open_demo,
+                                  tip="A folder of simulated recordings to try the tools "
+                                  "on: an integrate-and-fire cell (A) driven by "
+                                  "AMPA conductances (B)")
         self.save_action = action("Save…", self.save_folder, Key.Save,
                                   "Save the folder")
         self.duplicate_action = action("Copy…", self.duplicate_folder,
@@ -1191,6 +1195,7 @@ class FolderActions(TierActions):
         menu = QtWidgets.QMenu("Folder", parent)
         menu.addAction(self.new_action)
         menu.addAction(self.open_action)
+        menu.addAction(self.demo_action)
         menu.addSeparator()
         menu.addAction(self.rename_action)
         menu.addAction(self.duplicate_action)
@@ -1357,21 +1362,29 @@ class FolderActions(TierActions):
             except Exception as error:  # reader errors vary by format
                 problems.append(f"{path.name}: could not read ({error})")
         if imported is not None:
-            # The import's data series, if it made one (Data Series); else its
-            # data arrays (Data)
-            series = imported.dataseries.selected_value
-            if series is None and len(imported.dataseries):
-                series = next(iter(imported.dataseries.values()))
-            if series is not None:
-                self._select(folder=imported, dataseries=series, source="dataseries")
-            else:
-                self._select(folder=imported, source="data")
-            self._changed()
-            # Plotted; the Browser at it, opened: its Info lists the
-            # imported metadata (#537)
-            self.folder_opened.emit(imported)
+            self._show_opened(imported)
         if problems:
             self._show_message("Open / Import", "\n".join(problems), warning=True)
+
+    def open_demo(self) -> None:
+        """A new folder of demo data (#598), one command, shown as an
+        opened file is: Demo › Record, channels A and B."""
+        self._show_opened(self._folders.new_demo())
+
+    def _show_opened(self, folder) -> None:
+        """Choose and show *folder*, just opened or imported: its data
+        series, if it has one (Data Series), else its data arrays (Data)."""
+        series = folder.dataseries.selected_value
+        if series is None and len(folder.dataseries):
+            series = next(iter(folder.dataseries.values()))
+        if series is not None:
+            self._select(folder=folder, dataseries=series, source="dataseries")
+        else:
+            self._select(folder=folder, source="data")
+        self._changed()
+        # Plotted; the Browser at it, opened: its Info lists the imported
+        # metadata (#537)
+        self.folder_opened.emit(folder)
 
     def save_folder(self) -> None:
         self._show_message("Save", "Save is under construction.")

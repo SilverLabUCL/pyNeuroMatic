@@ -122,3 +122,24 @@ def test_start_with_in_settings(qtbot):
     assert manager.settings.start_tool == "Fit"
     with pytest.raises(ValueError):
         manager.settings.start_tool = "Nowhere"
+
+
+def test_open_demo_data(app):
+    """Open Demo Data (#598): a folder Demo of simulated recordings, chosen
+    and plotted as an opened file is; Home's own trace gives way to it."""
+    app.home_panel.demo_button.click()
+    folder = app._manager.folders["Demo"]
+    assert app.selection_model.selection["folder"] is folder
+    assert app.selection_model.selection["dataseries"] is folder.dataseries["Record"]
+    plot = app.plot_widget
+    assert plot.home_curve is None and plot.rendered_trace_count == 1
+    assert plot.shown_trace.name == "RecordA0"  # channel A: the cell's spikes
+    assert plot.shown_trace.yscale.units == "mV"
+    commands = [e["command"] for e in app._manager.command_history.buffer]
+    assert "nm.folders.new_demo()" in commands
+    # Again, from File: another folder
+    file_menu = next(a.menu() for a in app.menuBar().actions() if a.text() == "File")
+    item = next(a for a in file_menu.actions() if a.text() == "Open Demo Data")
+    item.trigger()
+    assert "Demo_1" in app._manager.folders
+    assert app.selection_model.selection["folder"] is app._manager.folders["Demo_1"]
