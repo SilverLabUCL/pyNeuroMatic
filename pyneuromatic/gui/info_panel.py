@@ -25,6 +25,7 @@ from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_math import array_stats
 from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+from pyneuromatic.gui import tooltips
 from pyneuromatic.gui.notes_view import NotesEditor, notes_owner
 from pyneuromatic.gui.transform_dialog import MARK_COLOR, MENU_TEXT, step_text
 from pyneuromatic.core.nm_group import group_name
@@ -116,6 +117,7 @@ class _ElidedLabel(QtWidgets.QLabel):
         super().__init__(text, parent)
         self.full_text = text
         self.setToolTip(text)
+        tooltips.always_show(self)  # the whole of it, with tips off too (#594)
 
     def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt)
         hint = super().minimumSizeHint()
@@ -346,7 +348,7 @@ class InfoPanel(QtWidgets.QScrollArea):
         return labels
 
     def _add_row(self, label: str, value: str, color: str | None = None,
-                 tip: str = "", elide: bool = False) -> None:
+                 tip: str = "", elide: bool = False, always_tip: bool = False) -> None:
         if elide:  # one line, shortened to fit (e.g. a path)
             field = _ElidedLabel(value, self._body)
             field.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -354,6 +356,8 @@ class InfoPanel(QtWidgets.QScrollArea):
             return
         field = QtWidgets.QLabel(value, self._body)
         field.setToolTip(tip)
+        if always_tip:  # shown nowhere else: with tips off too (#594)
+            tooltips.always_show(field)
         if color is not None:  # e.g. red: a locked data series
             field.setStyleSheet(f"color: {color};")
         # Only long values (e.g. lists of names) wrap: a wrapped label in a
@@ -442,7 +446,8 @@ class InfoPanel(QtWidgets.QScrollArea):
                 parts.append(f"channel {source['channel']}")
             if source.get("epoch") is not None:
                 parts.append(f"epoch {source['epoch']}")
-            self._add_row("Source", ", ".join(parts), tip=str(source.get("path") or ""))
+            self._add_row("Source", ", ".join(parts), tip=str(source.get("path") or ""),
+                          always_tip=True)  # its whole path
         locked = self._locked_series(data)
         if locked is not None:
             self._add_row("Locked", f"Yes, with data series '{locked.name}'", LOCKED_COLOR)

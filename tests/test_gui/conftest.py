@@ -50,6 +50,15 @@ def _close_app_windows(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_tooltips():
+    """Each test starts with hover tips shown (Settings › General, #594)."""
+    from pyneuromatic.gui import tooltips
+
+    yield
+    tooltips.set_shown(True)
+
+
+@pytest.fixture(autouse=True)
 def _reset_table_nan():
     """Each test starts with tables showing NaN as "NaN"."""
     from pyneuromatic.gui import table_format

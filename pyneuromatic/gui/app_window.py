@@ -40,7 +40,7 @@ from pyneuromatic.gui.context_views import (
     no_view_label as _no_view_label,
     show_tool_page as _show_tool_page,
 )
-from pyneuromatic.gui import table_format
+from pyneuromatic.gui import table_format, tooltips
 from pyneuromatic.gui.folder_browser import FolderBrowserWidget
 from pyneuromatic.gui.history_panel import HistoryPanel
 from pyneuromatic.gui.plot_marks import MarkOverlay
@@ -479,6 +479,7 @@ class PlotPanel(QtWidgets.QWidget):
         navigator_layout.addWidget(self.selection_scope_label)
         # e.g. "Showing 3 of 8 traces" while traces are overlaid
         self.overlay_status_label = QtWidgets.QLabel("", self)
+        tooltips.always_show(self.overlay_status_label)  # why not applied (#594)
         navigator_layout.addSpacing(8)
         navigator_layout.addWidget(self.overlay_status_label)
         navigator_layout.addStretch(1)  # the spare room: at the end (#567)
@@ -1474,6 +1475,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         self._manager = manager or NMManager(quiet=True)
         # Tables show NaN as the general settings say
         table_format.set_nan_mode(self._manager.settings.table_nan)
+        tooltips.set_shown(self._manager.settings.show_tooltips)  # #594
         # Notes as commands, or messages, as the settings say (#510)
         from pyneuromatic.gui.notes_view import NotesEditor
         NotesEditor.settings = self._manager.settings
@@ -2045,6 +2047,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
     def _apply_settings(self) -> None:
         """Show the general settings, e.g. redraw tables after the NaN one."""
         table_format.set_nan_mode(self._manager.settings.table_nan)
+        tooltips.set_shown(self._manager.settings.show_tooltips)  # #594
         self.plot_widget.set_trace_style(self._manager.settings)
         self.table_panel.channel_table.model.refresh()
         for tab in self.tool_tabs.values():
