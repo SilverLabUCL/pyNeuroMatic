@@ -54,6 +54,8 @@ class NMSettings(NMToolConfig):
             (shown in light grey) or ``"blank"`` (an empty cell).
         start_tool: The panel pyNM opens on: ``"Home"`` (the default;
             getting started, #592) or a tool (see ``START_TOOLS``).
+        show_tooltips: Show hover tips (#594); off, only those holding
+            information shown nowhere else (e.g. a value shortened to fit).
         confirm_quit: Ask before quitting when the session has data or
             history to lose.
         ask_import_options: Before importing a file, ask what to import
@@ -88,6 +90,7 @@ class NMSettings(NMToolConfig):
         "table_nan": {"type": str, "default": TABLE_NAN_TEXT,
                       "choices": [TABLE_NAN_TEXT, TABLE_NAN_GREY, TABLE_NAN_BLANK]},
         "start_tool": {"type": str, "default": "Home", "choices": list(START_TOOLS)},
+        "show_tooltips": {"type": bool, "default": True},  # #594
         "confirm_quit": {"type": bool, "default": True},
         "ask_import_options": {"type": bool, "default": True},
         "lock_imported": {"type": bool, "default": True},  # #549

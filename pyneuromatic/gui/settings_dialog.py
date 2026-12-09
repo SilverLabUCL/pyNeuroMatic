@@ -96,6 +96,14 @@ class SettingsDialog(QtWidgets.QDialog):
         start_row.addWidget(self.start_tool_combo)
         start_row.addStretch(1)
         general_layout.addLayout(start_row)
+        self.tooltips_checkbox = QtWidgets.QCheckBox("Show tooltips", general)  # #594
+        self.tooltips_checkbox.setToolTip(
+            "Hover tips like this one. Off: only tips holding what isn't shown "
+            "elsewhere (e.g. the whole of a value shortened to fit)")
+        self.tooltips_checkbox.setChecked(settings.show_tooltips)
+        self.tooltips_checkbox.toggled.connect(
+            lambda checked: self._set("show_tooltips", checked))
+        general_layout.addWidget(self.tooltips_checkbox)
         self.confirm_quit_checkbox = QtWidgets.QCheckBox("Ask before quitting", general)
         self.confirm_quit_checkbox.setToolTip(
             "When quitting with data or history, ask first (and offer to export "
