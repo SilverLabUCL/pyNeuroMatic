@@ -289,6 +289,8 @@ def test_several_arrays_keep_the_quick_submenus(app, monkeypatch):
 
 def test_series_items_use_the_prefix_prompts(app, monkeypatch):
     stim = app.folder.new_dataseries("Stim", n_channels=1, n_epochs=1, n_points=4)
+    # Added behind the Browser's back (the app's actions refresh it, #593)
+    app.browser_widget.refresh()
     app.selection_model.update(dataseries=app.series)  # the strip shows another series
     asked = []
     monkeypatch.setattr(app.series_actions, "_choose",

@@ -391,6 +391,8 @@ def test_tool_folder_shows_its_notes(app):
     toolfolder = app.folder.toolfolders.new("Stats_0")
     toolfolder.notes.add("channel transform: Invert()")
     browser = app.browser_widget
+    # Added behind the Browser's back (the app's actions refresh it, #593)
+    browser.refresh()
     browser.show_object(toolfolder)
     panel = browser.info_panel
     assert panel.notes_table.isVisibleTo(panel)
@@ -435,6 +437,8 @@ def test_plot_says_why_there_is_no_plot(app):
     folder.data.new("Names", nparray=np.array(["a", "b"], dtype=object))
     folder.data.new("Gaps", nparray=np.array([np.nan, np.nan]))
     browser = app.browser_widget
+    # Added behind the Browser's back (the app's actions refresh it, #593)
+    browser.refresh()
     panel = browser.info_panel
     browser.show_object(folder.data["Single"])
     panel.plot_button.click()
@@ -485,7 +489,7 @@ def test_copy_copies_the_rows_shown(app):
     assert not panel.copy_button.isVisibleTo(panel)
 
 
-def test_edit_copy_copies_a_value_highlighted(app, qtbot):
+def test_edit_copy_copies_a_value_highlighted(app, monkeypatch):
     """A value highlighted in Details is copied by Edit › Copy (Cmd+C)."""
     from PyQt6 import QtWidgets
     browser = app.browser_widget
@@ -495,8 +499,9 @@ def test_edit_copy_copies_a_value_highlighted(app, qtbot):
     panel = browser.info_panel
     field = next(w for w in panel.findChildren(QtWidgets.QLabel)
                  if w.text() == "Time" and w.isVisibleTo(panel))  # X Label
-    field.setFocus()
-    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is field)
+    # The field has the focus. Real focus needs pyNM to be the app in front,
+    # which on macOS it isn't while another app is in use (#593)
+    monkeypatch.setattr(QtWidgets.QApplication, "focusWidget", staticmethod(lambda: field))
     field.setSelection(0, 2)
     app._update_edit_actions()
     assert app.copy_action.isEnabled()
