@@ -1973,6 +1973,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.context_panel, stretch=1)
         self.context_panel.currentChanged.connect(self._update_panel_tabs)
         self.view_tabs.view_changed.connect(self._update_panel_tabs)
+        self.view_tabs.view_clicked.connect(self._on_view_tab_clicked)  # #600
         self.selection_model.selection_changed.connect(self._update_panel_tabs)
         self._update_panel_tabs()
 
@@ -2248,6 +2249,15 @@ class NMAppWindow(QtWidgets.QMainWindow):
         self.plot_widget.set_tools(tools)
         self.table_panel.set_tools(tools)
         self._update_panel_tabs()
+
+    def _on_view_tab_clicked(self, kind: str, name: str) -> None:
+        """A channel or results tab clicked above the Plot or Table: the
+        current tool's panel follows (#600), as the view follows its panel
+        (#523). Tabs the app chooses itself (e.g. after a run) don't."""
+        tab = self.tool_tabs.get(getattr(self, "current_tool_name", None))
+        if tab is None or (kind == "tool" and name != self.current_tool_name):
+            return  # Home; or another tool's tab (not listed now)
+        tab.show_panel_for_view(kind)
 
     def _show_tool_view(self, name: str, view: str) -> None:
         """Show tool *name*'s "plot" or "table" view; or with "tool" its tab

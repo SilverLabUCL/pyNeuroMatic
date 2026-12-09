@@ -74,6 +74,9 @@ class ChannelToolBar(QtWidgets.QTabBar):
     """
 
     view_changed = QtCore.pyqtSignal(str, str)  # kind, name
+    # A tab clicked (not one the app chose), even the current one: the
+    # tool's panel follows (#600)
+    view_clicked = QtCore.pyqtSignal(str, str)  # kind, name
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -89,6 +92,7 @@ class ChannelToolBar(QtWidgets.QTabBar):
         # always listed, #523): a channel is selected once there is one
         self._tool_by_default = False
         self.currentChanged.connect(self._on_current_changed)
+        self.tabBarClicked.connect(self._on_clicked)
         self.hide()
 
     def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 (Qt)
@@ -199,6 +203,11 @@ class ChannelToolBar(QtWidgets.QTabBar):
             if self.tabData(index) == view:
                 return index
         return -1
+
+    def _on_clicked(self, index: int) -> None:
+        if index >= 0:  # not the bar's empty space
+            kind, name = self.tabData(index)
+            self.view_clicked.emit(kind, name)
 
     def _on_current_changed(self, index: int) -> None:
         self._tool_by_default = False  # chosen (a click, select_tool): kept
