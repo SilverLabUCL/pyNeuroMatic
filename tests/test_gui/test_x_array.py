@@ -184,6 +184,8 @@ def test_browser_edit_scales_for_a_series(app, monkeypatch):
     other = app.folder.new_dataseries("Other", n_channels=1, n_epochs=1, n_points=4)
     seen = _ask(app, monkeypatch, app.series_actions, {"xunits": "s"})
     browser = app.browser_widget
+    # Added behind the Browser's back (the app's actions refresh it, #593)
+    browser.refresh()
     browser.show_object(other)  # not the strip's series
     panel = browser.info_panel
     assert panel.edit_scales_button.isVisibleTo(panel)
@@ -267,5 +269,7 @@ def test_browser_info_for_a_plain_array_with_an_x_array(app):
     single = app.folder.data.new("Single", nparray=np.zeros(4))
     single.set_xarray_from(app.folder.data["Times"])
     browser = app.browser_widget
+    # Added behind the Browser's back (the app's actions refresh it, #593)
+    browser.refresh()
     browser.show_data_of(app.folder, select="Single")
     assert browser.info_panel.row_text("X Array") == "Times"
