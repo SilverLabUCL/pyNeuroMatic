@@ -640,6 +640,7 @@ class PlotPanel(QtWidgets.QWidget):
             self.plot_widget.getPlotItem().setContentsMargins(0, 22, 4, 0)
             trace_layout.addWidget(self.plot_widget, stretch=3)
             self._build_plot_right_click()
+            self._build_tool_edit_hooks()
             self.graph_button = QtWidgets.QToolButton(self.plot_widget)
             self.graph_button.setText("⋯")
             self.graph_button.setToolTip("Graph functions")
@@ -1174,6 +1175,9 @@ class PlotPanel(QtWidgets.QWidget):
             curve = self.plot_widget.plot(x_values, data.nparray, **style)
             curve.setDownsampling(auto=True, method="peak")
             curve.setCurveClickable(True, width=8)  # right-click: its style
+            # A left click on it, as on the plot: what the tool selected,
+            # deselected (e.g. Spike1's spikes, #602)
+            curve.sigClicked.connect(lambda *_args: self.clear_selection())
             self._drawn_curves.append((curve, is_current))
             curve.setClipToView(True)
             self.rendered_trace_count += 1
@@ -1272,7 +1276,129 @@ class PlotPanel(QtWidgets.QWidget):
     def _on_right_click(self, event) -> None:
         on_trace = self.trace_at(event.scenePos())
         menu = self.graph_menu if on_trace is None else self.trace_menu(current=on_trace)
+        actions = self._tool_menu_actions(event.scenePos())
+        if actions:  # the tool's first (e.g. Spike1's Delete Spike, #602)
+            combined = QtWidgets.QMenu(self)
+            for action in actions:
+                combined.addAction(action)
+            combined.addSeparator()
+            for action in menu.actions():
+                combined.addAction(action)
+            self._tool_menu = combined  # kept while it shows
+            menu = combined
         self._popup(menu, event.screenPos().toPoint())
+
+    # --- a tool's editing on the Plot (#602) ---------------------------------
+
+    _tool_source = None
+    _box_item = None
+
+    def _build_tool_edit_hooks(self) -> None:
+        """The tool chosen can take a box dragged over the trace
+        (``box_select_enabled()``, ``select_box(...)``), add items to the
+        right-click menu (``plot_menu_actions(x, y, px, py)``) and take the
+        Delete key (``delete_selected()``), e.g. Spike1's Edit mode."""
+        view_box = self.plot_widget.getPlotItem().getViewBox()
+        drag = view_box.mouseDragEvent
+        view_box.mouseDragEvent = lambda event, axis=None: self._on_view_drag(
+            event, axis, drag)
+        click = view_box.mouseClickEvent
+        view_box.mouseClickEvent = lambda event: self._on_view_click(event, click)
+        # Clicked: the keys go here (Delete, Backspace on a Mac's keyboard)
+        self.plot_widget.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.delete_shortcuts = []
+        for key in (QtGui.QKeySequence.StandardKey.Delete,
+                    QtGui.QKeySequence(QtCore.Qt.Key.Key_Backspace)):
+            shortcut = QtGui.QShortcut(key, self.plot_widget)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.delete_selected)
+            self.delete_shortcuts.append(shortcut)
+        # Esc: deselect (a run's Esc, stopping it, is taken before it gets here)
+        self.deselect_shortcut = QtGui.QShortcut(
+            QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self.plot_widget)
+        self.deselect_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.deselect_shortcut.activated.connect(self.clear_selection)
+
+    def _tool_edits(self) -> bool:
+        tool = self._tool_source
+        try:
+            return bool(tool is not None and tool.box_select_enabled())
+        except AttributeError:
+            return False
+
+    def _on_view_drag(self, event, axis, drag) -> None:
+        """A left drag over the plot: a box selecting the tool's marks, while
+        it edits (Spike1's Edit mode); else the plot pans as usual."""
+        if axis is not None or event.button() != QtCore.Qt.MouseButton.LeftButton \
+                or not self._tool_edits():
+            drag(event, axis=axis)
+            return
+        event.accept()
+        view_box = self.plot_widget.getPlotItem().getViewBox()
+        start = view_box.mapToView(event.buttonDownPos())
+        end = view_box.mapToView(event.pos())
+        rect = QtCore.QRectF(start, end).normalized()
+        if event.isFinish():
+            self._remove_box()
+            add = bool(event.modifiers() & (QtCore.Qt.KeyboardModifier.ShiftModifier
+                                            | QtCore.Qt.KeyboardModifier.ControlModifier))
+            self.select_box(rect.left(), rect.right(), rect.top(), rect.bottom(), add)
+            return
+        if self._box_item is None:
+            self._box_item = QtWidgets.QGraphicsRectItem()
+            self._box_item.setPen(pg.mkPen("#555555", width=1,
+                                           style=QtCore.Qt.PenStyle.DashLine))
+            self._box_item.setZValue(20)
+            view_box.addItem(self._box_item, ignoreBounds=True)
+        self._box_item.setRect(rect)
+
+    def _on_view_click(self, event, click) -> None:
+        """A left click on the plot, not on a mark (marks take their own):
+        what the tool selected, deselected. Right-click: the menu, as usual."""
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self._tool_edits():
+            event.accept()
+            self.clear_selection()
+            return
+        click(event)
+
+    def clear_selection(self) -> bool:
+        """The tool deselects what it selected (Esc; a click off its marks)."""
+        tool = self._tool_source
+        if tool is None or not self._tool_edits() or not hasattr(tool, "clear_selection"):
+            return False
+        return bool(tool.clear_selection())
+
+    def _remove_box(self) -> None:
+        if self._box_item is not None:
+            self.plot_widget.getPlotItem().getViewBox().removeItem(self._box_item)
+            self._box_item = None
+
+    def select_box(self, x0: float, x1: float, y0: float, y1: float,
+                   add: bool = False) -> None:
+        """The tool selects its marks within x0..x1, y0..y1 (plot units)."""
+        if self._tool_edits():
+            self._tool_source.select_box(min(x0, x1), max(x0, x1),
+                                         min(y0, y1), max(y0, y1), add)
+
+    def delete_selected(self) -> bool:
+        """Delete / Backspace on the Plot: the tool deletes what's selected."""
+        tool = self._tool_source
+        if tool is None or not hasattr(tool, "delete_selected"):
+            return False
+        return bool(tool.delete_selected())
+
+    def _tool_menu_actions(self, scene_pos) -> list:
+        """The tool's right-click items at *scene_pos* (e.g. Add Spike Here)."""
+        tool = self._tool_source
+        if tool is None or not hasattr(tool, "plot_menu_actions"):
+            return []
+        view_box = self.plot_widget.getPlotItem().getViewBox()
+        point = view_box.mapSceneToView(scene_pos)
+        pixel = view_box.viewPixelSize()
+        try:
+            return list(tool.plot_menu_actions(point.x(), point.y(), pixel[0], pixel[1]))
+        except Exception:  # a menu item that fails: the Plot's menu still shows
+            return []
 
     def _popup(self, menu: QtWidgets.QMenu, pos: QtCore.QPoint) -> None:
         """Show *menu* at *pos* (replaced in tests)."""
@@ -1423,6 +1549,7 @@ class PlotPanel(QtWidgets.QWidget):
     def set_tool(self, tool) -> None:
         """Show the X ranges (#436), Y levels (#527) and measurements (#463)
         of *tool* (a tool tab), or none."""
+        self._tool_source = tool  # its box selection and menu items (#602)
         if self.range_overlay is not None:
             self.range_overlay.set_source(tool)
             self.level_overlay.set_source(tool)

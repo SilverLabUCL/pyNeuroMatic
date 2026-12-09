@@ -5,10 +5,19 @@ import json
 import time
 from typing import Any
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 # The Display control (tool panel) and its choices, as in Settings (#468)
 RUN_DISPLAY_LABELS = {"off": "Off", "each": "Each epoch", "ask": "Ask after each"}
+
+
+def disabled_text_color(widget: QtWidgets.QWidget) -> str:
+    """The style's colour for a button's text when it can't be pressed, as a
+    style sheet colour, e.g. "rgba(0, 0, 0, 63)" (macOS: black at 25%; its
+    name alone, "#000000", would lose the transparency that makes it grey)."""
+    color = widget.palette().color(QtGui.QPalette.ColorGroup.Disabled,
+                                   QtGui.QPalette.ColorRole.ButtonText)
+    return f"rgba({color.red()}, {color.green()}, {color.blue()}, {color.alpha()})"
 
 
 def fit_number_edit(edit: QtWidgets.QLineEdit, sample: str = "-0.00005") -> None:
@@ -463,7 +472,11 @@ class ToolTabWidget(QtWidgets.QWidget):
         self.run_button.setText("Cancel" if running else "Run")
         self.run_button.setToolTip("Stop the run (Esc)" if running else self.RUN_TIP)
         color = self.CANCEL_COLOR if running else self.RUN_COLOR
-        self.run_button.setStyleSheet(f"QPushButton {{ color: {color}; }}")
+        # Greyed out as the style greys any button's text, when it can't be
+        # pressed (e.g. Spike1's Edit on, #602): the green would hide it
+        grey = disabled_text_color(self.run_button)
+        self.run_button.setStyleSheet(
+            f"QPushButton {{ color: {color}; }} QPushButton:disabled {{ color: {grey}; }}")
 
     def _on_run_clicked(self) -> None:
         if self._running:

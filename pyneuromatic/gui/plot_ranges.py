@@ -97,7 +97,16 @@ class RangeOverlay(QtCore.QObject):
 
     @property
     def _movable(self) -> bool:
-        return self._mode == "on"
+        """Draggable: on, and not locked by the tool while it edits on the
+        Plot (e.g. Spike1's Edit mode, so a box can be dragged over the
+        spikes, #602)."""
+        return self._mode == "on" and not self._locked_by_tool()
+
+    def _locked_by_tool(self) -> bool:
+        try:
+            return bool(self._source is not None and self._source.plot_lines_locked())
+        except AttributeError:
+            return False
 
     def set_mode(self, mode: str) -> None:
         if mode not in MODES:
@@ -140,6 +149,8 @@ class RangeOverlay(QtCore.QObject):
                 (key, item[1].line) for key, item in self._items.items()]:
             self.redraw()
             return
+        for key, (region, _range, _drawn) in self._items.items():
+            region.setMovable(self._movable)  # e.g. locked while the tool edits
         for plot_range in ranges:
             self._show(plot_range)
 

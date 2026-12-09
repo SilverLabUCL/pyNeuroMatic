@@ -94,7 +94,16 @@ class LevelOverlay(QtCore.QObject):
 
     @property
     def _movable(self) -> bool:
-        return self._mode == "on"
+        """Draggable: on, and not locked by the tool while it edits on the
+        Plot (e.g. Spike1's Edit mode, so a box can be dragged over the
+        spikes, #602)."""
+        return self._mode == "on" and not self._locked_by_tool()
+
+    def _locked_by_tool(self) -> bool:
+        try:
+            return bool(self._source is not None and self._source.plot_lines_locked())
+        except AttributeError:
+            return False
 
     def set_mode(self, mode: str) -> None:
         if mode not in MODES:
@@ -127,6 +136,8 @@ class LevelOverlay(QtCore.QObject):
         if [level.key for level in levels] != list(self._items):
             self.redraw()
             return
+        for line, _level in self._items.values():
+            line.setMovable(self._movable)  # e.g. locked while the tool edits
         for level in levels:
             self._show(level)
 

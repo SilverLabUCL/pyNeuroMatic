@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from PyQt6 import QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.results_panel import ResultsPanel
@@ -124,10 +124,21 @@ class Spike2Panel(ResultsPanel):
     EXAMPLE_ARRAY = "SP_count"
     EPOCH_ARRAY = "SP_epoch_num"  # Plot x: epoch, as Stats2
 
+    # Folder ⋯ › Edit in Spike1…: the subfolder's name (#602), as Fit2's
+    review_requested = QtCore.pyqtSignal(str)
+
     def __init__(self, manager: NMManager, tool: Any,
                  parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(manager, parent)
         self._tool = tool  # NMToolSpike: reads a subfolder's raster
+        # Edit its spikes trace by trace, in Spike1 (#602)
+        self.review_action = QtGui.QAction("Edit in Spike1…", self.folder_menu)
+        self.review_action.setToolTip(
+            "Edit the subfolder in Spike1: step through its traces with < >, to "
+            "detect, save, add, delete or clear spikes")
+        self.folder_menu.insertAction(self.rename_folder_action, self.review_action)
+        self.folder_menu.insertSeparator(self.rename_folder_action)
+        self.review_action.triggered.connect(self._request_review)
         self.tables.column_selected.connect(self._on_table_column_selected)
         self.raster_action.triggered.connect(lambda _checked=False: self.plot_raster())
         # The analyses' dialogs show their last settings again (#530)
@@ -135,6 +146,16 @@ class Spike2Panel(ResultsPanel):
         for kind, action in self.analysis_actions.items():
             action.triggered.connect(lambda _checked=False, k=kind: self.analysis_dialog(k))
         self.refresh()
+
+    def _request_review(self, _checked: bool = False) -> None:
+        toolfolder = self.toolfolder()
+        if toolfolder is not None:
+            self.review_requested.emit(toolfolder.name)
+
+    def _update_folder_actions(self) -> None:
+        super()._update_folder_actions()
+        if hasattr(self, "review_action"):  # not while being built
+            self.review_action.setEnabled(self.toolfolder() is not None)
 
     # --- Spike's parts of the panel ------------------------------------------
 
