@@ -23,6 +23,7 @@ from __future__ import annotations
 import functools
 import inspect
 import math
+import re
 
 import numpy as np
 
@@ -152,6 +153,12 @@ class NMToolSpikeConfig(NMToolConfig):
             have one row per epoch of the series (NaN where an epoch wasn't
             analysed), as Stats' option (#529). Defaults to False: one row
             per analysed epoch.
+        auto_detect: Spike1's Edit mode (#602): a trace with no spikes saved
+            shows its threshold crossings (unsaved, for Save) as it's
+            plotted. Default False.
+        auto_advance: Spike1's Edit mode: step to the next trace after
+            Save. Default False.
+        confirm_clear: Spike1's Edit mode: ask before Clear. Default True.
     """
 
     _TOML_TYPE = "spike_config"
@@ -169,6 +176,10 @@ class NMToolSpikeConfig(NMToolConfig):
         "results_format":     {"type": str,   "default": "raster",
                                "choices": list(RESULTS_FORMATS)},
         "results_all_epochs": {"type": bool,  "default": False},
+        # Spike1's Edit mode (#602), as Fit1's
+        "auto_detect":        {"type": bool,  "default": False},
+        "auto_advance":       {"type": bool,  "default": False},
+        "confirm_clear":      {"type": bool,  "default": True},
     }
 
 
@@ -219,6 +230,10 @@ class NMToolSpike(NMTool):
         self._results_to_numpy = self._config.results_to_numpy
         self.__results_format: str = self._config.results_format
         self._results_all_epochs: bool = self._config.results_all_epochs
+        self.__auto_detect: bool = self._config.auto_detect
+        self.__auto_advance: bool = self._config.auto_advance
+        self.__confirm_clear: bool = self._config.confirm_clear
+        self._manual = False  # new_results: rows written, nothing detected (#602)
 
         self._xbgn = self._config.xbgn
         self._xend = self._config.xend
@@ -331,6 +346,40 @@ class NMToolSpike(NMTool):
         self._results_all_epochs = value
         nmch.add_nm_command("%s.results_all_epochs = %r" % (self._name, value))
 
+    @property
+    def auto_detect(self) -> bool:
+        """Spike1's Edit mode (#602): a trace with no spikes saved shows its
+        crossings, unsaved, as it's plotted."""
+        return self.__auto_detect
+
+    @auto_detect.setter
+    def auto_detect(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "auto_detect", "bool"))
+        self.__auto_detect = value
+
+    @property
+    def auto_advance(self) -> bool:
+        """Spike1's Edit mode (#602): step to the next trace after Save."""
+        return self.__auto_advance
+
+    @auto_advance.setter
+    def auto_advance(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "auto_advance", "bool"))
+        self.__auto_advance = value
+
+    @property
+    def confirm_clear(self) -> bool:
+        """Spike1's Edit mode (#602): ask before Clear."""
+        return self.__confirm_clear
+
+    @confirm_clear.setter
+    def confirm_clear(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError(nmu.type_error_str(value, "confirm_clear", "bool"))
+        self.__confirm_clear = value
+
     # ------------------------------------------------------------------
     # Lifecycle
 
@@ -375,13 +424,16 @@ class NMToolSpike(NMTool):
                 self._transforms.append(steps)
         if self._detected_xunits is None:
             self._detected_xunits = data.xscale.units
-        _indexes, x_times = find_level_crossings_nmdata(
-            data, self.__ylevel,
-            func_name=self.__func_name,
-            xbgn=self._xbgn,
-            xend=self._xend,
-            ignore_nans=self._ignore_nans,
-        )
+        if self._manual:  # new_results (#602): a row, no spikes yet
+            x_times = []
+        else:
+            _indexes, x_times = find_level_crossings_nmdata(
+                data, self.__ylevel,
+                func_name=self.__func_name,
+                xbgn=self._xbgn,
+                xend=self._xend,
+                ignore_nans=self._ignore_nans,
+            )
         self._spike_times.append(np.asarray(x_times, dtype=float))
         self._epoch_names.append(source.name)
         epoch = self.epoch if self.dataseries is not None else None
@@ -427,7 +479,8 @@ class NMToolSpike(NMTool):
             return None
         return positions
 
-    def _searched(self, data: NMData) -> float:
+    def _searched(self, data: NMData, xbgn: float | None = None,
+                  xend: float | None = None) -> float:
         """The length of *data*'s x range searched: its x range within xbgn
         to xend (NaN if unknown). Its x range is its points × sample
         interval: from its first point's x to one interval past its last
@@ -447,7 +500,8 @@ class NMToolSpike(NMTool):
             return math.nan  # one x value: no interval
         lo, hi = sorted((float(first), float(last)))
         hi += interval
-        bgn, end = sorted((self._xbgn, self._xend))
+        bgn, end = sorted((self._xbgn if xbgn is None else xbgn,
+                           self._xend if xend is None else xend))
         return max(min(hi, end) - max(lo, bgn), 0.0)
 
     def run_finish(self) -> bool:
@@ -460,6 +514,9 @@ class NMToolSpike(NMTool):
             True on success.
         """
         if not self._epoch_names:
+            return True
+        if self._manual:  # new_results (#602): its subfolder only
+            self._write_results_to_numpy()
             return True
         if self._results_to_history:
             self._write_results_to_history()
@@ -512,6 +569,8 @@ class NMToolSpike(NMTool):
                  "%s %g, x %g to %g" % (self.__func_name, self.__ylevel,
                                         self._xbgn, self._xend),
                  "format %s" % self.__results_format]
+        if self._manual:  # new_results (#602): marked by hand
+            parts.append("manual")
         if self._transforms:
             parts.append("channel transform: %s" % "; ".join(self._transforms))
         return "; ".join(parts)
@@ -1458,3 +1517,350 @@ class NMToolSpike(NMTool):
                n_intervals),
         )
         return d
+
+    # ------------------------------------------------------------------
+    # Edit a Spike subfolder by hand (#602), as Fit's (#578, #581)
+
+    _RUN_NOTE = re.compile(
+        r"^NMSpike: .*?; (level[+-]?) (\S+), x (\S+) to (\S+); format (\w+)")
+    # Spikes this close (in x) are the same one: a time written in a command
+    # and read back, or one already saved where another is added
+    _SAME_SPIKE = 1e-9
+
+    @classmethod
+    def run_settings(cls, toolfolder: NMToolFolder) -> dict:
+        """How *toolfolder*'s run was set up, from its note: ``func_name``,
+        ``ylevel``, ``xbgn``, ``xend``, ``results_format`` and ``manual``
+        (made by :meth:`new_results`).
+
+        Raises:
+            ValueError: *toolfolder* has no Spike run's note.
+        """
+        for note in toolfolder.notes:
+            text = str(note["note"])
+            match = cls._RUN_NOTE.match(text)
+            if match is not None:
+                func, ylevel, xbgn, xend, fmt = match.groups()
+                return {"func_name": func, "ylevel": float(ylevel),
+                        "xbgn": float(xbgn), "xend": float(xend),
+                        "results_format": fmt,
+                        "manual": "; manual" in text}
+        raise ValueError("%s has no Spike run's note" % toolfolder.name)
+
+    @staticmethod
+    def _stored(data: NMData) -> NMData:
+        """The data array itself, for *data* as plotted (a transformed copy,
+        with its name and folder, e.g. the trace the Plot shows)."""
+        stored = getattr(getattr(data, "_parent", None), "data", {}).get(data.name)
+        return stored if isinstance(stored, NMData) else data
+
+    @classmethod
+    def _epoch_number_of(cls, data: NMData) -> int | None:
+        """*data*'s epoch number in its folder's data series, or None."""
+        data = cls._stored(data)
+        folder = getattr(data, "_parent", None)
+        for series in getattr(folder, "dataseries", {}).values():
+            for channel in series.channels.values():
+                if not any(d is data for d in channel.data):
+                    continue
+                for name, d in series.epoch_data_map(channel.name).items():
+                    if d is data and name in series.epochs:
+                        return int(series.epochs[name].number)
+        return None
+
+    def as_plotted(self, data: NMData) -> NMData:
+        """*data* as spikes are found in it: with its channel's filters and
+        transforms, if it's a channel's (the Plot's view, as a run finds them)."""
+        data = self._stored(data)  # not transformed twice
+        folder = getattr(data, "_parent", None)
+        for series in getattr(folder, "dataseries", {}).values():
+            for channel in series.channels.values():
+                if any(d is data for d in channel.data):
+                    return channel.transformed(data)
+        return data
+
+    def _row_names(self, toolfolder: NMToolFolder) -> list[str]:
+        names = self._values(toolfolder, "SP_data_names")
+        return [] if names is None else [str(n) if n is not None else "" for n in names]
+
+    def row_of(self, toolfolder: NMToolFolder, data: NMData) -> int | None:
+        """*data*'s row in *toolfolder* (by its name in SP_data_names); with
+        one point per epoch (#529), its epoch's row not analysed; None if
+        it has none (not in the run)."""
+        names = self._row_names(toolfolder)
+        if data.name in names:
+            return names.index(data.name)
+        numbers = self._values(toolfolder, "SP_epoch_num")
+        number = self._epoch_number_of(data)
+        if numbers is None or number is None:
+            return None
+        for row, (name, n) in enumerate(zip(names, numbers)):
+            if not name and int(n) == number:
+                return row  # its epoch's, not analysed in the run
+        return None
+
+    def saved_spikes(self, toolfolder: NMToolFolder, data: NMData) -> np.ndarray | None:
+        """*data*'s spike times saved in *toolfolder* (sorted), or None if it
+        has no row (not in the run)."""
+        row = self.row_of(toolfolder, data)
+        if row is None:
+            return None
+        names = self._row_names(toolfolder)
+        if not names[row]:
+            return np.array([], dtype=float)  # its epoch's row, not analysed
+        if "SP_RX" in toolfolder.data:
+            rx = self._values(toolfolder, "SP_RX")
+            ry = self._values(toolfolder, "SP_RY")
+            numbers = self._values(toolfolder, "SP_epoch_num")
+            if rx is None or ry is None or numbers is None:
+                return np.array([], dtype=float)
+            return np.sort(np.asarray(rx[ry == numbers[row]], dtype=float))
+        times = self._values(toolfolder, _epoch_array_name(names[row]))
+        return np.sort(np.asarray(times if times is not None else [], dtype=float))
+
+    def _set_spikes(self, toolfolder: NMToolFolder, data: NMData,
+                    times: np.ndarray, note: str) -> np.ndarray:
+        """Save *times* as *data*'s spikes in *toolfolder*: its times (in the
+        subfolder's format) and its row of SP_count, SP_rate, SP_first and
+        SP_isi; *note* on the subfolder. The times saved (sorted)."""
+        row = self.row_of(toolfolder, data)
+        if row is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        times = np.sort(np.asarray(times, dtype=float))
+        names = self._row_names(toolfolder)
+        if not names[row]:  # its epoch's row: now analysed
+            names[row] = data.name
+            toolfolder.data["SP_data_names"].nparray = np.array(names, dtype=object)
+        numbers = self._values(toolfolder, "SP_epoch_num")
+        xunits = data.xscale.units
+        if "SP_RX" in toolfolder.data:
+            rx = self._values(toolfolder, "SP_RX")
+            ry = self._values(toolfolder, "SP_RY")
+            rx = np.array([] if rx is None else rx, dtype=float)
+            ry = np.array([] if ry is None else ry, dtype=float)
+            parts_x, parts_y = [], []
+            for r, (name, n) in enumerate(zip(names, numbers)):
+                if r == row:
+                    parts_x.append(times)
+                    parts_y.append(np.full(len(times), float(n)))
+                elif name:
+                    parts_x.append(rx[ry == n])
+                    parts_y.append(ry[ry == n])
+            toolfolder.data["SP_RX"].nparray = (
+                np.concatenate(parts_x) if parts_x else np.array([], dtype=float))
+            toolfolder.data["SP_RY"].nparray = (
+                np.concatenate(parts_y) if parts_y else np.array([], dtype=float))
+        else:
+            array = toolfolder.data.get(_epoch_array_name(data.name))
+            if array is None:
+                toolfolder.data.new(_epoch_array_name(data.name), nparray=times,
+                                    yscale={"label": "Time", "units": xunits})
+            else:
+                array.nparray = times
+        # Its row's measures, as a run's (the rate: over the run's X range)
+        try:
+            settings = self.run_settings(toolfolder)
+            duration = self._searched(data, settings["xbgn"], settings["xend"])
+        except ValueError:
+            duration = self._searched(data)
+        factor, _units = _rate_units(xunits)
+        n = len(times)
+        measures = {
+            "SP_count": float(n),
+            "SP_rate": (n / duration * factor if math.isfinite(duration) and duration > 0
+                        else math.nan),
+            "SP_first": float(times[0]) if n else math.nan,
+            "SP_isi": float(np.mean(np.diff(times))) if n > 1 else math.nan,
+        }
+        for name, value in measures.items():
+            array = toolfolder.data.get(name)
+            if array is None or array.nparray is None or row >= len(array.nparray):
+                continue
+            values = np.array(array.nparray, dtype=float)
+            values[row] = value
+            array.nparray = values
+        toolfolder.notes.add(note, readonly=True)  # "edited": by hand
+        return times
+
+    def _times_text(self, times) -> str:
+        return ", ".join("%g" % t for t in times)
+
+    @nmch.records_command
+    def new_results(
+        self,
+        source,
+        channel: str | list[str] | None = None,
+        epochs: str | list[str] | None = None,
+        group: int | None = None,
+        group_operator: str | None = None,
+        data: str | list[str] | None = None,
+    ) -> NMToolFolder | None:
+        """An empty Spike subfolder, to mark spikes by hand (#602): what
+        :meth:`run_selection` would make for the same selection (its name,
+        e.g. Spike_Record_A_All_0, and a row per epoch or data array), with no
+        spikes. Spikes are then saved with :meth:`save_spikes` or
+        :meth:`add_spike`. One command, e.g.::
+
+            nm.spike.new_results(nm.folders['Demo'].dataseries['Record'],
+                                 channel='A', epochs='all')
+
+        Returns:
+            The new subfolder.
+        """
+        progress, self.progress = self.progress, None  # no prompt: nothing detected
+        to_numpy, self._results_to_numpy = self._results_to_numpy, True
+        self._manual = True
+        try:
+            self.run_selection(source, channel=channel, epochs=epochs, group=group,
+                               group_operator=group_operator, data=data)
+        finally:
+            self._manual = False
+            self._results_to_numpy = to_numpy
+            self.progress = progress
+        values = {"channel": channel, "epochs": epochs, "group": group,
+                  "group_operator": group_operator, "data": data}
+        text = {"epochs": nmu.names_repr(epochs)} if isinstance(epochs, list) else None
+        call = nmu.kwargs_repr(self.new_results, values, text=text)
+        nmch.add_nm_command("%s.new_results(%s%s)" % (self._name, nm_ref(source), call))
+        return self._toolfolder
+
+    def detect(self, data: NMData) -> np.ndarray:
+        """*data*'s spikes with the tool's settings (threshold, crossing, X
+        range), as plotted (its channel's transforms), as Run finds them;
+        nothing saved."""
+        plotted = self.as_plotted(data)
+        if plotted.nparray is None or plotted.nparray.size == 0:
+            return np.array([], dtype=float)
+        _indexes, times = find_level_crossings_nmdata(
+            plotted, self.__ylevel, func_name=self.__func_name, xbgn=self._xbgn,
+            xend=self._xend, ignore_nans=self._ignore_nans)
+        return np.asarray(times, dtype=float)
+
+    @nmch.records_command
+    def save_spikes(self, toolfolder: NMToolFolder, data: NMData) -> np.ndarray:
+        """Detect *data*'s spikes with the tool's settings (:meth:`detect`)
+        and save them in its row of *toolfolder*, replacing those saved
+        (#602); a note says how, e.g. "RecordA3 saved: 5 spikes (level+ -20,
+        x -inf to inf)". One command, e.g.::
+
+            nm.spike.save_spikes(nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'],
+                                 nm.folders['Demo'].data['RecordA3'])
+
+        Returns:
+            The spike times saved.
+
+        Raises:
+            ValueError: *data* isn't in *toolfolder*.
+        """
+        if self.row_of(toolfolder, data) is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        times = self.detect(data)
+        note = "%s saved: %d spike%s (%s %g, x %g to %g)" % (
+            data.name, len(times), "s" * (len(times) != 1), self.__func_name,
+            self.__ylevel, self._xbgn, self._xend)
+        times = self._set_spikes(toolfolder, data, times, note)
+        nmch.add_nm_command("%s.save_spikes(%s, %s)" % (self._name, nm_ref(toolfolder),
+                                                        nm_ref(data)))
+        return times
+
+    def snap(self, data: NMData, x: float, points: int = 20) -> float | None:
+        """The threshold crossing (the tool's threshold and crossing; any X)
+        nearest *x* in *data* as plotted, within *points* sample intervals;
+        None if there's none that close."""
+        plotted = self.as_plotted(data)
+        if plotted.nparray is None or plotted.nparray.size < 2:
+            return None
+        _indexes, times = find_level_crossings_nmdata(
+            plotted, self.__ylevel, func_name=self.__func_name,
+            ignore_nans=self._ignore_nans)
+        times = np.asarray(times, dtype=float)
+        if times.size == 0:
+            return None
+        nearest = float(times[np.argmin(np.abs(times - x))])
+        first, second = plotted.get_xvalue(0), plotted.get_xvalue(1)
+        interval = (abs(float(second) - float(first))
+                    if first is not None and second is not None else 0.0)
+        return nearest if abs(nearest - x) <= points * interval else None
+
+    @nmch.records_command
+    def add_spike(self, toolfolder: NMToolFolder, data: NMData, x: float) -> float:
+        """Add a spike to *data*'s row of *toolfolder* (#602): the threshold
+        crossing nearest *x* (:meth:`snap`), measured as Run measures. A
+        note, e.g. "RecordA3 edited: added spike at 55.2". One command, e.g.::
+
+            nm.spike.add_spike(nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'],
+                               nm.folders['Demo'].data['RecordA3'], 55.21)
+
+        Returns:
+            The time added.
+
+        Raises:
+            ValueError: *data* isn't in *toolfolder*, there's no crossing near
+                *x*, or that spike is already saved.
+        """
+        saved = self.saved_spikes(toolfolder, data)
+        if saved is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        time = self.snap(data, float(x))
+        if time is None:
+            raise ValueError("no %s crossing of %g near x = %g"
+                             % (self.__func_name, self.__ylevel, x))
+        if np.any(np.abs(saved - time) <= self._SAME_SPIKE * max(1.0, abs(time))):
+            raise ValueError("a spike at %g is saved already" % time)
+        self._set_spikes(toolfolder, data, np.append(saved, time),
+                         "%s edited: added spike at %g" % (data.name, time))
+        nmch.add_nm_command("%s.add_spike(%s, %s, %r)" % (
+            self._name, nm_ref(toolfolder), nm_ref(data), float(x)))
+        return time
+
+    @nmch.records_command
+    def delete_spikes(self, toolfolder: NMToolFolder, data: NMData,
+                      times: list[float]) -> int:
+        """Delete spikes at *times* from *data*'s row of *toolfolder* (#602),
+        e.g. noise or an artefact. A note, e.g. "RecordA3 edited: deleted 2
+        spikes (12.3, 40.1)". One command, e.g.::
+
+            nm.spike.delete_spikes(nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'],
+                                   nm.folders['Demo'].data['RecordA3'], [12.3, 40.1])
+
+        Returns:
+            The number of spikes deleted.
+
+        Raises:
+            ValueError: *data* isn't in *toolfolder*, or none of *times* is a
+                spike saved.
+        """
+        saved = self.saved_spikes(toolfolder, data)
+        if saved is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        times = [float(t) for t in times]
+        gone = np.zeros(saved.shape, dtype=bool)
+        for t in times:
+            gone |= np.abs(saved - t) <= self._SAME_SPIKE * max(1.0, abs(t))
+        n = int(np.sum(gone))
+        if n == 0:
+            raise ValueError("no spike saved at %s" % self._times_text(times))
+        self._set_spikes(toolfolder, data, saved[~gone],
+                         "%s edited: deleted %d spike%s (%s)" % (
+                             data.name, n, "s" * (n != 1), self._times_text(saved[gone])))
+        nmch.add_nm_command("%s.delete_spikes(%s, %s, %r)" % (
+            self._name, nm_ref(toolfolder), nm_ref(data), times))
+        return n
+
+    @nmch.records_command
+    def clear_spikes(self, toolfolder: NMToolFolder, data: NMData) -> None:
+        """Delete all of *data*'s spikes in *toolfolder* (#602): its count 0.
+        A note, e.g. "RecordA3 cleared". One command, e.g.::
+
+            nm.spike.clear_spikes(nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'],
+                                  nm.folders['Demo'].data['RecordA3'])
+
+        Raises:
+            ValueError: *data* isn't in *toolfolder*.
+        """
+        if self.row_of(toolfolder, data) is None:
+            raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
+        self._set_spikes(toolfolder, data, np.array([], dtype=float),
+                         "%s cleared" % data.name)
+        nmch.add_nm_command("%s.clear_spikes(%s, %s)" % (
+            self._name, nm_ref(toolfolder), nm_ref(data)))

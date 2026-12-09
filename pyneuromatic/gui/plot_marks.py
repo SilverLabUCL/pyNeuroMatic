@@ -6,6 +6,10 @@ window, or the point where it found the max. The Plot shows only the marks
 of the tool chosen in the tool rail, and draws them again when the trace or
 the tool's settings change. Drawing them never writes a command or changes
 data: it's a preview of what Run would measure.
+
+Points marks with a *key* can be clicked (#602): the tool's
+``mark_clicked(key, xs, add)`` is told which (e.g. Spike1's saved spikes,
+to select and delete).
 """
 from __future__ import annotations
 
@@ -32,6 +36,10 @@ class PlotMark:
     color: str
     dashed: bool = False
     label: str = ""
+    filled: bool = False  # points: filled (e.g. saved spikes), else hollow
+    size: int = 9  # points: symbol size (pixels)
+    outline: str | None = None  # points: their edge, if not *color*
+    key: str = ""  # points: clickable, the tool told (mark_clicked) (#602)
 
     def __post_init__(self) -> None:
         if self.kind not in ("line", "points", "residuals"):
@@ -105,15 +113,36 @@ class MarkOverlay(QtCore.QObject):
                            style=QtCore.Qt.PenStyle.DashLine if mark.dashed
                            else QtCore.Qt.PenStyle.SolidLine)
             if mark.kind == "points":
-                item = pg.PlotDataItem(mark.x, mark.y, pen=None, symbol="o", symbolSize=9,
-                                       symbolPen=pg.mkPen(mark.color, width=1.5),
-                                       symbolBrush=None)
+                item = pg.PlotDataItem(
+                    mark.x, mark.y, pen=None, symbol="o", symbolSize=mark.size,
+                    symbolPen=pg.mkPen(mark.outline or mark.color,
+                                       width=2.0 if mark.outline else 1.5),
+                    symbolBrush=pg.mkBrush(mark.color) if mark.filled else None)
+                if mark.key and hasattr(self._source, "mark_clicked"):
+                    item.sigPointsClicked.connect(
+                        lambda _item, points, event, key=mark.key: self._clicked(
+                            key, points, event))
             else:
                 item = pg.PlotDataItem(mark.x, mark.y, pen=pen)
             item.setZValue(10)  # over the traces
             self._plot_widget.addItem(item, ignoreBounds=True)
             self.items.append(item)
             self.marks.append(mark)
+
+    def _clicked(self, key: str, points, event) -> None:
+        """Points of mark *key* clicked: the tool is told their x (Shift or
+        Cmd/Ctrl: added to what's selected)."""
+        if self._source is None:
+            return
+        modifiers = event.modifiers() if hasattr(event, "modifiers") else None
+        add = bool(modifiers is not None and modifiers & (
+            QtCore.Qt.KeyboardModifier.ShiftModifier
+            | QtCore.Qt.KeyboardModifier.ControlModifier))
+        event.accept()
+        xs, source = [float(p.pos().x()) for p in points], self._source
+        # Once pyqtgraph is done with the click: the tool redraws the marks,
+        # deleting the item clicked, still in use until then (#602)
+        QtCore.QTimer.singleShot(0, lambda: source.mark_clicked(key, xs, add))
 
     def _draw_residuals(self, marks: list[PlotMark], pane: bool = True) -> None:
         """The residuals pane (#589), shown while *pane*: *marks* as points
