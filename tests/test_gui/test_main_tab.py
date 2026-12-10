@@ -11,6 +11,7 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.app_window import NMAppWindow
 from pyneuromatic.gui.context_views import rainbow_color
 from pyneuromatic.gui.main_tab import MainToolTab, selected_arrays
+from pyneuromatic.tools.nm_main_op import NMMainOpArithmetic
 
 
 @pytest.fixture
@@ -1162,3 +1163,43 @@ def test_main2_remembers_each_folders_subfolder(app):
     app.selection_model.update({"folder": app.folder, "dataseries": app.series,
                                 "source": "dataseries"})
     assert main2.folder_combo.currentData() == names[0]
+
+
+# --- Arithmetic "= set to" NaN, inf or -inf (#577) ------------------------------
+
+
+def test_arithmetic_set_to_nan(qtbot):
+    """= set to nan: every point NaN; recorded as float('nan'), its commands
+    run again on another manager to the same arrays."""
+    manager = NMManager(quiet=True, command_history=True)
+    folder = manager.folders.new("Demo", select=True)
+    series = folder.new_dataseries("Record", n_channels=2, n_epochs=2, n_points=4, fill=1.0)
+    app = NMAppWindow(manager)
+    qtbot.addWidget(app)
+    app.folder, app.series = folder, series
+    app.tool_rail.select_tool("Main")
+    app.main = app.tool_tabs["Main"]
+    assert "nan, inf or -inf" in app.main.forms["Arithmetic"].control("factor").toolTip()
+    _operate(app, "Arithmetic", op="=", factor=np.nan)
+    assert app.main.status_label.text() == "Complete"
+    assert np.isnan(series.get_data("A", "E1").nparray).all()
+    assert (series.get_data("B", "E1").nparray == 1).all()  # not selected
+    commands = [e["command"] for e in manager.command_history.buffer]
+    assert "nm.main.op = NMMainOpArithmetic(factor=float('nan'), op='=')" in commands
+    other = NMManager(quiet=True)
+    for command in (c for c in commands if c.startswith("nm.")):
+        exec(command, {"nm": other, "NMMainOpArithmetic": NMMainOpArithmetic})
+    again = other.folders["Demo"].dataseries["Record"]
+    assert np.isnan(again.get_data("A", "E0").nparray).all()
+    _operate(app, "Arithmetic", op="=", factor=np.inf)
+    assert (series.get_data("A", "E0").nparray == np.inf).all()
+
+
+@pytest.mark.parametrize("op", ["x", "/", "+", "-", "**"])
+def test_arithmetic_nan_only_with_set_to(app, op):
+    """Value nan with another operation (e.g. = changed to +): a warning,
+    nothing run."""
+    _operate(app, "Arithmetic", op=op, factor=np.nan)
+    assert app.main.status_label.text().endswith(
+        "Value: a finite number (nan, inf or -inf only with = set to)")
+    assert np.allclose(_a1(app), np.arange(4.0) + 10)

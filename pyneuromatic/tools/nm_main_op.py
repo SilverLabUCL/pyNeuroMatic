@@ -433,6 +433,9 @@ class NMMainOpArithmetic(NMMainOp):
         op: Operation string — one of ``"x"`` (multiply), ``"/"`` (divide),
             ``"+"`` (add), ``"-"`` (subtract), ``"="`` (assign),
             ``"**"`` (exponentiate).  Default is ``"x"``.
+
+    NaN, inf or -inf are only allowed with ``op="="`` (e.g. an array of
+    NaNs, #577); with any other *op* they raise ValueError.
     """
 
     name = "arithmetic"
@@ -441,14 +444,20 @@ class NMMainOpArithmetic(NMMainOp):
                 choices=(("x", "× multiply"), ("/", "÷ divide"), ("+", "+ add"),
                          ("-", "− subtract"), ("=", "= set to"), ("**", "^ power")),
                 tip="Each point, with the value"),
-        NMParam("factor", NUMBER, "Value", default=1.0, finite=True),
+        NMParam("factor", NUMBER, "Value", default=1.0, nan=True,
+                tip="A number; with = set to, also nan, inf or -inf (e.g. an "
+                    "array of NaNs)"),
     )
+    # NaN, inf or -inf: only "= set to" (#577); the others would just fill
+    # the arrays with NaN or inf
+    NONFINITE_MESSAGE = "Value: a finite number (nan, inf or -inf only with = set to)"
 
     def __init__(
         self,
         factor: float | list[float] | dict[str, float] = 1.0,
         op: str = "x",
     ) -> None:
+        self._op = "="  # factor's check, before op is set
         self.factor = factor
         self.op = op
         self._index: int = 0
@@ -488,6 +497,16 @@ class NMMainOpArithmetic(NMMainOp):
             raise TypeError(
                 "factor must be float, list, or dict, got %s" % type(value).__name__
             )
+        self._check_finite(value, self._op)
+
+    def _check_finite(self, factor, op: str) -> None:
+        """NaN, inf or -inf only with "= set to" (#577)."""
+        if op == "=":
+            return
+        values = (factor.values() if isinstance(factor, dict)
+                  else factor if isinstance(factor, list) else [factor])
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError(self.NONFINITE_MESSAGE)
 
     @property
     def op(self) -> str:
@@ -502,6 +521,7 @@ class NMMainOpArithmetic(NMMainOp):
             raise ValueError(
                 "op must be one of %s, got %r" % (sorted(nm_math.VALID_ARITH_OPS), value)
             )
+        self._check_finite(self._factor, value)
         self._op = value
 
     def run_init(self) -> None:
@@ -537,7 +557,8 @@ class NMMainOpArithmetic(NMMainOp):
         self._add_op_note(data, "factor=%.6g, op=%r" % (factor, self._op))
 
     def _op_params_str(self) -> str:
-        return "factor=%r, op=%r" % (self._factor, self._op)
+        # float('nan'), not nan: a command that runs again (#577)
+        return "factor=%s, op=%r" % (nmu.number_repr(self._factor), self._op)
 
 
 # =========================================================================
