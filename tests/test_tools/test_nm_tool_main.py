@@ -55,6 +55,7 @@ from pyneuromatic.tools.nm_main_op import (
 )
 from pyneuromatic.tools.nm_tool_main import NMToolMain
 import pyneuromatic.core.nm_history as nmh
+from pyneuromatic.core.nm_command_history import runnable_numbers
 from unittest.mock import patch
 
 NM = NMManager(quiet=True)
@@ -1998,8 +1999,8 @@ class TestNMMainOpArithmetic(unittest.TestCase):
         for factor, written in ((math.nan, "float('nan')"), (-math.inf, "float('-inf')"),
                                 ([math.inf, 2.0], "[float('inf'), 2.0]"),
                                 ({"RecA0": math.nan}, "{'RecA0': float('nan')}")):
-            text = NMMainOpArithmetic(factor=factor, op="=")._op_params_str()
-            self.assertEqual(text, "factor=%s, op='='" % written)
+            text = runnable_numbers(NMMainOpArithmetic(factor=factor, op="=")._op_params_str())
+            self.assertEqual(text, "factor=%s, op='='" % written)  # as recorded (#607)
             again = eval("NMMainOpArithmetic(%s)" % text)
             self.assertEqual(repr(again.factor), repr(factor))
 

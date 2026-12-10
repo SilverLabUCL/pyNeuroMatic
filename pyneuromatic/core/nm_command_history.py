@@ -34,10 +34,56 @@ from __future__ import annotations
 
 import functools
 import importlib
+import io
 import logging
 import re
+import tokenize
 from datetime import datetime
 from typing import Callable
+
+
+# ---------------------------------------------------------------------------
+# NaN and inf, written so a command runs again (#607)
+# ---------------------------------------------------------------------------
+
+_NONFINITE = {"nan": "float('nan')", "inf": "float('inf')"}
+_UNARY_AFTER = {"(", "[", "{", ",", "=", ":"}  # a minus here is a sign
+
+
+def runnable_numbers(command: str) -> str:
+    """*command* with each bare ``nan``, ``inf`` and ``-inf`` (as ``repr``
+    writes a float, e.g. ``fill=nan``, ``xbgn=-inf``) written as
+    ``float('nan')``, ``float('inf')``, ``float('-inf')``, names Python
+    knows, so the command can be run again. Text in quotes is left as it
+    is; a command that isn't Python is returned unchanged."""
+    if "nan" not in command and "inf" not in command:
+        return command
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(command).readline))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return command
+    lines = command.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    def offset(position):  # (row, col) -> index in command
+        return starts[position[0] - 1] + position[1]
+    edits = []  # (begin, end, text), in order
+    for i, token in enumerate(tokens):
+        if token.type != tokenize.NAME or token.string not in _NONFINITE:
+            continue
+        prev = tokens[i - 1] if i else None
+        if prev is not None and prev.string == ".":
+            continue  # an attribute, e.g. numpy.nan
+        begin, text = offset(token.start), _NONFINITE[token.string]
+        if (token.string == "inf" and prev is not None and prev.string == "-"
+                and prev.end == token.start
+                and (i < 2 or tokens[i - 2].string in _UNARY_AFTER)):
+            begin, text = offset(prev.start), "float('-inf')"  # -inf
+        edits.append((begin, offset(token.end), text))
+    for begin, end, text in reversed(edits):
+        command = command[:begin] + text + command[end:]
+    return command
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +359,7 @@ class NMCommandHistory:
             raise TypeError(
                 "command_str must be a str, got %r" % type(command_str).__name__
             )
+        command_str = runnable_numbers(command_str)  # e.g. fill=nan (#607)
         import pyneuromatic.core.nm_history as _nmh
         if nested():  # made by a top-level command: not recorded
             if self._log_to_nm_history:

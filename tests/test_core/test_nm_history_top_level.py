@@ -187,7 +187,7 @@ class TestCoreCommands(unittest.TestCase):
         self.assertEqual(commands[0], "nm.folders['Demo'].new_dataseries('Rec', n_channels=1, "
                                       "n_epochs=1, n_points=4, fill=1.0, noise=0.5)")
         self.assertIn("fill=2.0, noise=0.1)", commands[1])
-        self.assertIn("fill=nan)", commands[2])
+        self.assertIn("fill=float('nan'))", commands[2])  # runs again (#607)
         self.assertIn("fill=numpy.zeros)", commands[3])
         self.assertTrue(commands[4].endswith("  # fill was a function, not recorded"))
         self.assertNotIn("<function", " ".join(commands))
