@@ -296,7 +296,9 @@ def test_the_subfolder_menu(app):
     assert texts == ["New Subfolder…", "", "Rename…", "Copy…", "Notes…", "Delete…",
                      "", "Show in Fit2", "Show in Browser"]
     _new(app)  # Fit_Exp_Record_A_All_0
-    tab.run_button.click()  # Fit_Exp_Record_A_All_1, now edited
+    tab.review_box.setChecked(False)  # Run: greyed out while editing (#604)
+    tab.run_button.click()  # Fit_Exp_Record_A_All_1
+    tab.review_box.setChecked(True)
     combo = tab.review_combo
     combo.setCurrentIndex(combo.findData("Fit_Exp_Record_A_All_0"))
     edited = tab.reviewed()
