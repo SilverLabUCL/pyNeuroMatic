@@ -557,8 +557,7 @@ class NMMainOpArithmetic(NMMainOp):
         self._add_op_note(data, "factor=%.6g, op=%r" % (factor, self._op))
 
     def _op_params_str(self) -> str:
-        # float('nan'), not nan: a command that runs again (#577)
-        return "factor=%s, op=%r" % (nmu.number_repr(self._factor), self._op)
+        return "factor=%r, op=%r" % (self._factor, self._op)
 
 
 # =========================================================================
