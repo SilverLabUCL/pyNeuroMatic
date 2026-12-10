@@ -431,3 +431,73 @@ def test_real_clicks_select_and_deselect(app, qtbot):
     qtbot.waitUntil(lambda: tab._selected == {saved[0]}, timeout=1000)
     _click(view, at(60.0, 30.0))  # off the spikes and the trace
     assert not tab._selected
+
+
+def _answer(app, asked, new):
+    """The strip's prompts (Rename, Copy, Delete Subfolder): the subfolder
+    they start on, and *new* (its new name; None: OK; False: cancelled)."""
+    def choose(title, **options):
+        asked.append((title, options["current"]))
+        return (options["current"], new) if new is not False else None
+    app.tab.spike2._folder_actions._choose = choose
+
+
+def test_the_subfolder_menu_matches_fit1s(app, monkeypatch):
+    """Edit's ⋯: New Subfolder…, and Spike2's subfolder actions, for the
+    subfolder edited, as Fit1's (#583)."""
+    tab, spike2 = app.tab, app.tab.spike2
+    texts = [a.text() for a in tab.subfolder_menu.actions()]
+    assert texts == ["New Subfolder…", "", "Rename…", "Copy…", "Notes…", "Delete…",
+                     "", "Show in Spike2", "Show in Browser"]
+    fit_texts = [a.text().replace("Fit2", "Spike2")
+                 for a in app.tool_tabs["Fit"].subfolder_menu.actions()]
+    assert texts == fit_texts  # the same items, in the same order
+    monkeypatch.setattr(tab, "_confirm", lambda title, text: True)
+    tab.new_subfolder()  # Spike_Record_A_All_1, now edited
+    combo = tab.review_combo
+    combo.setCurrentIndex(combo.findData("Spike_Record_A_All_0"))
+    edited = tab.reviewed()
+    tab._update_subfolder_actions()
+    for action in (tab.rename_subfolder_action, tab.copy_subfolder_action,
+                   tab.notes_subfolder_action, tab.delete_subfolder_action,
+                   tab.spike2_subfolder_action, tab.browse_subfolder_action):
+        assert action.isEnabled()
+    asked = []
+
+    # Rename…: still edited, by its new name
+    _answer(app, asked, "Spike_Control")
+    tab.rename_subfolder_action.trigger()
+    assert asked[-1] == ("Rename Subfolder", "Spike_Record_A_All_0")
+    assert tab.reviewed() is edited and edited.name == "Spike_Control"
+    assert combo.currentText() == "Spike_Control" and tab.review_box.isChecked()
+
+    # Copy…: the original still edited
+    _answer(app, asked, "Spike_Control_copy")
+    tab.copy_subfolder_action.trigger()
+    assert asked[-1] == ("Copy Subfolder", "Spike_Control")
+    assert "Spike_Control_copy" in app.demo.toolfolders
+    assert tab.reviewed() is edited
+
+    # Notes…, Show in Browser, Show in Spike2
+    opened = []
+    spike2._open_notes = lambda notes, owner, choices=None: opened.append(choices.current)
+    tab.notes_subfolder_action.trigger()
+    assert opened == ["Spike_Control"]
+    shown = []
+    spike2._folder_actions.browse_requested.connect(shown.append)
+    tab.browse_subfolder_action.trigger()
+    assert shown == [edited]
+    tab.spike2_subfolder_action.trigger()
+    assert spike2.toolfolder() is edited and tab.mode_tabs.currentWidget() is spike2
+    tab.mode_tabs.setCurrentWidget(tab.spike1_page)
+
+    # Delete… cancelled: still edited; deleted: Edit off
+    _answer(app, asked, False)
+    tab.delete_subfolder_action.trigger()
+    assert tab.reviewed() is edited
+    _answer(app, asked, None)
+    tab.delete_subfolder_action.trigger()
+    assert asked[-1] == ("Delete Subfolder", "Spike_Control")
+    assert "Spike_Control" not in app.demo.toolfolders
+    assert not tab.review_box.isChecked() and tab.reviewed() is None
+    assert not combo.isEnabled() and not tab.subfolder_menu_button.isEnabled()

@@ -200,3 +200,16 @@ def test_edges_are_wide_enough_to_grab(app):
     for line in region.lines:
         assert line.pen.width() == 2
         assert line.hoverPen.width() == 4  # wider under the pointer
+
+
+def test_shading_is_faint_and_stays_so_under_the_mouse(app):
+    """The shading between the edges: the range's colour at a low alpha, so
+    the trace under it reads clearly; the same while the mouse is over it
+    (not pyqtgraph's own, darker hover fill)."""
+    from pyneuromatic.gui.plot_ranges import RangeOverlay
+    region = _regions(app)["window"]
+    brush, hover = region.brush.color(), region.hoverBrush.color()
+    assert brush.alpha() == RangeOverlay.BRUSH_ALPHA == 20
+    assert hover == brush
+    region.setMouseHover(True)  # as the pointer passes over it
+    assert region.currentBrush.color() == brush

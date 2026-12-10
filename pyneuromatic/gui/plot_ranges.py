@@ -59,7 +59,8 @@ MODES = ("on", "frozen", "off")
 class RangeOverlay(QtCore.QObject):
     """Draws a tool's ranges over a pyqtgraph plot and sends drags back."""
 
-    BRUSH_ALPHA = 40
+    # The shading between the edges: faint, so the trace under it reads clearly
+    BRUSH_ALPHA = 20
     # Edges: wide enough to grab easily; wider under the pointer, which also
     # widens where they can be grabbed (pyqtgraph uses the wider pen)
     EDGE_WIDTH = 2
@@ -183,6 +184,9 @@ class RangeOverlay(QtCore.QObject):
         region.blockSignals(True)
         region.setRegion(drawn)
         region.setBrush(pg.mkBrush(fill))
+        # The same while the mouse is over it (pyqtgraph's own hover fill is
+        # its default blue at alpha 50, set before ours: darker)
+        region.setHoverBrush(pg.mkBrush(fill))
         for line, unbounded in zip(region.lines,
                                    (math.isinf(plot_range.xbgn), math.isinf(plot_range.xend))):
             style = QtCore.Qt.PenStyle.DashLine if unbounded else QtCore.Qt.PenStyle.SolidLine

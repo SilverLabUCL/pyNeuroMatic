@@ -412,15 +412,37 @@ class SpikeToolTab(SelectionRunTab):
             "Edit a Spike subfolder made by Run or ⋯ New Subfolder (empty, to mark "
             "spikes by hand)")
         review_row.addWidget(self.review_combo)
+        # The Subfolder ⋯ menu, as Fit1's (#583): New Subfolder…, and
+        # Spike2's subfolder actions, for the subfolder edited
         menu = QtWidgets.QMenu("Subfolder", self)
         menu.setToolTipsVisible(True)
         self.new_subfolder_action = menu.addAction("New Subfolder…")
         self.new_subfolder_action.setToolTip(
             "A new empty Spike subfolder, to mark spikes by hand")
+        menu.addSeparator()
+        self.rename_subfolder_action = menu.addAction("Rename…")
+        self.rename_subfolder_action.setToolTip(
+            "Rename the subfolder (its name keeps Spike_)")
+        self.copy_subfolder_action = menu.addAction("Copy…")
+        self.copy_subfolder_action.setToolTip("Copy the subfolder")
+        self.notes_subfolder_action = menu.addAction("Notes…")
+        self.notes_subfolder_action.setToolTip(
+            "Show, add, edit, delete the subfolder's notes")
+        self.delete_subfolder_action = menu.addAction("Delete…")
+        self.delete_subfolder_action.setToolTip("Delete the subfolder and its data")
+        menu.addSeparator()
         self.spike2_subfolder_action = menu.addAction("Show in Spike2")
         self.spike2_subfolder_action.setToolTip("Show the subfolder in Spike2")
+        self.browse_subfolder_action = menu.addAction("Show in Browser")
+        self.browse_subfolder_action.setToolTip("Show the subfolder in the browser")
+        menu.aboutToShow.connect(self._update_subfolder_actions)
         self.new_subfolder_action.triggered.connect(lambda: self.new_subfolder(ask=True))
+        self.rename_subfolder_action.triggered.connect(lambda: self.rename_subfolder())
+        self.copy_subfolder_action.triggered.connect(lambda: self.copy_subfolder())
+        self.notes_subfolder_action.triggered.connect(lambda: self.subfolder_notes())
+        self.delete_subfolder_action.triggered.connect(lambda: self.delete_subfolder())
         self.spike2_subfolder_action.triggered.connect(lambda: self.show_in_spike2())
+        self.browse_subfolder_action.triggered.connect(lambda: self.subfolder_in_browser())
         self.subfolder_menu = menu
         self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
         review_row.addWidget(self.subfolder_menu_button)
@@ -545,7 +567,7 @@ class SpikeToolTab(SelectionRunTab):
         on = self.review_box.isChecked() and self.review_box.isEnabled()
         self.review_combo.setEnabled(on)
         self.subfolder_menu_button.setEnabled(on)
-        self.spike2_subfolder_action.setEnabled(self.reviewed() is not None)
+        self._update_subfolder_actions()
         name = self.review_combo.currentData()
         self.subfolder_kind_label.setText(self._subfolder_kind(name))
         for widget in (self.detect_button, self.save_spikes_button, self.clear_spikes_button):
@@ -676,6 +698,46 @@ class SpikeToolTab(SelectionRunTab):
         self._refresh_review_combo(select=toolfolder.name)
         self.set_status(f"{toolfolder.name}: empty, to mark spikes by hand")
         return toolfolder.name
+
+    def _update_subfolder_actions(self) -> None:
+        """⋯: New Subfolder…, always; the rest, for a subfolder chosen (as Fit1's)."""
+        chosen = self.reviewed() is not None
+        shared = chosen and self.spike2.has_folder_actions()
+        self.new_subfolder_action.setEnabled(True)
+        for action in (self.rename_subfolder_action, self.copy_subfolder_action,
+                       self.delete_subfolder_action, self.browse_subfolder_action):
+            action.setEnabled(shared)
+        self.notes_subfolder_action.setEnabled(chosen)
+        self.spike2_subfolder_action.setEnabled(chosen)
+
+    # The Subfolder ⋯ menu's actions: Spike2's, for the one edited (as Fit1's)
+
+    def rename_subfolder(self) -> str | None:
+        """Rename… (the strip's prompt, starting on the subfolder edited);
+        still edited, by its new name."""
+        name = self.spike2.rename_subfolder(self.reviewed())
+        self._refresh_review_combo()  # followed (_edited)
+        return name
+
+    def copy_subfolder(self) -> str | None:
+        """Copy… (the strip's prompt, starting on the subfolder edited); the
+        original still edited."""
+        name = self.spike2.copy_subfolder(self.reviewed())
+        self._refresh_review_combo()
+        return name
+
+    def delete_subfolder(self) -> bool:
+        """Delete… (the strip's prompt, starting on the subfolder edited);
+        if it's deleted, Edit is turned off."""
+        deleted = self.spike2.delete_subfolder(self.reviewed())
+        self._refresh_review_combo()
+        return deleted
+
+    def subfolder_notes(self) -> None:
+        self.spike2.show_subfolder_notes(self.reviewed())
+
+    def subfolder_in_browser(self) -> None:
+        self.spike2.show_subfolder_in_browser(self.reviewed())
 
     def show_in_spike2(self) -> None:
         reviewed = self.reviewed()
