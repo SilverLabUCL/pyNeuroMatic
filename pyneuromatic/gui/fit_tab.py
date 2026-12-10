@@ -24,7 +24,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.fit2_view import Fit2Panel, FitPlotView
-from pyneuromatic.gui.plot_marks import PlotMark
+from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.gui.results_panel import fit_names_width, menu_button
 from pyneuromatic.gui.tool_run import SelectionRunTab
@@ -65,7 +65,10 @@ class FitToolTab(SelectionRunTab):
 
     NAME, GUESS, HOLD, FIT, ERROR = range(5)  # the parameter table's columns
     RANGE_COLOR = "#2563eb"  # as Main1's, Stats1's and Spike1's
-    CURVE_COLOR = "#dc2626"  # what it finds in red, as Stats' and Spike's marks
+    # With Edit on, the subfolder's fits in green, as Spike1's saved spikes
+    # (and Fit2's curves); any other (Edit off: a run's too) in red (#604)
+    CURVE_COLOR = UNSAVED_COLOR
+    SAVED_COLOR = SAVED_COLOR
     RUN_TIP = ("Fit the function to each selected trace and save the results "
                "in a Fit subfolder: FT_ arrays (a row per trace) and Fit_ "
                "curves. Esc or Progress Cancel stops the run")
@@ -231,7 +234,7 @@ class FitToolTab(SelectionRunTab):
                                      self.use_fit_action, self.plot_guess_action])
         self.param_table.setContextMenuPolicy(
             QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
-        layout.addWidget(self.param_table, stretch=1)
+        # Added below Edit's rows and the info line (#604), as Spike1's Results
 
         # A Fit subfolder to work on (#578, #581): a run's, to review, or a
         # new empty one (⋯ › New Subfolder…), to fit by hand
@@ -287,6 +290,10 @@ class FitToolTab(SelectionRunTab):
         self.fit_info_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.fit_info_label)
+        # The parameter table last, taking the rest of the height (#604): the
+        # settings and Edit's controls where Spike1 has them, and the buttons
+        # don't move as a function's parameters change the table's height
+        layout.addWidget(self.param_table, stretch=1)
 
         self.results_group.hide()  # its values are in the table
 
@@ -297,6 +304,7 @@ class FitToolTab(SelectionRunTab):
         self.param_table.itemChanged.connect(self._on_param_edited)
         self.fit_trace_button.clicked.connect(self.fit_this_trace)
         self.review_box.toggled.connect(self._on_review_toggled)
+        self.review_box.toggled.connect(lambda _on: self._lock_run())  # (#604)
         self.review_combo.currentIndexChanged.connect(self._on_review_folder_changed)
         self.clear_fit_button.clicked.connect(self.clear_this_fit)
         self.save_fit_button.clicked.connect(self.save_this_fit)
@@ -777,9 +785,18 @@ class FitToolTab(SelectionRunTab):
         if final:
             self._save_controls()
 
+    def fit_saved(self, data, fit: dict | None) -> bool:
+        """*fit* (the one shown for *data*) is saved in the subfolder Edit
+        shows (green). With Edit off nothing is: a run's fits, Fit this
+        trace's and Auto fit's are red, as Spike1's crossings (#604)."""
+        if fit is None or data is None or self.reviewed() is None:
+            return False
+        return bool(fit.get("saved"))
+
     def plot_marks(self, data) -> list[PlotMark]:
         """The fitted curve of the trace shown, if it has one, or Plot
-        guess's curve (in the fit's red, #580)."""
+        guess's curve (red, #580): green if saved (#604), else red; its
+        residuals the same."""
         marks = []
         guess = self._guess_for(data)
         if guess is not None:
@@ -792,15 +809,16 @@ class FitToolTab(SelectionRunTab):
         x, y = fit["curve"] if "curve" in fit else self._tool.fit_curve(data, fit)
         if len(x) == 0:
             return marks
+        color = self.SAVED_COLOR if self.fit_saved(data, fit) else self.CURVE_COLOR
         marks.append(PlotMark("line", [float(v) for v in x], [float(v) for v in y],
-                              self.CURVE_COLOR, label="fit"))
+                              color, label="fit"))
         # Its residuals, in the pane above the trace (#589)
         if self._tool.plot_residuals and "residuals" in fit and "x" in fit:
             rx = np.asarray(fit["x"], dtype=float)
             ry = np.asarray(fit["residuals"], dtype=float)
             if rx.size and rx.size == ry.size:
                 marks.append(PlotMark("residuals", rx.tolist(), ry.tolist(),
-                                      self.CURVE_COLOR, label="residuals"))
+                                      color, label="residuals"))
         return marks
 
     def residuals_pane(self) -> bool:
@@ -977,6 +995,7 @@ class FitToolTab(SelectionRunTab):
         self.subfolder_menu_button.setEnabled(on)
         self._update_subfolder_actions()
         self._show_subfolder_kind()
+        self._lock_run()  # Run greyed out while editing (#604), as Spike1's
 
     def _subfolder_kind(self, name: str | None) -> str:
         """"Manual" (made by New Subfolder…), "Run", or "" (none)."""

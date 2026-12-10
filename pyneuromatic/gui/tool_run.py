@@ -47,6 +47,37 @@ class SelectionRunTab(ToolTabWidget):
         super()._on_selection_changed(selection)
         self._update_run_info()
 
+    # --- Run, greyed out while editing a subfolder (Spike1 #602, Fit1 #604) ---
+
+    RUN_LOCKED_TIP = "Turn Edit off to Run"
+
+    def _editing(self) -> bool:
+        """Edit is on (a tab with Fit1's / Spike1's Edit checkbox)."""
+        box = getattr(self, "review_box", None)
+        return box is not None and box.isChecked()
+
+    def _lock_run(self) -> None:
+        """With Edit on, Run is greyed out: it acts on the strip's selection,
+        making a new subfolder (or, with Overwrite results, clearing …_0,
+        maybe the one edited); Edit acts on one trace of the subfolder
+        chosen. Not while running: Cancel stays."""
+        if self._running:
+            return
+        editing = self._editing()
+        self.run_button.setEnabled(not editing)
+        self.run_button.setToolTip(self.RUN_LOCKED_TIP if editing else self.RUN_TIP)
+
+    def _show_run_button(self, running: bool) -> None:
+        super()._show_run_button(running)
+        if not running:
+            self._lock_run()  # a run ended with Edit on: still locked
+
+    def _on_run_clicked(self) -> None:
+        if not self._running and self._editing():
+            self.set_status(self.RUN_LOCKED_TIP)
+            return
+        super()._on_run_clicked()
+
     def _update_run_info(self) -> None:
         """Show beside Run how many epochs or data arrays it will analyse, e.g. "n=9"."""
         try:

@@ -21,6 +21,7 @@ from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.context_views import ValuesPlot
 from pyneuromatic.gui.main_tab import ChannelArrays, PlotOptions, Selected, SelectionPlot
+from pyneuromatic.gui.plot_marks import SAVED_COLOR
 from pyneuromatic.gui.results_panel import ResultsPanel, note_fields, runs_text
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
@@ -30,7 +31,7 @@ CURVES, RESIDUALS = "Fit_", "Res_"
 # The rows' data and epochs, not results to list
 ROW_ARRAYS = ("FT_data_names", "FT_epoch_num")
 
-FIT_COLOR = "#dc2626"  # as Fit1's fit curve
+FIT_COLOR = SAVED_COLOR  # saved fits: green, as Fit1's with Edit on (#604)
 RESIDUAL_COLOR = "#000000"
 
 

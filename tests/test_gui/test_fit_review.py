@@ -258,9 +258,14 @@ def test_fit2_follows_a_clear_and_a_save(app):
 
 
 def test_a_new_run_is_reviewed(app):
+    """Run is greyed out while editing (#604); with Edit off, Run, then Edit
+    on again: the new run's subfolder is edited."""
     tab = app.fit
     tab.review("Fit_Exp_Record_A_All_0")
+    assert not tab.run_button.isEnabled()
+    tab.review_box.setChecked(False)
     tab.run_button.click()
+    tab.review_box.setChecked(True)
     assert tab.reviewed().name == "Fit_Exp_Record_A_All_1"
 
 

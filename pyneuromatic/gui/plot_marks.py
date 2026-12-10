@@ -24,6 +24,13 @@ except ImportError:  # pragma: no cover - optional GUI dependency
     pg = None
 
 
+# What a tool finds on the trace (#602, #604): not saved (a preview, e.g.
+# Spike1's crossings, Fit1's Fit this trace) in red; saved in its subfolder
+# in green (blue is the tools' X ranges and levels)
+UNSAVED_COLOR = "#dc2626"
+SAVED_COLOR = "#16a34a"
+
+
 @dataclass
 class PlotMark:
     """A line through *x*, *y* ("line"), or markers at them ("points"); or
@@ -185,4 +192,4 @@ class MarkOverlay(QtCore.QObject):
             plot.getAxis("left").setWidth(width)
 
 
-__all__ = ["MarkOverlay", "PlotMark"]
+__all__ = ["MarkOverlay", "PlotMark", "SAVED_COLOR", "UNSAVED_COLOR"]

@@ -30,7 +30,7 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui import table_format
 from pyneuromatic.gui.context_views import ValuesPlot
 from pyneuromatic.gui.plot_levels import PlotLevel
-from pyneuromatic.gui.plot_marks import PlotMark
+from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.gui.results_panel import fit_names_width, menu_button
 from pyneuromatic.gui.spike2_view import Spike2Panel, SpikeTables
@@ -57,8 +57,8 @@ class SpikeToolTab(SelectionRunTab):
     # As Stats1's: its X range and level in blue, what it finds in red
     RANGE_COLOR = "#2563eb"
     LEVEL_COLOR = "#2563eb"
-    MARK_COLOR = "#dc2626"  # spikes not saved: hollow (#602)
-    SAVED_COLOR = "#16a34a"  # spikes saved in the subfolder edited: filled
+    MARK_COLOR = UNSAVED_COLOR  # spikes not saved: hollow (#602)
+    SAVED_COLOR = SAVED_COLOR  # spikes saved in the subfolder edited: filled
     SELECTED_OUTLINE = "#000000"  # saved spikes selected (to delete): larger, outlined
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
@@ -576,33 +576,6 @@ class SpikeToolTab(SelectionRunTab):
                        self.edit_info_label):
             widget.setVisible(on)
         self._lock_run()
-
-    RUN_LOCKED_TIP = "Turn Edit off to Run"
-
-    def _editing(self) -> bool:
-        return hasattr(self, "review_box") and self.review_box.isChecked()
-
-    def _lock_run(self) -> None:
-        """With Edit on, Run is greyed out (#602): it acts on the strip's
-        selection, making a new subfolder (or, with Overwrite results,
-        clearing …_0, maybe the one edited); Edit acts on one trace of the
-        subfolder chosen. Not while running: Cancel stays."""
-        if self._running:
-            return
-        editing = self._editing()
-        self.run_button.setEnabled(not editing)
-        self.run_button.setToolTip(self.RUN_LOCKED_TIP if editing else self.RUN_TIP)
-
-    def _show_run_button(self, running: bool) -> None:
-        super()._show_run_button(running)
-        if not running:
-            self._lock_run()  # a run ended with Edit on: still locked
-
-    def _on_run_clicked(self) -> None:
-        if not self._running and self._editing():
-            self.set_status(self.RUN_LOCKED_TIP)
-            return
-        super()._on_run_clicked()
 
     def _subfolder_kind(self, name: str | None) -> str:
         """"Manual" (made by New Subfolder…), "Run", or "" (none)."""
