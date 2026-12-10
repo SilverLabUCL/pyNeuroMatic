@@ -1970,6 +1970,39 @@ class TestNMMainOpArithmetic(unittest.TestCase):
         notes = [e["note"] for e in d.notes._entries]
         self.assertTrue(any("NMArithmetic(factor=2, op='x')" in n for n in notes))
 
+    # NaN, inf, -inf: only "= set to" (#577)
+
+    def test_assign_nan_and_inf(self):
+        for value in (math.nan, math.inf, -math.inf):
+            result = self._run_scalar([1.0, 2.0, 3.0], factor=value, op="=")
+            np.testing.assert_array_equal(result, [value] * 3)
+
+    def test_nonfinite_refused_with_other_ops(self):
+        for op in ("x", "/", "+", "-", "**"):
+            for factor in (math.nan, math.inf, -math.inf, [1.0, math.nan],
+                           {"RecordA0": math.inf}):
+                with self.assertRaisesRegex(ValueError, "only with = set to"):
+                    NMMainOpArithmetic(factor=factor, op=op)
+
+    def test_nonfinite_refused_when_op_or_factor_changes(self):
+        op = NMMainOpArithmetic(factor=math.nan, op="=")
+        with self.assertRaisesRegex(ValueError, "only with = set to"):
+            op.op = "+"
+        self.assertEqual(op.op, "=")  # unchanged
+        op = NMMainOpArithmetic(factor=2.0, op="x")
+        with self.assertRaisesRegex(ValueError, "only with = set to"):
+            op.factor = math.inf
+
+    def test_nan_command_runs_again(self):
+        """float('nan'), not a bare nan Python can't run."""
+        for factor, written in ((math.nan, "float('nan')"), (-math.inf, "float('-inf')"),
+                                ([math.inf, 2.0], "[float('inf'), 2.0]"),
+                                ({"RecA0": math.nan}, "{'RecA0': float('nan')}")):
+            text = NMMainOpArithmetic(factor=factor, op="=")._op_params_str()
+            self.assertEqual(text, "factor=%s, op='='" % written)
+            again = eval("NMMainOpArithmetic(%s)" % text)
+            self.assertEqual(repr(again.factor), repr(factor))
+
 
 # ===========================================================================
 # TestNMMainOpArithmeticByArray

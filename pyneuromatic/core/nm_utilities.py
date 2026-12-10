@@ -777,6 +777,19 @@ def kwargs_repr(
     return "".join(", " + w for w in written)
 
 
+def number_repr(value):
+    """*value* as Python for a command: repr, except NaN, inf and -inf as
+    ``float('nan')``, ``float('inf')``, ``float('-inf')`` (repr's ``nan``
+    and ``inf`` aren't names Python knows); in a list or dict too (#577)."""
+    if isinstance(value, list):
+        return "[%s]" % ", ".join(number_repr(v) for v in value)
+    if isinstance(value, dict):
+        return "{%s}" % ", ".join("%r: %s" % (k, number_repr(v)) for k, v in value.items())
+    if isinstance(value, float) and not math.isfinite(value):
+        return "float('%s')" % ("nan" if math.isnan(value) else "-inf" if value < 0 else "inf")
+    return repr(value)
+
+
 def names_repr(names: list[str]) -> str:
     """*names* as Python for a command: the list, or (when shorter) numbered
     names written as ranges, so a long list stays short and still runs::
