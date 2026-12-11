@@ -185,7 +185,7 @@ def test_decimals_apply_to_the_tables(app):
 
 
 def test_plot_x_epoch(app):
-    """Plot x: epoch (as Stats2): a row array against SP_epoch_num, or off,
+    """Plot x › epoch (as Stats2): a row array against SP_epoch_num, or off,
     the row index; not for the raster."""
     app.spike.spike_tool.results_all_epochs = False
     app.selection_model.update(epoch_set="All")
@@ -193,7 +193,7 @@ def test_plot_x_epoch(app):
     panel = app.spike.spike2
     panel.show_toolfolder(app.spike.spike_tool.toolfolder)
     texts = [a.text() for a in panel.plot_menu.actions() if not a.isSeparator()]
-    assert texts == ["Plot", "Plot x: epoch", "Table", "Raster", "PST...", "ISI...",
+    assert texts == ["Plot", "Plot x", "Table", "Raster", "PST...", "ISI...",
                      "Waveforms...", "Show in Browser"]
     action = panel.epoch_x_action
     panel.select_array("SP_count")

@@ -558,6 +558,9 @@ class StatsToolTab(SelectionRunTab):
         self.stats2.plot_requested.connect(self._show_plot_values)
         # Stats2 ⋯ › Table: its tables, the chosen array's column (#523)
         self.stats2.table_requested.connect(lambda: self.view_requested.emit("table"))
+        # Stats2 ⋯ › Show window and count arrays: the Settings › Stats option
+        self.stats2.detail_arrays_requested.connect(
+            lambda on: self.set_config_option("detail_arrays", bool(on)))
         # The plot follows the array chosen in Stats2, e.g. after a run
         self.stats2.array_changed.connect(self._plot_selected_array)
         self._plot_selected_array()
@@ -716,7 +719,7 @@ class StatsToolTab(SelectionRunTab):
              self._config_tips[key]) for key in self._config_keys]
         if self._settings is not None:  # how values show: the app's settings
             options.append((
-                "detail_arrays", "Show index and count ST_ arrays", self.detail_arrays(),
+                "detail_arrays", "Show window and count ST_ arrays", self.detail_arrays(),
                 "Also list the index and point-count arrays (i, i0, i1, n, nans, "
                 "infs) and the epoch numbers, in the Stats tables and Stats2's "
                 "Array list"))
@@ -731,6 +734,10 @@ class StatsToolTab(SelectionRunTab):
     def set_config_option(self, key: str, value) -> None:
         """Set an option from Settings › Stats (used from the next run)."""
         if key in ("decimals", "detail_arrays"):  # how values show (settings, not the tool's)
+            if self._settings is None:  # no settings: shown, not kept
+                if key == "detail_arrays":
+                    self.stats2.set_detail_arrays(bool(value))
+                return
             if key == "decimals":
                 self._settings.stats_decimals = int(value)
             else:

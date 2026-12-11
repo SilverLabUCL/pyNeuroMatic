@@ -25,6 +25,91 @@ MENU_BUTTON_STYLE = "QToolButton::menu-indicator { image: none; width: 0px; }"
 
 _NOTE_PAIR = re.compile(r"(\w+)=([^,()]+)")
 
+# Plot x: an array of these tools' subfolders, its rows paired by epoch
+# (#613), e.g. an IV or FI relation
+X_TOOLFOLDERS = ("Stats_", "Spike_", "Fit_")
+# Row arrays that aren't values to plot against
+_NOT_X = ("SP_RX", "SP_RY")
+# Window and count arrays, listed only with their tool's preference (Settings
+# › Stats' and › Fit's "Show window and count ... arrays"), as Stats2 and
+# Fit2 list them
+STATS_DETAIL_SUFFIXES = ("i", "i0", "i1", "n", "nans", "infs")
+FIT_WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+
+
+def window_or_count_array(name: str) -> bool:
+    """*name* is a Stats or Fit window or count array (e.g. ST_w0_max_i0,
+    FT_nans), hidden unless asked for."""
+    if name.startswith("ST_"):
+        return name.rsplit("_", 1)[-1] in STATS_DETAIL_SUFFIXES
+    return name in FIT_WINDOW_ARRAYS
+
+
+def epoch_array(toolfolder: NMToolFolder):
+    """*toolfolder*'s rows' epoch numbers (ST_/SP_/FT_epoch_num), or None."""
+    for name in toolfolder.data.keys():
+        if name.endswith("_epoch_num"):
+            data = toolfolder.data.get(name)
+            if data is not None and data.nparray is not None:
+                return data
+    return None
+
+
+def x_arrays(toolfolder: NMToolFolder, window_arrays: bool = True) -> list[str]:
+    """*toolfolder*'s arrays with a value per epoch row (#613): numbers, as
+    many as its epoch numbers; not those numbers, nor the rows' names; nor,
+    unless *window_arrays*, its window and count arrays."""
+    epochs = epoch_array(toolfolder)
+    if epochs is None:
+        return []
+    n = len(epochs.nparray)
+    names = []
+    for name in toolfolder.data.keys():
+        data = toolfolder.data.get(name)
+        values = data.nparray if data is not None else None
+        if (name == epochs.name or name.endswith("_data_names") or name in _NOT_X
+                or name.startswith("H_") or not isinstance(values, np.ndarray)
+                or values.ndim != 1 or len(values) != n
+                or not np.issubdtype(values.dtype, np.number)
+                or (not window_arrays and window_or_count_array(name))):
+            continue
+        names.append(name)
+    return names
+
+
+def repeated_epoch(epochs) -> int | None:
+    """The first epoch number found more than once in *epochs*, or None."""
+    numbers = [int(e) for e in epochs]
+    repeated = sorted({e for e in numbers if numbers.count(e) > 1})
+    return repeated[0] if repeated else None
+
+
+def pair_by_epoch(y, y_epochs, x, x_epochs) -> tuple[np.ndarray, np.ndarray, int, int, int]:
+    """*y* and *x* paired by their rows' epoch numbers (#613), in x order,
+    rows with a NaN left out: (y, x, epochs only in y, only in x, NaN).
+    Raises ValueError for an epoch number repeated (which row is it?)."""
+    for epochs in (y_epochs, x_epochs):
+        repeated = repeated_epoch(epochs)
+        if repeated is not None:
+            raise ValueError("epoch %d more than once" % repeated)
+    x_by_epoch = {int(e): float(v) for e, v in zip(x_epochs, x)}
+    pairs, nans = [], 0
+    for e, value in zip(y_epochs, y):
+        if int(e) not in x_by_epoch:
+            continue
+        pair = (x_by_epoch[int(e)], float(value))
+        if np.isnan(pair).any():
+            nans += 1
+            continue
+        pairs.append(pair)
+    pairs.sort()
+    common = {int(e) for e in y_epochs} & set(x_by_epoch)
+    only_y = len({int(e) for e in y_epochs} - common)
+    only_x = len(set(x_by_epoch) - common)
+    xs = np.array([p[0] for p in pairs], dtype=float)
+    ys = np.array([p[1] for p in pairs], dtype=float)
+    return ys, xs, only_y, only_x, nans
+
 
 def note_fields(data, kind: str) -> dict[str, str]:
     """The fields of *data*'s note written by tool *kind*, e.g. "NMStats(win=w0,
@@ -205,15 +290,25 @@ class ResultsPanel(QtWidgets.QWidget):
         self.plot_action = self.plot_menu.addAction("Plot")
         self.plot_action.setToolTip("Show the chosen array in the Plot panel")
         self.plot_action.triggered.connect(lambda _checked=False: self.plot_selected())
-        self.epoch_x_action = None
+        self.epoch_x_action = self.index_x_action = self.plot_x_menu = None
+        self._plot_x: Any = "epoch"  # "epoch", "index" or (subfolder, array)
+        self._x_actions: list = []  # Plot x's subfolders and their arrays
         if self.EPOCH_ARRAY:
-            # Plot against the rows' epoch numbers (#476), not the row index
-            self.epoch_x_action = self.plot_menu.addAction("Plot x: epoch")
+            # Plot x (#613): the rows' epoch numbers (#476), the row index, or
+            # an array of a Stats, Spike or Fit subfolder, paired by epoch
+            self.plot_x_menu = self.plot_menu.addMenu("Plot x")
+            self.plot_x_menu.setToolTipsVisible(True)
+            self.epoch_x_action = self.plot_x_menu.addAction("epoch")
             self.epoch_x_action.setCheckable(True)
             self.epoch_x_action.setChecked(True)
-            self.epoch_x_action.setToolTip(
-                f"Plot against the epoch numbers ({self.EPOCH_ARRAY}); off: the row index")
-            self.epoch_x_action.toggled.connect(lambda _on: self.array_changed.emit())
+            self.epoch_x_action.setToolTip(f"Plot against the epoch numbers ({self.EPOCH_ARRAY})")
+            self.epoch_x_action.toggled.connect(self._on_epoch_x_toggled)
+            self.index_x_action = self.plot_x_menu.addAction("row index")
+            self.index_x_action.setCheckable(True)
+            self.index_x_action.setToolTip("Plot against the row index (0, 1, 2...)")
+            self.index_x_action.toggled.connect(self._on_index_x_toggled)
+            self.plot_x_menu.addSeparator()
+            self.plot_x_menu.aboutToShow.connect(self.fill_plot_x_menu)
         self._add_plot_options(self.plot_menu)
         self.plot_menu.addSeparator()
         self.table_action = self.plot_menu.addAction("Table")
@@ -461,17 +556,183 @@ class ResultsPanel(QtWidgets.QWidget):
             ylabel += f" ({data.yscale.units})"
         return (f"{toolfolder.name}: {name}", counts, x, xlabel, ylabel, "histogram")
 
-    def epoch_x(self, toolfolder: NMToolFolder, n: int) -> tuple:
+    def epoch_x(self, toolfolder: NMToolFolder, n: int, epoch: bool | None = None) -> tuple:
         """The Plot's x for *n* rows: their epoch numbers (:attr:`EPOCH_ARRAY`,
-        #476) if there are and "Plot x: epoch" is on, else the row index
-        (None); with the x axis label."""
+        #476) if there are and "Plot x: epoch" is on (or *epoch*), else the
+        row index (None); with the x axis label."""
         epochs = toolfolder.data.get(self.EPOCH_ARRAY) if self.EPOCH_ARRAY else None
         usable = epochs is not None and epochs.nparray is not None and len(epochs.nparray) == n
         if self.epoch_x_action is not None:
             self.epoch_x_action.setEnabled(usable)
-            if usable and self.epoch_x_action.isChecked():
+            if epoch is None:
+                epoch = self._plot_x == "epoch"
+            if usable and epoch:
                 return epochs.nparray, "epoch"
         return None, "data index"
+
+    # --- Plot x: epoch, row index, or another results array (#613) -----------
+
+    def plot_x(self) -> Any:
+        """Plot x: "epoch", "index", or (subfolder, array)."""
+        return self._plot_x
+
+    def set_plot_x(self, choice: Any) -> None:
+        """Plot against "epoch", "index" or (subfolder, array) of a Stats,
+        Spike or Fit subfolder of the current folder, kept until changed."""
+        if isinstance(choice, list):
+            choice = tuple(choice)
+        self._plot_x = choice
+        for action, on in ((self.epoch_x_action, choice == "epoch"),
+                           (self.index_x_action, choice == "index")):
+            if action is not None:
+                action.blockSignals(True)
+                action.setChecked(on)
+                action.blockSignals(False)
+        for action in self._x_actions:
+            if action.isCheckable():
+                action.setChecked(action.data() == choice)
+        self.array_changed.emit()
+
+    def _on_epoch_x_toggled(self, on: bool) -> None:
+        if on:
+            self.set_plot_x("epoch")
+        elif self._plot_x == "epoch":  # unchecked: the row index, as before
+            self.set_plot_x("index")
+
+    def _on_index_x_toggled(self, on: bool) -> None:
+        if on:
+            self.set_plot_x("index")
+        elif self._plot_x == "index":
+            self.set_plot_x("epoch")
+
+    def _enable_plot_x(self, enabled: bool) -> None:
+        """Plot x off for an array with its own x (e.g. a histogram's bins)."""
+        if self.plot_x_menu is not None:
+            self.plot_x_menu.menuAction().setEnabled(enabled)
+            self.epoch_x_action.setEnabled(enabled)
+
+    def window_arrays_shown(self, toolfolder: NMToolFolder) -> bool:
+        """Plot x lists *toolfolder*'s window and count arrays: Settings ›
+        Stats' "Show window and count ST_ arrays", or › Fit's FT_ one."""
+        if toolfolder.name.startswith("Stats_"):
+            return bool(getattr(self._manager.settings, "stats_detail_arrays", False))
+        if toolfolder.name.startswith("Fit_"):
+            fit = getattr(self._manager, "fit", None)
+            return bool(getattr(fit, "show_window_arrays", True))
+        return True
+
+    def listed_x_arrays(self, toolfolder: NMToolFolder) -> list[str]:
+        """Plot x's list of *toolfolder*'s arrays (#613)."""
+        return x_arrays(toolfolder, self.window_arrays_shown(toolfolder))
+
+    def x_toolfolders(self) -> list[NMToolFolder]:
+        """The current folder's Stats, Spike and Fit subfolders with arrays
+        to plot against (#613)."""
+        if self._folder is None:
+            return []
+        return [self._folder.toolfolders.get(name)
+                for name in self._folder.toolfolders.keys()
+                if name.startswith(X_TOOLFOLDERS)
+                and self.listed_x_arrays(self._folder.toolfolders.get(name))]
+
+    def plotted_y(self) -> tuple | None:
+        """(subfolder, array) of the array chosen to plot, or None."""
+        toolfolder, name = self.toolfolder(), self.selected_array()
+        if toolfolder is None or name is None:
+            return None
+        return toolfolder.name, name
+
+    def fill_plot_x_menu(self) -> None:
+        """Plot x's lists: a subfolder each, its arrays (as it's shown); the
+        plotted array greyed (y against itself)."""
+        menu = self.plot_x_menu
+        for action in self._x_actions:
+            menu.removeAction(action)
+        self._x_actions = []
+        self._x_array()  # a choice gone (deleted): epoch again
+        toolfolders = self.x_toolfolders()
+        if not toolfolders:
+            action = menu.addAction("(no Stats, Spike or Fit results)")
+            action.setEnabled(False)
+            self._x_actions.append(action)
+            return
+        plotted = self.plotted_y()
+        for toolfolder in toolfolders:
+            submenu = QtWidgets.QMenu(toolfolder.name, menu)
+            submenu.setToolTipsVisible(True)
+            for name in self.listed_x_arrays(toolfolder):
+                action = submenu.addAction(name)
+                action.setCheckable(True)
+                action.setData((toolfolder.name, name))
+                if (toolfolder.name, name) == plotted:
+                    action.setEnabled(False)
+                    action.setToolTip("The plotted array")
+                action.setChecked(self._plot_x == (toolfolder.name, name))
+                action.triggered.connect(
+                    lambda _on, c=(toolfolder.name, name): self.set_plot_x(c))
+                self._x_actions.append(action)
+            self._x_actions.append(menu.addMenu(submenu))
+
+    def _x_array(self):
+        """The array chosen as Plot x and its subfolder, or None (a choice
+        whose array is gone: epoch again)."""
+        if not isinstance(self._plot_x, tuple):
+            return None
+        name, array = self._plot_x
+        toolfolder = self._folder.toolfolders.get(name) if self._folder is not None else None
+        if toolfolder is None or array not in self.listed_x_arrays(toolfolder):
+            self.set_plot_x("epoch")
+            return None
+        return toolfolder, toolfolder.data.get(array)
+
+    def x_values(self, toolfolder: NMToolFolder, y) -> tuple:
+        """The Plot's (y, x, x label, title's end) for the chosen array's
+        values *y*: against epoch or the row index (:meth:`epoch_x`), or
+        Plot x's array, rows paired by epoch, in x order (#613)."""
+        self._enable_plot_x(True)
+        chosen = self._x_array()
+        if chosen is None:
+            self._show_message()
+            x, xlabel = self.epoch_x(toolfolder, len(y))
+            return y, x, xlabel, ""
+        x_folder, x_data = chosen
+        if (x_folder.name, x_data.name) == self.plotted_y():  # kept for other arrays
+            x, xlabel = self.epoch_x(toolfolder, len(y), epoch=True)
+            self._show_note(f"Plot x is the plotted array: plotted against {xlabel}")
+            return y, x, xlabel, ""
+        vs = f" vs {x_folder.name}/{x_data.name}"
+        epochs = toolfolder.data.get(self.EPOCH_ARRAY)
+        if epochs is None or epochs.nparray is None or len(epochs.nparray) != len(y):
+            self._show_note(f"Can't pair by epoch: {toolfolder.name} has no epoch "
+                            f"numbers ({self.EPOCH_ARRAY})")
+            return np.array([]), np.array([]), self._x_label(x_data), vs
+        x_epochs = epoch_array(x_folder).nparray
+        for where, numbers in ((toolfolder, epochs.nparray), (x_folder, x_epochs)):
+            repeated = repeated_epoch(numbers)
+            if repeated is not None:  # which row is it?
+                self._show_note(f"Can't pair by epoch: {where.name} has epoch "
+                                f"{repeated} more than once")
+                return np.array([]), np.array([]), self._x_label(x_data), vs
+        ys, xs, only_y, only_x, nans = pair_by_epoch(y, epochs.nparray, x_data.nparray, x_epochs)
+        n = len(ys) + nans
+        note = f"{n} epoch{'s' * (n != 1)} paired"
+        if only_y:
+            note += f"; {only_y} only in {toolfolder.name}"
+        if only_x:
+            note += f"; {only_x} only in {x_folder.name}"
+        if nans:
+            note += f"; {nans} with NaN left out"
+        self._show_note(note)
+        return ys, xs, self._x_label(x_data), vs
+
+    @staticmethod
+    def _x_label(data) -> str:
+        units = data.yscale.units
+        return f"{data.name} ({units})" if units else data.name
+
+    def _show_note(self, note: str) -> None:
+        self.message_label.setText(note)
+        self.message_label.setVisible(bool(note))
 
     def plot_selected(self) -> None:
         values = self.selected_plot()

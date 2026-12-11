@@ -213,7 +213,7 @@ def test_decimals_shown_in_settings(app, qtbot):
 
 
 def test_index_and_count_arrays_in_settings(app, qtbot):
-    """Settings › Stats › Show index and count ST_ arrays, before Decimals displayed,
+    """Settings › Stats › Show window and count ST_ arrays, before Decimals displayed,
     off by default: Stats2's tables and Array list; saved with the settings;
     no All columns checkbox in Stats2 (#496)."""
     tab = app.stats
@@ -226,7 +226,7 @@ def test_index_and_count_arrays_in_settings(app, qtbot):
     dialog = app.settings_dialog()
     qtbot.addWidget(dialog)
     box = dialog.tool_checkboxes["Stats"]["detail_arrays"]
-    assert box.text() == "Show index and count ST_ arrays" and not box.isChecked()
+    assert box.text() == "Show window and count ST_ arrays" and not box.isChecked()
     names = [stats2.array_combo.itemText(i) for i in range(stats2.array_combo.count())]
     assert "ST_w0_mean_y" in names
     assert not [n for n in names if n.rsplit("_", 1)[-1] in ("i", "n", "nans") or
@@ -236,3 +236,25 @@ def test_index_and_count_arrays_in_settings(app, qtbot):
     names = [stats2.array_combo.itemText(i) for i in range(stats2.array_combo.count())]
     assert "ST_epoch_num" in names and "ST_w0_mean_n" in names
     assert "ST_epoch_num" in stats2.tables.columns
+
+
+def test_window_and_count_arrays_in_the_array_menu(app):
+    """Stats2's Array ⋯ › Show window and count arrays, as Fit2's: the
+    Settings › Stats option, both ways."""
+    tab = app.stats
+    tab.measurement_combo.setCurrentText("mean")
+    tab.run_button.click()
+    stats2 = tab.stats2
+    action = stats2.detail_arrays_action
+    texts = [a.text() for a in stats2.plot_menu.actions() if a.text()]
+    assert texts == ["Plot", "Plot x", "Table", "Histogram...", "Inequality...",
+                     "Show window and count arrays", "Show in Browser"]
+    assert action.isCheckable() and not action.isChecked()
+    action.trigger()  # on: listed, and kept in Settings
+    assert app.manager.settings.stats_detail_arrays is True
+    names = [stats2.array_combo.itemText(i) for i in range(stats2.array_combo.count())]
+    assert "ST_w0_mean_n" in names and "ST_w0_mean_i0" in names
+    tab.set_config_option("detail_arrays", False)  # Settings › Stats: the menu follows
+    assert not action.isChecked()
+    names = [stats2.array_combo.itemText(i) for i in range(stats2.array_combo.count())]
+    assert "ST_w0_mean_n" not in names

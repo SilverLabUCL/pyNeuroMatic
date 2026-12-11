@@ -22,7 +22,8 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.context_views import ValuesPlot
 from pyneuromatic.gui.main_tab import ChannelArrays, PlotOptions, Selected, SelectionPlot
 from pyneuromatic.gui.plot_marks import SAVED_COLOR
-from pyneuromatic.gui.results_panel import ResultsPanel, note_fields, runs_text
+from pyneuromatic.gui.results_panel import (
+    FIT_WINDOW_ARRAYS, ResultsPanel, note_fields, runs_text)
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
@@ -36,7 +37,7 @@ RESIDUAL_COLOR = "#000000"
 
 
 # Each row's window and points (#585): listed only if asked
-WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+WINDOW_ARRAYS = FIT_WINDOW_ARRAYS
 
 
 def ft_arrays(toolfolder: NMToolFolder, window: bool = False) -> list[str]:
@@ -443,9 +444,8 @@ class Fit2Panel(ResultsPanel):
         name, toolfolder = self.selected_array(), self.toolfolder()
         if name is None or toolfolder is None or name in (CURVES, RESIDUALS):
             return None
-        y = toolfolder.data.get(name).nparray
-        x, xlabel = self.epoch_x(toolfolder, len(y))
-        return (self.title(name), y, x, xlabel, self._axis_label(name), "points")
+        y, x, xlabel, vs = self.x_values(toolfolder, toolfolder.data.get(name).nparray)
+        return (self.title(name) + vs, y, x, xlabel, self._axis_label(name), "points")
 
     def selected_curves(self) -> tuple[Selected, PlotOptions] | None:
         """The fit curves (over their data, with Plot with its data) or the
@@ -453,8 +453,7 @@ class Fit2Panel(ResultsPanel):
         name, toolfolder = self.selected_array(), self.toolfolder()
         if name not in (CURVES, RESIDUALS) or toolfolder is None:
             return None
-        if self.epoch_x_action is not None:
-            self.epoch_x_action.setEnabled(False)  # x: the data's
+        self._enable_plot_x(False)  # x: the data's
         curves = per_trace(toolfolder, name)
         if not curves:
             return None

@@ -289,15 +289,15 @@ class Spike2Panel(ResultsPanel):
             return None
         if name in ("SP_RX", "SP_RY", WAVEFORMS) or self.is_histogram(name):
             # x: spike times, bin edges or the waveforms' times
-            self.epoch_x_action.setEnabled(False)
+            self._enable_plot_x(False)
             if self.is_histogram(name):
                 return self.histogram_plot(toolfolder, name)
             if name == WAVEFORMS:
                 return self.waveforms_plot(toolfolder)
             return self.raster_plot()
-        y = toolfolder.data.get(name).nparray
-        x, xlabel = self.epoch_x(toolfolder, len(y))
-        return (f"{toolfolder.name}: {name}", y, x, xlabel, self._axis_label(name), "points")
+        y, x, xlabel, vs = self.x_values(toolfolder, toolfolder.data.get(name).nparray)
+        return (f"{toolfolder.name}: {name}{vs}", y, x, xlabel, self._axis_label(name),
+                "points")
 
     def _time_units(self, toolfolder: NMToolFolder) -> str:
         """The spike times' units (e.g. ms): SP_RX's, else SP_first's."""
