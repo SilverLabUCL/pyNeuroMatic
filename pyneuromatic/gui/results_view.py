@@ -5,12 +5,13 @@ import math
 import re
 
 import numpy as np
-from PyQt6 import QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.histogram_dialog import HistogramDialog
 from pyneuromatic.gui.inequality_dialog import InequalityDialog
-from pyneuromatic.gui.results_panel import _NOTE_PAIR, ResultsPanel, note_fields, runs_text
+from pyneuromatic.gui.results_panel import (
+    _NOTE_PAIR, STATS_DETAIL_SUFFIXES, ResultsPanel, note_fields, runs_text)
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.gui import table_format
 import pyneuromatic.core.nm_utilities as nmu
@@ -211,7 +212,7 @@ class StatsTables(ResultsTables):
     """
 
     # Bookkeeping arrays hidden unless all columns are requested
-    _DETAIL_SUFFIXES = frozenset(("i", "i0", "i1", "n", "nans", "infs"))
+    _DETAIL_SUFFIXES = frozenset(STATS_DETAIL_SUFFIXES)
 
     def show_window(
         self,
@@ -292,6 +293,10 @@ class Stats2Panel(ResultsPanel):
     EXAMPLE_ARRAY = "ST_w0_max_y"
     EPOCH_ARRAY = "ST_epoch_num"  # Plot x: epoch (#476)
 
+    # Array ⋯ › Show window and count arrays: the Settings › Stats option,
+    # as Fit2's (#585)
+    detail_arrays_requested = QtCore.pyqtSignal(bool)
+
     def __init__(
         self,
         manager: NMManager,
@@ -341,6 +346,14 @@ class Stats2Panel(ResultsPanel):
             "Test the chosen array's values against a condition (e.g. y > 10): "
             "1 or 0 per epoch, saved as IQ_<array>; optionally Epoch Sets of the "
             "epochs that pass and fail")
+        # Settings › Stats' "Show window and count ST_ arrays", here too, as Fit2's
+        self.detail_arrays_action = menu.addAction("Show window and count arrays")
+        self.detail_arrays_action.setCheckable(True)
+        self.detail_arrays_action.setToolTip(
+            "Also list each window's points and counts: i0 and i1 (the window's "
+            "first and last points), i (the point measured), n (points), nans and "
+            "infs, and the epoch numbers. As Settings › Stats")
+        self.detail_arrays_action.toggled.connect(self.detail_arrays_requested)
 
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         details_group = QtWidgets.QGroupBox(self)  # titled by its Results choice
@@ -427,6 +440,9 @@ class Stats2Panel(ResultsPanel):
         """Also show the index and point-count arrays (i, i0, i1, n, nans,
         infs) and the epoch numbers, in the tables and the Array list
         (Settings › Stats, #496); the array chosen stays if still listed."""
+        self.detail_arrays_action.blockSignals(True)  # shows it, asks nothing
+        self.detail_arrays_action.setChecked(bool(on))
+        self.detail_arrays_action.blockSignals(False)
         if bool(on) != self._detail_arrays:
             self._detail_arrays = bool(on)
             self._show_tables()
@@ -622,11 +638,11 @@ class Stats2Panel(ResultsPanel):
             return None
         data = toolfolder.data.get(name)
         if self.is_histogram(name):
-            self.epoch_x_action.setEnabled(False)  # its x is the bin edges
+            self._enable_plot_x(False)  # its x is the bin edges
             return self.histogram_plot(toolfolder, name)
-        y = data.nparray
-        x, xlabel = self.epoch_x(toolfolder, len(y))
-        return (f"{toolfolder.name}: {name}", y, x, xlabel, self._axis_label(name), "points")
+        y, x, xlabel, vs = self.x_values(toolfolder, data.nparray)
+        return (f"{toolfolder.name}: {name}{vs}", y, x, xlabel, self._axis_label(name),
+                "points")
 
     def _ask_histogram(self, name: str, values: np.ndarray, units: str) -> dict | None:
         """The Histogram... dialog's ``nm.stats.histogram`` arguments, or
