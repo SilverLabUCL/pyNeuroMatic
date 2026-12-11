@@ -234,7 +234,7 @@ def test_one_list_with_plot_and_its_form(app):
     items = [combo.itemText(i) or "---" for i in range(combo.count())]
     assert items == ["Choose…", "---", "Plot", "Table", "---", "Average", "Sum",
                      "SumSqr", "Min", "Max", "---", "Concatenate", "Inequality", "Histogram", "---", "Insert Points",
-                     "Delete Points", "Delete NaNs", "Redimension",
+                     "Delete Points", "Delete NaNs", "Crop", "Redimension",
                      "Reverse", "Rotate", "---", "Rescale X", "Set X Start", "Resample",
                      "Interpolate", "Align", "---", "Arithmetic", "Arithmetic by Array", "Replace Values",
                      "Baseline", "Normalize", "dF/F", "Rescale Y", "Smooth", "Filter",
@@ -1202,4 +1202,44 @@ def test_arithmetic_nan_only_with_set_to(app, op):
     _operate(app, "Arithmetic", op=op, factor=np.nan)
     assert app.main.status_label.text().endswith(
         "Value: a finite number (nan, inf or -inf only with = set to)")
+    assert np.allclose(_a1(app), np.arange(4.0) + 10)
+
+
+# --- Crop (#611) ------------------------------------------------------------------
+
+
+def test_crop_keeps_x_begin_to_x_end(app):
+    """A1 is 10, 11, 12, 13 at x 0, 0.5, 1, 1.5 ms: cropped to 0.5 to 1."""
+    tab = app.main
+    manager = app.selection_model.manager
+    manager.command_history.enabled = True
+    tab.function_combo.setCurrentText("Crop")
+    assert tab.function_info.text().startswith("Permanent operation: keep the points")
+    assert [(r.key, r.label, r.xbgn, r.xend) for r in tab.plot_ranges()] == [
+        ("x", "Crop X range", -np.inf, np.inf)]  # dragged on the Plot
+    tab.set_plot_range("x", 0.5, 1.0, final=True)
+    assert [c.text() for c in tab.form().control("x")] == ["0.5", "1"]
+    _operate(app, "Crop", x=(0.5, 1.0))
+    assert tab.status_label.text() == "Complete"
+    a1 = app.series.get_data("A", "E1")
+    assert np.allclose(a1.nparray, [11, 12]) and a1.xscale.start == 0.5
+    assert app.series.channels["A"].xscale.start == 0.5  # all its epochs: the template too
+    assert np.allclose(app.series.get_data("B", "E1").nparray, np.arange(4.0) + 110)
+    assert len(app.plot_widget.current_trace.nparray) == 2  # the Plot follows
+    commands = [e["command"] for e in manager.command_history.buffer]
+    assert "nm.main.op = NMMainOpCrop(xbgn=0.5, xend=1.0)" in commands
+
+
+def test_crop_refused(app):
+    """Outside the arrays, or arrays with an x array: why, nothing changed."""
+    _operate(app, "Crop", x=(10.0, 20.0))
+    assert app.main.status_label.text().endswith(
+        "Crop: x 10 to 20 has none of RecordA0's points (and 2 more); nothing cropped")
+    assert np.allclose(_a1(app), np.arange(4.0) + 10)
+    xs = app.folder.data.new("Xs", nparray=np.array([0.0, 1.0, 4.0, 9.0]))
+    app.series.get_data("A", "E1").set_xarray_from(xs)
+    _operate(app, "Crop", x=(0.5, 1.0))
+    assert app.main.status_label.text() == (
+        "Warning: RecordA1 has an x array (Xs): Crop finds X begin and X end by the "
+        "x scale's start and delta, not the x array's values; change the x array itself")
     assert np.allclose(_a1(app), np.arange(4.0) + 10)

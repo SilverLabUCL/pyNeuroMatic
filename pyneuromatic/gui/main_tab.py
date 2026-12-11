@@ -40,7 +40,7 @@ from pyneuromatic.tools.nm_main_op import (
     NMMainOpSetXStart, NMMainOpArithmeticByArray, NMMainOpHistogram,
     NMMainOpInequality,
     NMMainOpArithmetic, NMMainOpAverage, NMMainOpBaseline, NMMainOpConcatenate,
-    NMMainOpDeleteNaNs, NMMainOpDeletePoints, NMMainOpDFOF, NMMainOpDifferentiate,
+    NMMainOpCrop, NMMainOpDeleteNaNs, NMMainOpDeletePoints, NMMainOpDFOF, NMMainOpDifferentiate,
     NMMainOpFilter, NMMainOpInsertPoints, NMMainOpIntegrate, NMMainOpMax, NMMainOpMin,
     NMMainOpNormalize, NMMainOpRedimension, NMMainOpReplaceValues, NMMainOpRescale,
     NMMainOpReverse, NMMainOpRotate, NMMainOpSmooth, NMMainOpSum, NMMainOpSumSqr)
@@ -435,6 +435,8 @@ OPERATIONS = {
                       NMMainOpInsertPoints),
     "Delete Points": ("delete points from the selected arrays",
                       NMMainOpDeletePoints),
+    "Crop": ("keep the points of the selected arrays from X begin to X end, "
+             "deleting the rest (their x start becomes X begin's point)", NMMainOpCrop),
     "Delete NaNs": ("delete NaN (or ±inf) points from the selected arrays "
                     "(they get shorter)", NMMainOpDeleteNaNs),
     "Redimension": ("set the number of points of the selected arrays "
@@ -462,7 +464,7 @@ OPERATIONS = {
 # (pyneuromatic.core.nm_transform): Main1 points to it
 ALSO_VIRTUAL = ("Baseline", "Normalize", "dF/F", "Smooth", "Filter",
                 "Differentiate", "Integrate")
-POINTS = ("Insert Points", "Delete Points", "Delete NaNs", "Redimension",
+POINTS = ("Insert Points", "Delete Points", "Delete NaNs", "Crop", "Redimension",
           "Reverse", "Rotate")
 XSCALE = ("Rescale X", "Set X Start", "Resample", "Interpolate", "Align")
 # Operations that change only the x scale (start, delta, units), not the
@@ -1238,14 +1240,16 @@ class MainToolTab(SelectionRunTab):
             self.show_warning(
                 f"{series.name} is locked: unlock it, or copy it and run on the copy")
             return False
-        if name in ("Rescale X", "Set X Start"):  # an x array: refused (#561)
+        if name in ("Rescale X", "Set X Start", "Crop"):  # an x array: refused (#561, #611)
             with_x = next((t["data"] for t in targets if t.get("data") is not None
                            and t["data"].xarray is not None), None)
             if with_x is not None:
+                does = ("finds X begin and X end by the x scale's start and delta, "
+                        "not the x array's values" if name == "Crop"
+                        else "changes start and delta, not its values")
                 self.show_warning(
                     f"{with_x.name} has an x array ({with_x.xarray_name or 'its own'}): "
-                    f"{name} changes start and delta, not its values; change "
-                    "the x array itself")
+                    f"{name} {does}; change the x array itself")
                 return False
         x_warning = self._xarray_warning(name, targets) + self._channels_warning(name)
         ask = self._tool.ask_before_changing and name not in SCALE_ONLY

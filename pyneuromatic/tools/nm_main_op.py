@@ -1015,6 +1015,87 @@ class NMMainOpDeletePoints(NMMainOp):
 
 
 # =========================================================================
+# Crop
+# =========================================================================
+
+
+class NMMainOpCrop(NMMainOp):
+    """Crop each selected array to an x range (#611): keep its points from
+    *xbgn* to *xend*, inclusive; its x start becomes the first kept
+    point's x (delta and units unchanged).
+
+    An array with an x array is refused (the range is found by the x
+    scale's start and delta), as is a range of none of an array's points
+    (it would be left empty): before any array changes.
+
+    Parameters:
+        xbgn: X begin (``-inf``: from the start).
+        xend: X end (``inf``: to the end).
+    """
+
+    name = "crop"
+    PARAMS = (
+        NMParam("x", XRANGE, "X range", default=(-math.inf, math.inf), names=("xbgn", "xend"),
+                tip="The x range kept: the points from X begin to X end; those "
+                    "outside it are deleted (-inf, inf: all of them); or drag "
+                    "its lines on the Plot"),
+    )
+    # The channel's template x start follows a run on all its epochs
+    UPDATES_TEMPLATE = True
+
+    def __init__(self, xbgn: float = -math.inf, xend: float = math.inf) -> None:
+        for name, value in (("xbgn", xbgn), ("xend", xend)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(nmu.type_error_str(value, name, "float"))
+            if math.isnan(value):
+                raise ValueError("%s must be a number, got nan" % name)
+        if not xbgn < xend:
+            raise ValueError("xbgn must be less than xend, got %r and %r" % (xbgn, xend))
+        self.xbgn, self.xend = float(xbgn), float(xend)
+
+    def points(self, data: NMData) -> tuple[int, int]:
+        """The points kept of *data*: (first, last + 1)."""
+        n, start, delta = len(data.nparray), data.xscale.start, data.xscale.delta
+        if delta < 0:  # x decreasing: the range from its other end
+            first = 0 if math.isinf(self.xend) else math.ceil((self.xend - start) / delta - 1e-9)
+            last = n if math.isinf(self.xbgn) else math.floor(
+                (self.xbgn - start) / delta + 1e-9) + 1
+        else:
+            first = 0 if math.isinf(self.xbgn) else math.ceil((self.xbgn - start) / delta - 1e-9)
+            last = n if math.isinf(self.xend) else math.floor(
+                (self.xend - start) / delta + 1e-9) + 1
+        first, last = min(n, max(0, first)), min(n, max(0, last))
+        return first, max(first, last)
+
+    def run_init(self) -> None:
+        self._refuse_xarrays("Crop")
+        empty = [data.name for data, _channel in getattr(self, "_data_items", [])
+                 if isinstance(data.nparray, np.ndarray) and len(data.nparray)
+                 and self.points(data)[0] == self.points(data)[1]]
+        if empty:
+            more = " (and %d more)" % (len(empty) - 1) if len(empty) > 1 else ""
+            raise ValueError(
+                "Crop: x %g to %g has none of %s's points%s; nothing cropped"
+                % (self.xbgn, self.xend, empty[0], more))
+
+    def run(self, data: NMData, channel_name: str | None = None) -> None:
+        if not isinstance(data.nparray, np.ndarray) or not len(data.nparray):
+            return
+        first, last = self.points(data)
+        n = len(data.nparray)
+        if (first, last) == (0, n):
+            return  # all its points kept: nothing to do
+        start = data.xscale.start
+        data.nparray = data.nparray[first:last].copy()
+        data.xscale.start = start + first * data.xscale.delta
+        self._add_op_note(data, "%s, points=%d to %d of %d" % (
+            self._op_params_str(), first, last - 1, n))
+
+    def _op_params_str(self) -> str:
+        return "xbgn=%r, xend=%r" % (self.xbgn, self.xend)
+
+
+# =========================================================================
 # Reverse
 # =========================================================================
 
@@ -4406,6 +4487,7 @@ _OP_REGISTRY: dict[str, type[NMMainOp]] = {
     "min": NMMainOpMin,
     # --- array structure ---
     "delete_nans": NMMainOpDeleteNaNs,
+    "crop": NMMainOpCrop,
     "delete_points": NMMainOpDeletePoints,
     "insert_points": NMMainOpInsertPoints,
     "redimension": NMMainOpRedimension,

@@ -26,6 +26,7 @@ from pyneuromatic.tools.nm_main_op import (
     NMMainOpAverage,
     NMMainOpBaseline,
     NMMainOpDeleteNaNs,
+    NMMainOpCrop,
     NMMainOpDeletePoints,
     NMMainOpDFOF,
     NMMainOpDifferentiate,
@@ -746,6 +747,85 @@ class TestNMMainOpInsertPoints(unittest.TestCase):
 # ===========================================================================
 # TestNMMainOpDeletePoints
 # ===========================================================================
+
+class TestNMMainOpCrop(unittest.TestCase):
+    """Crop to an x range (#611): the points from X begin to X end kept."""
+
+    def _crop(self, values, xbgn, xend, xstart=0.0, xdelta=0.5):
+        d = _make_data("RecordA0", values, xstart=xstart, xdelta=xdelta)
+        NMMainOpCrop(xbgn=xbgn, xend=xend).run_all([(d, None)], folder=None)
+        return d
+
+    def test_keeps_x_begin_to_x_end(self):
+        d = self._crop(np.arange(10.0), 2.0, 5.0, xdelta=0.5)  # x 0 to 4.5
+        np.testing.assert_array_equal(d.nparray, np.arange(4.0, 10.0))  # x 2 to 4.5
+        self.assertEqual((d.xscale.start, d.xscale.delta), (2.0, 0.5))
+        d = self._crop(np.arange(10.0), 1.0, 2.0, xdelta=0.5)
+        np.testing.assert_array_equal(d.nparray, [2.0, 3.0, 4.0])  # inclusive
+        self.assertEqual(d.xscale.start, 1.0)
+
+    def test_open_ends(self):
+        d = self._crop(np.arange(10.0), -math.inf, 1.0)
+        np.testing.assert_array_equal(d.nparray, [0.0, 1.0, 2.0])
+        self.assertEqual(d.xscale.start, 0.0)
+        d = self._crop(np.arange(10.0), 3.5, math.inf)
+        np.testing.assert_array_equal(d.nparray, [7.0, 8.0, 9.0])
+        d = self._crop(np.arange(4.0), -math.inf, math.inf)  # all kept
+        np.testing.assert_array_equal(d.nparray, np.arange(4.0))
+        self.assertEqual(len(d.notes), 0)  # nothing done, nothing noted
+
+    def test_between_points(self):
+        """A range between points: the points inside it."""
+        d = self._crop(np.arange(10.0), 1.2, 2.7)  # points at x 1.5, 2, 2.5
+        np.testing.assert_array_equal(d.nparray, [3.0, 4.0, 5.0])
+        self.assertEqual(d.xscale.start, 1.5)
+
+    def test_x_start_not_zero(self):
+        d = self._crop(np.arange(10.0), 12.0, 13.0, xstart=10.0, xdelta=1.0)
+        np.testing.assert_array_equal(d.nparray, [2.0, 3.0])
+        self.assertEqual(d.xscale.start, 12.0)
+
+    def test_outside_refused_before_any_change(self):
+        a = _make_data("RecordA0", np.arange(4.0))
+        b = _make_data("RecordA1", np.arange(4.0), xstart=100.0)
+        with self.assertRaisesRegex(ValueError, "none of RecordA1's points"):
+            NMMainOpCrop(xbgn=0.0, xend=2.0).run_all([(a, None), (b, None)], folder=None)
+        np.testing.assert_array_equal(a.nparray, np.arange(4.0))  # unchanged
+
+    def test_x_array_refused(self):
+        d = _make_data("RecordA0", np.arange(4.0))
+        d.set_xarray_from(_make_data("Xs", [0.0, 1.0, 4.0, 9.0]))
+        with self.assertRaisesRegex(ValueError, "has an x array"):
+            NMMainOpCrop(xbgn=0.0, xend=2.0).run_all([(d, None)], folder=None)
+        self.assertEqual(len(d.nparray), 4)
+
+    def test_bad_ranges(self):
+        for xbgn, xend in ((2.0, 1.0), (1.0, 1.0), (math.nan, 1.0)):
+            with self.assertRaises(ValueError):
+                NMMainOpCrop(xbgn=xbgn, xend=xend)
+        with self.assertRaises(TypeError):
+            NMMainOpCrop(xbgn="0", xend=1.0)
+
+    def test_note_and_registry(self):
+        d = self._crop(np.arange(10.0), 1.0, 2.0)
+        self.assertIn("NMCrop(xbgn=1.0, xend=2.0, points=2 to 4 of 10)", d.notes[-1]["note"])
+        self.assertIsInstance(op_from_name("crop"), NMMainOpCrop)
+
+    def test_command_runs_again(self):
+        nm = NMManager(quiet=True, command_history=True)
+        series = nm.folders.new("Demo").new_dataseries("Rec", n_epochs=2, n_points=10)
+        nm.main.op = NMMainOpCrop(xbgn=-math.inf, xend=3.0)
+        nm.main.run_selection(series, channel="A", epochs="all")
+        commands = [e["command"] for e in nm.command_history.buffer]
+        self.assertIn("nm.main.op = NMMainOpCrop(xbgn=float('-inf'), xend=3.0)", commands)
+        other = NMManager(quiet=True)
+        for command in commands:
+            if command.startswith("nm."):
+                exec(command, {"nm": other, "NMMainOpCrop": NMMainOpCrop})
+        again = other.folders["Demo"].dataseries["Rec"]
+        self.assertEqual(len(again.get_data("A", "E1").nparray), 4)  # x 0 to 3
+        self.assertEqual(series.channels["A"].xscale.start, 0.0)
+
 
 class TestNMMainOpDeletePoints(unittest.TestCase):
     """Test NMMainOpDeletePoints directly."""
