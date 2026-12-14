@@ -2026,6 +2026,220 @@ class NMFolder(NMObject):
         self.data._add(result, quiet=True)
         return result
 
+    # --- Make Relation (#614) -------------------------------------------------
+
+    @nmch.records_command
+    def make_relation(
+        self,
+        y: str,
+        x: str,
+        prefix: str = "Rel_",
+        epoch: int | None = None,
+        overwrite: bool = False,
+        quiet: bool = nmc.QUIET,
+    ) -> NMData:
+        """Save two results arrays, paired by epoch, as a relation to fit,
+        e.g. an IV (mean current against mean voltage) or an FI (spike rate
+        against mean current), #614.
+
+        *y* and *x* are "subfolder/array" (e.g. "Stats_Record_A_All_0/
+        ST_w0_avg_y"). Their rows are paired by epoch number (as Plot x
+        pairs them, #613), rows with a NaN left out, in x order. The y
+        values are saved in this folder as ``<prefix><channel><epoch>``
+        (the y subfolder's channel), in data series *prefix*, and the x
+        values as ``x_<prefix><channel><epoch>``, its x array.
+
+        Args:
+            y: The y array, "subfolder/array".
+            x: The x array, "subfolder/array".
+            prefix: The data series' name, e.g. "IV_".
+            epoch: Its epoch for this relation; None: the next one.
+            overwrite: Replace the epoch's arrays if they exist.
+
+        Returns:
+            The y array.
+
+        Raises:
+            ValueError: Before anything is made, for an array not found, no
+                epoch numbers, an epoch more than once, no epochs in common,
+                an x value more than once, a bad prefix or epoch, or arrays
+                that exist (without *overwrite*).
+            RuntimeError: If data series *prefix* is locked.
+        """
+        from pyneuromatic.core import nm_relation as rel
+
+        y_folder, y_data, x_folder, x_data, paired = self.relation_pairs(y, x)
+        y_name, x_name, prefix, epoch = self.relation_names(y, x, prefix, epoch)
+        series = self.dataseries.get(prefix)
+        if series is not None and series.locked:
+            raise RuntimeError("dataseries %r is locked" % series.name)
+        existing = [n for n in (y_name, x_name) if self.data.get(n) is not None]
+        if existing and not overwrite:
+            raise ValueError("%s already exist%s" % (
+                " and ".join(existing), "" if len(existing) > 1 else "s"))
+
+        # The arrays: new, or (overwrite) their values replaced
+        xs, ys = paired["x"], paired["y"]
+        y_scale = {"label": y_data.yscale.label, "units": y_data.yscale.units}
+        x_scale = {"label": x_data.yscale.label, "units": x_data.yscale.units}
+        y_xscale = {"label": x_data.yscale.label or x_data.name,
+                    "units": x_data.yscale.units}
+        x_new, y_new = self.data.get(x_name), self.data.get(y_name)
+        if y_new is not None:
+            y_new.set_xarray_from(None)
+        if x_new is None:
+            x_new = self.data.new(x_name, nparray=xs, yscale=x_scale, quiet=True)
+        else:
+            x_new.nparray = xs
+            x_new.yscale.label, x_new.yscale.units = x_scale["label"], x_scale["units"]
+        if y_new is None:
+            y_new = self.data.new(y_name, nparray=ys, yscale=y_scale,
+                                  xscale=y_xscale, quiet=True)
+        else:
+            y_new.nparray = ys
+        y_new.set_xarray_from(x_new)
+        series = self.build_dataseries(prefix, {("A", epoch): y_new}, quiet=True)
+        for ch in (series.channels.values() if series is not None else []):
+            if y_new in ch.data:  # a series' arrays show its channel's scales
+                ch.yscale.label, ch.yscale.units = y_scale["label"], y_scale["units"]
+                ch.xscale.label, ch.xscale.units = y_xscale["label"], y_xscale["units"]
+
+        n = len(paired["epochs"]) + paired["nans"]
+        pairing = rel.pairing_text(n, paired["only_y"], paired["only_x"], paired["nans"],
+                                   y_folder.name, x_folder.name)
+        note = "Make Relation: y=%s, x=%s, epochs=%s (%s)" % (
+            y, x, rel.epochs_text(paired["epochs"]), pairing)
+        y_new.notes.add(note, readonly=True)  # a record of what was done (#505)
+        x_new.notes.add("x of %s; %s" % (y_name, note), readonly=True)
+        nmh.history("made relation %s (x array %s): %s" % (y_name, x_name, pairing),
+                    path=self.history_path, quiet=quiet)
+        nmch.add_nm_command("%s.make_relation(%r, %r%s)" % (
+            self._nm_cmd_path, y, x, nmu.kwargs_repr(self.make_relation, dict(
+                prefix=prefix, epoch=epoch, overwrite=overwrite), always=("prefix",))))
+        return y_new
+
+    def relation_pairs(self, y: str, x: str) -> tuple:
+        """:meth:`make_relation`'s pairing of *y* and *x* ("subfolder/array"):
+        (y subfolder, y array, x subfolder, x array, pairs), the pairs as
+        :func:`~pyneuromatic.core.nm_relation.pair_rows` gives them.
+
+        Raises:
+            ValueError: Saying why they can't be paired.
+        """
+        from pyneuromatic.core import nm_relation as rel
+
+        y_folder, y_data = self._relation_array(y, "y")
+        x_folder, x_data = self._relation_array(x, "x")
+        y_epochs = self._relation_epochs(y_folder, y_data)
+        x_epochs = self._relation_epochs(x_folder, x_data)
+        for where, numbers in ((y_folder, y_epochs), (x_folder, x_epochs)):
+            repeated = rel.repeated_epoch(numbers)
+            if repeated is not None:
+                raise ValueError("can't pair by epoch: %s has epoch %d more than once"
+                                 % (where.name, repeated))
+        paired = rel.pair_rows(y_data.nparray, y_epochs, x_data.nparray, x_epochs)
+        if not paired["epochs"]:
+            if paired["nans"]:
+                raise ValueError("no epochs paired: each has NaN in %s or %s" % (y, x))
+            raise ValueError("no epochs in common: %s and %s" % (y_folder.name, x_folder.name))
+        problem = rel.repeated_x(paired["x"], paired["epochs"])
+        if problem is not None:
+            raise ValueError(problem + ": x values must increase")
+        return y_folder, y_data, x_folder, x_data, paired
+
+    def relation_names(self, y: str, x: str, prefix: str,
+                       epoch: int | None = None) -> tuple:
+        """:meth:`make_relation`'s names for *y* against *x* ("subfolder/
+        array") with *prefix*: (y array, x array, prefix, epoch), e.g.
+        ("IV_A0", "x_IV_A0", "IV_", 0). Always channel A (a relation is
+        often of two channels, e.g. current in A, voltage in B); *epoch*
+        None: the next one; *prefix* as an existing data series spells it.
+
+        Raises:
+            ValueError: For a bad prefix or epoch, y or x not found, a prefix
+                of arrays not made by Make Relation (e.g. Record), or of a
+                relation in other units (e.g. an IV_ for an FI).
+        """
+        from pyneuromatic.core.nm_relation import made_by_relation, units_text
+
+        if not isinstance(prefix, str) or not prefix or not nmu.name_ok(prefix):
+            raise ValueError("prefix %r: letters, numbers and _ (e.g. IV_)" % prefix)
+        _y_folder, y_data = self._relation_array(y, "y")
+        _x_folder, x_data = self._relation_array(x, "x")
+        members = []  # the prefix's arrays: parsed names, any case
+        for name in self.data.keys():
+            parsed = nmu.parse_data_name(name)
+            if parsed is not None and parsed[0].lower() == prefix.lower():
+                members.append((parsed, self.data.get(name)))
+        series = self.dataseries.get(prefix)
+        if series is not None:
+            prefix = series.name
+        elif members:
+            prefix = members[0][0][0]
+        for _parsed, data in members:
+            if not made_by_relation(data):
+                raise ValueError("%s is not a Make Relation data series (%s): use "
+                                 "another prefix" % (prefix, data.name))
+        units = (y_data.yscale.units, x_data.yscale.units)
+        for _parsed, data in members:
+            source = data.xarray_source
+            held = (data.yscale.units, source.yscale.units if source is not None else "")
+            if held != units:
+                raise ValueError("%s holds %s, not %s: use another prefix" % (
+                    prefix, units_text(*held), units_text(*units)))
+        used = [parsed[2] for parsed, _data in members if parsed[1] == "A"]
+        next_epoch = max(used) + 1 if used else 0
+        if epoch is None:
+            epoch = next_epoch
+        elif isinstance(epoch, bool) or not isinstance(epoch, int) \
+                or not 0 <= epoch <= next_epoch:
+            raise ValueError("epoch %r: 0 to %d" % (epoch, next_epoch))
+        y_name = "%sA%d" % (prefix, epoch)
+        if nmu.parse_data_name(y_name) != (prefix, "A", epoch):
+            raise ValueError("prefix %r: %s isn't prefix + channel + epoch" % (prefix, y_name))
+        return y_name, "x_" + y_name, prefix, epoch
+
+    def relation_prefix(self, y: str, x: str) -> str:
+        """The prefix Make Relation suggests for *y* against *x*, from their
+        units (e.g. IV_, FI_, else Rel_), as :func:`~pyneuromatic.core.
+        nm_relation.suggest_prefix` gives it."""
+        from pyneuromatic.core.nm_relation import suggest_prefix
+        _y_folder, y_data = self._relation_array(y, "y")
+        _x_folder, x_data = self._relation_array(x, "x")
+        return suggest_prefix(y_data.yscale.units, x_data.yscale.units)
+
+    def _relation_array(self, path: str, which: str) -> tuple:
+        """*path* ("subfolder/array") as (subfolder, array), for
+        :meth:`make_relation`."""
+        if not isinstance(path, str) or path.count("/") != 1:
+            raise ValueError("%s: %r is not 'subfolder/array'" % (which, path))
+        sub_name, name = path.split("/")
+        toolfolder = self.toolfolders.get(sub_name)
+        if toolfolder is None:
+            raise ValueError("%s: subfolder %r not found" % (which, sub_name))
+        data = toolfolder.data.get(name)
+        if data is None:
+            raise ValueError("%s: %r not found in %s" % (which, name, sub_name))
+        import numpy as np
+        values = data.nparray
+        if not isinstance(values, np.ndarray) or values.ndim != 1 \
+                or values.dtype.kind not in "biuf":
+            raise ValueError("%s: %s has no numbers to pair" % (which, path))
+        return toolfolder, data
+
+    @staticmethod
+    def _relation_epochs(toolfolder, data):
+        """*toolfolder*'s rows' epoch numbers, as many as *data*'s values."""
+        from pyneuromatic.core.nm_relation import epoch_array
+        epochs = epoch_array(toolfolder)
+        if epochs is None:
+            raise ValueError("can't pair by epoch: %s has no epoch numbers" % toolfolder.name)
+        if len(epochs.nparray) != len(data.nparray):
+            raise ValueError("can't pair by epoch: %s has %d rows, %s has %d epoch numbers"
+                             % (data.name, len(data.nparray), toolfolder.name,
+                                len(epochs.nparray)))
+        return epochs.nparray
+
 
 def _read_abf(path, folder, **options):
     from pyneuromatic.io.abf import read_abf

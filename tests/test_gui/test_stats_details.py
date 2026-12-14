@@ -247,7 +247,7 @@ def test_window_and_count_arrays_in_the_array_menu(app):
     stats2 = tab.stats2
     action = stats2.detail_arrays_action
     texts = [a.text() for a in stats2.plot_menu.actions() if a.text()]
-    assert texts == ["Plot", "Plot x", "Table", "Histogram...", "Inequality...",
+    assert texts == ["Plot", "Plot x", "Make Relation...", "Table", "Histogram...", "Inequality...",
                      "Show window and count arrays", "Show in Browser"]
     assert action.isCheckable() and not action.isChecked()
     action.trigger()  # on: listed, and kept in Settings

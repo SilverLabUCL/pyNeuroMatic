@@ -193,7 +193,7 @@ def test_plot_x_epoch(app):
     panel = app.spike.spike2
     panel.show_toolfolder(app.spike.spike_tool.toolfolder)
     texts = [a.text() for a in panel.plot_menu.actions() if not a.isSeparator()]
-    assert texts == ["Plot", "Plot x", "Table", "Raster", "PST...", "ISI...",
+    assert texts == ["Plot", "Plot x", "Make Relation...", "Table", "Raster", "PST...", "ISI...",
                      "Waveforms...", "Show in Browser"]
     action = panel.epoch_x_action
     panel.select_array("SP_count")
