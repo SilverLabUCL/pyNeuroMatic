@@ -17,7 +17,10 @@ from PyQt6 import QtCore, QtWidgets
 
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.core.nm_relation import (  # noqa: F401 (Plot x's, here before)
+    epoch_array, pair_by_epoch, pairing_text, repeated_epoch)
 import pyneuromatic.core.nm_utilities as nmu
+from pyneuromatic.gui.relation_dialog import RelationDialog
 from pyneuromatic.gui.notes_view import NotesChoices, NotesDialog, notes_owner
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
@@ -45,16 +48,6 @@ def window_or_count_array(name: str) -> bool:
     return name in FIT_WINDOW_ARRAYS
 
 
-def epoch_array(toolfolder: NMToolFolder):
-    """*toolfolder*'s rows' epoch numbers (ST_/SP_/FT_epoch_num), or None."""
-    for name in toolfolder.data.keys():
-        if name.endswith("_epoch_num"):
-            data = toolfolder.data.get(name)
-            if data is not None and data.nparray is not None:
-                return data
-    return None
-
-
 def x_arrays(toolfolder: NMToolFolder, window_arrays: bool = True) -> list[str]:
     """*toolfolder*'s arrays with a value per epoch row (#613): numbers, as
     many as its epoch numbers; not those numbers, nor the rows' names; nor,
@@ -75,40 +68,6 @@ def x_arrays(toolfolder: NMToolFolder, window_arrays: bool = True) -> list[str]:
             continue
         names.append(name)
     return names
-
-
-def repeated_epoch(epochs) -> int | None:
-    """The first epoch number found more than once in *epochs*, or None."""
-    numbers = [int(e) for e in epochs]
-    repeated = sorted({e for e in numbers if numbers.count(e) > 1})
-    return repeated[0] if repeated else None
-
-
-def pair_by_epoch(y, y_epochs, x, x_epochs) -> tuple[np.ndarray, np.ndarray, int, int, int]:
-    """*y* and *x* paired by their rows' epoch numbers (#613), in x order,
-    rows with a NaN left out: (y, x, epochs only in y, only in x, NaN).
-    Raises ValueError for an epoch number repeated (which row is it?)."""
-    for epochs in (y_epochs, x_epochs):
-        repeated = repeated_epoch(epochs)
-        if repeated is not None:
-            raise ValueError("epoch %d more than once" % repeated)
-    x_by_epoch = {int(e): float(v) for e, v in zip(x_epochs, x)}
-    pairs, nans = [], 0
-    for e, value in zip(y_epochs, y):
-        if int(e) not in x_by_epoch:
-            continue
-        pair = (x_by_epoch[int(e)], float(value))
-        if np.isnan(pair).any():
-            nans += 1
-            continue
-        pairs.append(pair)
-    pairs.sort()
-    common = {int(e) for e in y_epochs} & set(x_by_epoch)
-    only_y = len({int(e) for e in y_epochs} - common)
-    only_x = len(set(x_by_epoch) - common)
-    xs = np.array([p[0] for p in pairs], dtype=float)
-    ys = np.array([p[1] for p in pairs], dtype=float)
-    return ys, xs, only_y, only_x, nans
 
 
 def note_fields(data, kind: str) -> dict[str, str]:
@@ -291,6 +250,7 @@ class ResultsPanel(QtWidgets.QWidget):
         self.plot_action.setToolTip("Show the chosen array in the Plot panel")
         self.plot_action.triggered.connect(lambda _checked=False: self.plot_selected())
         self.epoch_x_action = self.index_x_action = self.plot_x_menu = None
+        self.relation_action = None
         self._plot_x: Any = "epoch"  # "epoch", "index" or (subfolder, array)
         self._x_actions: list = []  # Plot x's subfolders and their arrays
         if self.EPOCH_ARRAY:
@@ -309,6 +269,11 @@ class ResultsPanel(QtWidgets.QWidget):
             self.index_x_action.toggled.connect(self._on_index_x_toggled)
             self.plot_x_menu.addSeparator()
             self.plot_x_menu.aboutToShow.connect(self.fill_plot_x_menu)
+            # Make Relation... (#614): the plot against Plot x's array, saved
+            self.relation_action = self.plot_menu.addAction("Make Relation...")
+            self.relation_action.triggered.connect(
+                lambda _checked=False: self.make_relation_dialog())
+            self.plot_menu.aboutToShow.connect(self.update_relation_action)
         self._add_plot_options(self.plot_menu)
         self.plot_menu.addSeparator()
         self.table_action = self.plot_menu.addAction("Table")
@@ -714,16 +679,68 @@ class ResultsPanel(QtWidgets.QWidget):
                                 f"{repeated} more than once")
                 return np.array([]), np.array([]), self._x_label(x_data), vs
         ys, xs, only_y, only_x, nans = pair_by_epoch(y, epochs.nparray, x_data.nparray, x_epochs)
-        n = len(ys) + nans
-        note = f"{n} epoch{'s' * (n != 1)} paired"
-        if only_y:
-            note += f"; {only_y} only in {toolfolder.name}"
-        if only_x:
-            note += f"; {only_x} only in {x_folder.name}"
-        if nans:
-            note += f"; {nans} with NaN left out"
-        self._show_note(note)
+        self._show_note(pairing_text(len(ys) + nans, only_y, only_x, nans,
+                                     toolfolder.name, x_folder.name))
         return ys, xs, self._x_label(x_data), vs
+
+    # --- Make Relation... (#614) -------------------------------------------------
+
+    def relation_paths(self) -> tuple[str, str] | None:
+        """Make Relation's y and x ("subfolder/array"): the chosen array (a
+        value per epoch row) and Plot x's array; None if there aren't both."""
+        toolfolder, name = self.toolfolder(), self.selected_array()
+        chosen = self._x_array() if isinstance(self._plot_x, tuple) else None
+        if toolfolder is None or name is None or chosen is None:
+            return None
+        if name not in x_arrays(toolfolder) or (toolfolder.name, name) == self._plot_x:
+            return None  # e.g. a histogram; y against itself
+        x_folder, x_data = chosen
+        return f"{toolfolder.name}/{name}", f"{x_folder.name}/{x_data.name}"
+
+    def update_relation_action(self) -> None:
+        """Make Relation... is on when Plot x is another array."""
+        if self.relation_action is None:
+            return
+        on = self.relation_paths() is not None
+        self.relation_action.setEnabled(on)
+        self.relation_action.setToolTip(
+            "Save the chosen array against Plot x's array, paired by epoch, as a "
+            "data series of this folder (e.g. an IV or FI relation, to fit)" if on
+            else "Choose an array in Plot x first (not the chosen array)")
+
+    def _ask_relation(self, y: str, x: str, pairing: str) -> str | None:
+        """The prefix the Make Relation dialog gives, or None (cancelled)."""
+        folder = self._folder  # the prefix suggested from the units, e.g. IV_
+        dialog = RelationDialog(y, x, pairing, folder.relation_prefix(y, x),
+                                lambda prefix: folder.relation_names(y, x, prefix)[:2], self)
+        return dialog.prefix() if dialog.exec() else None
+
+    def make_relation_dialog(self) -> None:
+        """Make Relation... (Array ⋯, #614): ask for the prefix, then save
+        the relation (``folder.make_relation``, one command)."""
+        paths = self.relation_paths()
+        if paths is None or self._folder is None:
+            return
+        y, x = paths
+        try:
+            y_folder, _y, x_folder, _x, paired = self._folder.relation_pairs(y, x)
+        except ValueError as error:
+            self._show_note(f"No relation: {error}")
+            return
+        pairing = pairing_text(len(paired["epochs"]) + paired["nans"], paired["only_y"],
+                               paired["only_x"], paired["nans"], y_folder.name, x_folder.name)
+        prefix = self._ask_relation(y, x, pairing)
+        if prefix is None:
+            return
+        try:
+            made = self._folder.make_relation(y, x, prefix=prefix)
+        except (ValueError, RuntimeError) as error:
+            self._show_note(f"No relation: {error}")
+            return
+        if self._folder_actions is not None:
+            self._folder_actions.content_changed.emit()  # e.g. the strip's Data Series
+        series = nmu.parse_data_name(made.name)[0]  # e.g. IV_ (as it's spelled)
+        self._show_note(f"Made {made.name} ({pairing}); fit it in Fit1: data series {series}")
 
     @staticmethod
     def _x_label(data) -> str:

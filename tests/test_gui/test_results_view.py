@@ -360,12 +360,12 @@ def test_plot_options_are_in_a_menu_beside_plot(qtbot):
     stats2 = window.tool_tabs["Stats"].stats2
     assert stats2.plot_menu_button.menu() is stats2.plot_menu
     texts = [a.text() for a in stats2.plot_menu.actions() if a.text()]
-    assert texts == ["Plot", "Plot x",  # #523, #476, #613
+    assert texts == ["Plot", "Plot x", "Make Relation...",  # #523, #476, #613, #614
                      "Table", "Histogram...", "Inequality...",  # #523, #492, #499
                      "Show window and count arrays",  # as Fit2's
                      "Show in Browser"]  # #494
     separators = [i for i, a in enumerate(stats2.plot_menu.actions()) if a.isSeparator()]
-    assert separators == [2, 7]
+    assert separators == [3, 8]
     # Show in Browser: the chosen array, in the Browser
     stats2.array_combo.setCurrentText("ST_w0_max_y")
     shown = []

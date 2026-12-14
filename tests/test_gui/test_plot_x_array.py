@@ -18,7 +18,7 @@ def _results(folder, name, prefix, epochs, arrays, units):
     """A results subfolder: a row per epoch (*epochs*), *arrays* by name."""
     toolfolder = folder.toolfolders.new(name)
     toolfolder.data.new(f"{prefix}_data_names", nparray=np.array(
-        [f"Record{name[-11]}{e}" for e in epochs], dtype=object))
+        [f"Record{name.split('_')[2]}{e}" for e in epochs], dtype=object))
     toolfolder.data.new(f"{prefix}_epoch_num", nparray=np.array(epochs, dtype=int))
     for array, values in arrays.items():
         toolfolder.data.new(array, nparray=np.array(values, dtype=float),
@@ -254,3 +254,68 @@ def test_the_plotted_array_is_greyed(app):
     assert panel.plot_x() == ("Stats_Record_B_All_0", "ST_w0_avg_y")  # kept
     panel.select_array("ST_w0_max_y")
     assert panel.selected_plot()[3] == "ST_w0_avg_y (mV)"
+
+
+# --- Make Relation... (#614) --------------------------------------------------
+
+def test_make_relation_is_on_with_a_plot_x_array(app):
+    panel = _stats2(app)
+    panel.update_relation_action()
+    assert panel.relation_action.text() == "Make Relation..."
+    assert not panel.relation_action.isEnabled()  # Plot x: epoch
+    panel.set_plot_x(("Stats_Record_A_All_0", "ST_w0_avg_y"))  # itself
+    panel.update_relation_action()
+    assert not panel.relation_action.isEnabled()
+    panel.set_plot_x(("Stats_Record_B_All_0", "ST_w0_avg_y"))
+    panel.update_relation_action()
+    assert panel.relation_action.isEnabled()
+    assert panel.relation_paths() == ("Stats_Record_A_All_0/ST_w0_avg_y",
+                                      "Stats_Record_B_All_0/ST_w0_avg_y")
+
+
+def test_make_relation_saves_a_data_series(app, monkeypatch):
+    panel = _stats2(app)
+    panel.set_plot_x(("Stats_Record_B_All_0", "ST_w0_avg_y"))
+    asked = []
+    monkeypatch.setattr(panel, "_ask_relation",
+                        lambda y, x, pairing: asked.append(pairing) or "IV_")
+    changed = []
+    app.folder_actions.content_changed.connect(lambda: changed.append(True))
+    panel.relation_action.trigger()
+    assert asked == ["4 epochs paired; 1 only in Stats_Record_A_All_0"]
+    y = app.folder.data["IV_A0"]
+    assert list(y.xarray) == [-50.0, -30.0, -10.0, 10.0]
+    assert "IV_" in app.folder.dataseries and changed
+    assert panel.message_label.text().startswith("Made IV_A0")
+    assert app.folder.relation_prefix(*panel.relation_paths()) == "IV_"  # pA vs mV
+    panel.relation_action.trigger()
+    assert "IV_A1" in app.folder.data
+
+
+def test_make_relation_refused(app, monkeypatch):
+    """Can't pair: said, and the dialog isn't shown."""
+    app.folder.toolfolders["Stats_Record_B_All_0"].data["ST_w0_avg_y"].nparray[:] = 1.0
+    panel = _stats2(app)
+    panel.set_plot_x(("Stats_Record_B_All_0", "ST_w0_avg_y"))
+    monkeypatch.setattr(panel, "_ask_relation", lambda *args: pytest.fail("asked"))
+    panel.make_relation_dialog()
+    assert panel.message_label.text().startswith("No relation: x has 1 more than once")
+
+
+def test_the_relation_dialog(app):
+    from pyneuromatic.gui.relation_dialog import RelationDialog
+    folder = app.folder
+    y, x = "Spike_Record_A_All_0/SP_rate", "Stats_Record_A_All_0/ST_w0_avg_y"
+    assert folder.relation_prefix(y, x) == "FI_"  # Hz against pA
+    dialog = RelationDialog(y, x, "4 epochs paired", folder.relation_prefix(y, x),
+                            lambda prefix: folder.relation_names(y, x, prefix)[:2])
+    ok = dialog.buttons.button(dialog.buttons.StandardButton.Ok)
+    assert dialog.saves_label.text() == "Saves FI_A0, its x values x_FI_A0"
+    assert ok.isEnabled() and dialog.prefix() == "FI_"
+    dialog.prefix_edit.setText("F I")
+    assert not ok.isEnabled() and dialog.saves_label.text().startswith("Can't use it: prefix")
+    dialog.prefix_edit.setText("Record")  # the recordings: refused
+    assert not ok.isEnabled()
+    assert dialog.saves_label.text() == (
+        "Can't use it: Record is not a Make Relation data series (RecordA0): "
+        "use another prefix")
