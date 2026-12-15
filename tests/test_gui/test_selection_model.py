@@ -211,3 +211,33 @@ def test_a_series_the_manager_selected_itself_starts_with_all_epochs(qtbot):
     assert manager.select_values["dataseries"] is series  # already selected
     model.update(folder=folder, dataseries=series, source="dataseries")
     assert model.selection["epoch_set"] == "All"
+
+
+def test_a_new_data_series_of_a_deleted_ones_name_starts_with_all_epochs(qtbot):
+    """Set0 chosen, Record deleted, a new Record made: All epochs, not the
+    old Record's Set0 (remembered by name). Its memory is forgotten when the
+    folder's content changes (refresh)."""
+    from pyneuromatic.gui.selection_model import ALL_EPOCHS
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo", select=True)
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=4)
+    series.epochs.sets.add("Set0", ["E0", "E1"])
+    selection = SelectionModel(manager)
+    selection.update(folder=folder, dataseries=series, source="dataseries")
+    assert selection.selection["epoch_set"] == ALL_EPOCHS
+    selection.update(epoch_set="Set0")
+    folder.remove_dataseries("Record", delete_data=True)
+    selection.refresh()  # as the app, after the delete
+    new = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=4)
+    new.epochs.sets.add("Set0", ["E0"])
+    selection.refresh()
+    selection.update(dataseries=new)
+    assert selection.selection["epoch_set"] == ALL_EPOCHS
+    # Another data series still there keeps its choice
+    other = folder.new_dataseries("Stim", n_channels=1, n_epochs=2, n_points=4)
+    other.epochs.sets.add("Set0", ["E0"])
+    selection.update(dataseries=other, epoch_set="Set0")
+    selection.update(dataseries=new)
+    selection.refresh()
+    selection.update(dataseries=other)
+    assert selection.selection["epoch_set"] == "Set0"

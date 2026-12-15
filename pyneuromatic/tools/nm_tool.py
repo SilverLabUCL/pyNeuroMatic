@@ -70,6 +70,48 @@ def subfolder_name(parts: list[str]) -> str:
     return re.sub(r"_{2,}", "_", "_".join(p for p in parts if p)).strip("_")
 
 
+def selection_code(keys: dict, dataseries, folder, epochs: list | None = None) -> str | None:
+    """A short code for what a run analysed, from its ``run_keys``.
+
+    Epochs of a data series (``"epoch"``, plus ``"group"`` and
+    ``"group_operator"`` when both are chosen): ``All``, ``S1`` (Set1),
+    ``G0`` (Group 0, or ``"group0"``), ``S1andG0`` / ``S1orG0``, or an
+    epoch's name (e.g. ``E3``; or the one of *epochs*, the epochs run, for
+    "selected"). Data arrays: the Data Set's code (``"data"``), e.g. ``S2``.
+    None when there is nothing to add.
+    """
+    keys = keys or {}
+    if dataseries is None and "epoch" not in keys:
+        data_set = keys.get("data")
+        sets = getattr(getattr(folder, "data", None), "sets", None)
+        if data_set and sets is not None and data_set in sets:
+            return set_code(data_set)
+        return None
+    value = keys.get("epoch")
+    group = keys.get("group")
+    code = None
+    if value:
+        lower = str(value).lower()
+        if lower == "all":
+            code = "All"
+        elif lower.startswith("group") and lower[5:].isdigit():
+            code = "G%d" % int(lower[5:])
+        elif lower == "selected":
+            epochs = list(epochs or [])
+            code = epochs[0] if len(epochs) == 1 else None
+        elif dataseries is not None and value in dataseries.epochs:  # e.g. E3
+            code = str(value)
+        else:
+            code = set_code(str(value))
+    if group is not None:
+        group_code = "G%d" % int(group)
+        if code is None or code == "All":
+            return group_code  # the group alone
+        operator = "or" if str(keys.get("group_operator", "")).upper() == "OR" else "and"
+        return code + operator + group_code
+    return code
+
+
 class NMTool:
     """
     NM Tool - Base class for analysis tools.
@@ -440,44 +482,10 @@ class NMTool:
         return what
 
     def _selection_code(self) -> str | None:
-        """A short code for what the run analysed, from its ``run_keys``.
-
-        Epochs of a data series (``"epoch"``, plus ``"group"`` and
-        ``"group_operator"`` when both are chosen): ``All``, ``S1`` (Set1),
-        ``G0`` (Group 0, or ``"group0"``), ``S1andG0`` / ``S1orG0``, or an
-        epoch's name (e.g. ``E3``). Data arrays: the Data Set's code
-        (``"data"``), e.g. ``S2``. None when there is nothing to add.
-        """
-        keys = self._run_meta.get("run_keys", {})
-        if self.dataseries is None and "epoch" not in keys:
-            data_set = keys.get("data")
-            sets = getattr(getattr(self.folder, "data", None), "sets", None)
-            if data_set and sets is not None and data_set in sets:
-                return set_code(data_set)
-            return None
-        value = keys.get("epoch")
-        group = keys.get("group")
-        code = None
-        if value:
-            lower = str(value).lower()
-            if lower == "all":
-                code = "All"
-            elif lower.startswith("group") and lower[5:].isdigit():
-                code = "G%d" % int(lower[5:])
-            elif lower == "selected":
-                epochs = self._run_meta.get("epochs", [])
-                code = epochs[0] if len(epochs) == 1 else None
-            elif self.dataseries is not None and value in self.dataseries.epochs:  # e.g. E3
-                code = str(value)
-            else:
-                code = set_code(str(value))
-        if group is not None:
-            group_code = "G%d" % int(group)
-            if code is None or code == "All":
-                return group_code  # the group alone
-            operator = "or" if str(keys.get("group_operator", "")).upper() == "OR" else "and"
-            return code + operator + group_code
-        return code
+        """A short code for what the run analysed, from its ``run_keys``
+        (see :func:`selection_code`)."""
+        return selection_code(self._run_meta.get("run_keys", {}), self.dataseries,
+                              self.folder, self._run_meta.get("epochs", []))
 
     @nmch.records_command
     def run_selection(

@@ -654,6 +654,11 @@ class PlotPanel(QtWidgets.QWidget):
                 QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
             )
             self.graph_button.move(2, 2)
+            # The plot starts below the button, whatever its height (the
+            # platform's style): with no y label and units, the axis's top
+            # value would otherwise sit under it
+            top = 2 + self.graph_button.sizeHint().height() + 4
+            self.plot_widget.getPlotItem().setContentsMargins(0, max(22, top), 4, 0)
         else:
             self.plot_widget = None
             self.residuals_widget = None
@@ -1011,10 +1016,15 @@ class PlotPanel(QtWidgets.QWidget):
         self.step_menu_title.setText("Data" if self._trace_mode == "data" else "Epoch")
 
     def _step_rows(self) -> list[int]:
-        """The rows ◀ ▶ |◀ ▶| visit, in order."""
+        """The rows ◀ ▶ |◀ ▶| visit, in order: not epochs with no array in
+        the channel shown (e.g. H_Record's between the histograms of Set0's
+        epochs 0, 3, 5), unless none has one."""
         if self.selection_only_action.isChecked() and self._scope_rows is not None:
-            return self._scope_rows
-        return list(range(len(self._trace_entries)))
+            rows = self._scope_rows
+        else:
+            rows = list(range(len(self._trace_entries)))
+        with_data = [row for row in rows if self._trace_entries[row][1] is not None]
+        return with_data or rows
 
     def _target_row(self, where: str) -> int | None:
         """The row to go to, or None if there is nowhere to go."""
@@ -2241,6 +2251,8 @@ class NMAppWindow(QtWidgets.QMainWindow):
         self.selection_strip.refresh_options()
         for tab in self.tool_tabs.values():
             tab.refresh()
+            if hasattr(tab, "refresh_run_info"):  # e.g. an Epoch Set's epochs changed
+                tab.refresh_run_info()
         self.folder_actions.update_enabled()
         self.data_actions.update_enabled()
         self.series_actions.update_enabled()

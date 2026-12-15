@@ -78,6 +78,12 @@ class SelectionRunTab(ToolTabWidget):
             return
         super()._on_run_clicked()
 
+    def refresh_run_info(self) -> None:
+        """The count beside Run again, e.g. after epochs were added to or
+        removed from the Epoch Set (the strip's selection is unchanged)."""
+        if not self._running:  # during a run: its progress
+            self._update_run_info()
+
     def _update_run_info(self) -> None:
         """Show beside Run how many epochs or data arrays it will analyse, e.g. "n=9"."""
         try:

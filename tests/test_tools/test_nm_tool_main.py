@@ -1843,12 +1843,10 @@ class TestNMToolMain(unittest.TestCase):
         })
         self.tool.op = NMMainOpAverage()
         self.tool.run_all(targets)
-        # In a Main subfolder (#553), not the folder
-        self.assertIsNone(folder.data.get("Avg_RecordA"))
-        sub = self.tool.toolfolder
-        self.assertIs(sub, folder.toolfolders.get(sub.name))
-        self.assertTrue(sub.name.startswith("Main_"))
-        out = sub.data.get("Avg_RecordA")  # , as Stats' ST_
+        # In the folder, a data series (#616): Data, as no data series was run
+        self.assertEqual(self.tool.outputs, ["Avg_Data_Sel_A0"])
+        self.assertEqual(len(folder.toolfolders), 0)
+        out = folder.data.get("Avg_Data_Sel_A0")
         np.testing.assert_array_almost_equal(out.nparray, [3.0, 6.0])
 
     # --- end-to-end: arithmetic ---
@@ -4425,7 +4423,8 @@ if __name__ == "__main__":
 
 
 class TestMainFunctionsInSubfolders(unittest.TestCase):
-    """A function's outputs in a Main subfolder, made a data series (#553)."""
+    """A function's outputs: data series of the folder, not a Main
+    subfolder (#553, #616)."""
 
     def setUp(self):
         from pyneuromatic.core.nm_manager import NMManager
@@ -4437,30 +4436,30 @@ class TestMainFunctionsInSubfolders(unittest.TestCase):
             for e in range(3):
                 self.series.get_data(c, "E%d" % e).nparray = np.arange(4.0) + 10 * e
 
-    def test_all_channels_one_subfolder_one_series(self):
+    def test_all_channels_one_series(self):
         tool = self.nm.main
         tool.op = NMMainOpAverage(compute_var=True)
         tool.run_selection(self.series, channel="all", epochs="all")
-        sub = tool.toolfolder
-        self.assertEqual(sub.name, "Main_Record_AB_All_0")
-        self.assertEqual(list(sub.data.keys()),
-                         ["Avg_RecordA", "Var_Avg_RecordA", "Avg_RecordB", "Var_Avg_RecordB"])
-        self.assertEqual(sorted(sub.dataseries.keys()), ["Avg_Record", "Var_Avg_Record"])
-        avg = sub.dataseries["Avg_Record"]
+        self.assertEqual(tool.outputs, ["Avg_Record_All_A0", "Avg_Record_All_B0",
+                                        "Var_Avg_Record_All_A0", "Var_Avg_Record_All_B0"])
+        self.assertEqual(tool.output_series, ["Avg_Record_All_", "Var_Avg_Record_All_"])
+        avg = self.folder.dataseries["Avg_Record_All_"]
         self.assertEqual(list(avg.channels.keys()), ["A", "B"])
-        self.assertIs(avg.get_data("B", "E0"), sub.data["Avg_RecordB"])
-        self.assertIn("channels A, B, epochs all (n=6)", sub.notes[0]["note"])
-        self.assertEqual(len(self.folder.data), 6)  # nothing added to the folder
+        self.assertIs(avg.get_data("B", "E0"), self.folder.data["Avg_Record_All_B0"])
+        self.assertIn("channels A, B, epochs all (n=6)",
+                      self.folder.data["Avg_Record_All_A0"].notes[-1]["note"])
+        self.assertEqual(len(self.folder.toolfolders), 0)
 
     def test_channel_list_and_overwrite(self):
         tool = self.nm.main
         tool.op = NMMainOpConcatenate()
         tool.run_selection(self.series, channel=["B"], epochs="all")
-        self.assertEqual(tool.toolfolder.name, "Main_Record_B_All_0")
-        self.assertEqual(len(tool.toolfolder.data["Cat_RecordB"].nparray), 12)
+        self.assertEqual(tool.outputs, ["Cat_Record_All_B0"])
+        self.assertEqual(len(self.folder.data["Cat_Record_All_B0"].nparray), 12)
         tool.overwrite = True
         tool.run_selection(self.series, channel=["B"], epochs="all")
-        self.assertEqual(list(self.folder.toolfolders.keys()), ["Main_Record_B_All_0"])
+        self.assertEqual(tool.outputs, ["Cat_Record_All_B0"])  # replaced
+        self.assertNotIn("Cat_Record_All_B1", self.folder.data)
         with self.assertRaises(KeyError):
             tool.run_selection(self.series, channel=["C"], epochs="all")
 
@@ -4495,28 +4494,21 @@ class TestMainFunctionRangeAndSources(unittest.TestCase):
                          "ignore_nans=True, compute_stdv=False, compute_var=False, "
                          "compute_sem=False, xbgn=1.0, xend=2.5")
         tool.run_selection(self.series, channel="A", epochs="all")
-        out = tool.toolfolder.data["Avg_RecordA"]
+        out = self.folder.data["Avg_Record_All_A0"]
         np.testing.assert_array_almost_equal(out.nparray, [2.5, 3.5, 4.5, 5.5])
         self.assertEqual(out.xscale.start, 1.0)
-        self.assertIn("xbgn=1.0, xend=2.5", tool.toolfolder.notes[0]["note"])
+        self.assertIn("xbgn=1.0, xend=2.5", out.notes[-1]["note"])
         # The arrays themselves don't change
         self.assertEqual(len(self.series.get_data("A", "E0").nparray), 10)
 
-    def test_sources_kept_and_copied_by_reference(self):
-        import copy
+    def test_sources_kept_by_reference(self):
         tool = self.nm.main
         tool.op = NMMainOpAverage(compute_sem=True)
         tool.run_selection(self.series, channel="A", epochs="all")
-        sub = tool.toolfolder
-        sources = sub.sources["Avg_RecordA"]
+        sources = self.folder.sources["Avg_Record_All_A0"]
         self.assertEqual([d.name for d in sources], ["RecordA0", "RecordA1"])
         self.assertIs(sources[0], self.folder.data["RecordA0"])
-        self.assertIs(copy.deepcopy(sub).sources["Avg_RecordA"][0], sources[0])
-        tool.overwrite = True  # the same subfolder: only this run's outputs replaced
-        tool.op = NMMainOpAverage()
-        tool.run_selection(self.series, channel="A", epochs="all")
-        self.assertIs(tool.toolfolder, sub)
-        self.assertEqual(sorted(sub.sources), ["Avg_RecordA", "SEM_Avg_RecordA"])
+        self.assertIn("SEM_Avg_Record_All_A0", self.folder.sources)
 
     def test_ignore_nans_from_the_config(self):
         self.assertTrue(self.nm.main.ignore_nans)
@@ -4524,10 +4516,10 @@ class TestMainFunctionRangeAndSources(unittest.TestCase):
 
 
 class TestMainOverwriteSharesTheSubfolder(unittest.TestCase):
-    """Overwrite: functions on one selection share ..._0, each replacing only
-    its own outputs; off, a new subfolder each run (#553)."""
+    """Overwrite: a function replaces its outputs of the same name (e.g. the
+    selection's last average); off, the next epoch (#616)."""
 
-    def test_functions_share_and_replace_their_own(self):
+    def test_functions_replace_their_own(self):
         from pyneuromatic.core.nm_manager import NMManager
         nm = NMManager(quiet=True)
         folder = nm.folders.new("Demo")
@@ -4538,24 +4530,20 @@ class TestMainOverwriteSharesTheSubfolder(unittest.TestCase):
         tool.op = NMMainOpAverage()
         tool.run_selection(series, channel="A", epochs="all")
         tool.run_selection(series, channel="A", epochs="all")
-        self.assertEqual(list(folder.toolfolders.keys()),
-                         ["Main_Record_A_All_0", "Main_Record_A_All_1"])
+        self.assertEqual(tool.outputs, ["Avg_Record_All_A1"])  # the next epoch
         tool.overwrite = True
         tool.op = NMMainOpMax()
         tool.run_selection(series, channel="A", epochs="all")
-        sub = folder.toolfolders["Main_Record_A_All_0"]
-        self.assertIs(tool.toolfolder, sub)
-        self.assertEqual(list(sub.data.keys()), ["Avg_RecordA", "Max_RecordA"])
-        self.assertEqual(sorted(sub.dataseries.keys()), ["Avg_Record", "Max_Record"])
+        self.assertEqual(tool.outputs, ["Max_Record_All_A0"])
         series.get_data("A", "E1").nparray = np.arange(3.0) + 10
         tool.op = NMMainOpAverage()
         tool.run_selection(series, channel="A", epochs="all")
-        np.testing.assert_array_almost_equal(sub.data["Avg_RecordA"].nparray,
-                                             [5.0, 6.0, 7.0])  # replaced
-        np.testing.assert_array_almost_equal(sub.data["Max_RecordA"].nparray,
+        self.assertEqual(tool.outputs, ["Avg_Record_All_A1"])  # the last replaced
+        np.testing.assert_array_almost_equal(folder.data["Avg_Record_All_A1"].nparray,
+                                             [5.0, 6.0, 7.0])
+        np.testing.assert_array_almost_equal(folder.data["Max_Record_All_A0"].nparray,
                                              [1.0, 2.0, 3.0])  # kept
-        self.assertEqual(len(folder.toolfolders), 2)
-
+        self.assertEqual(len(folder.toolfolders), 0)
 
 
 class TestMainOmit(unittest.TestCase):
@@ -4585,12 +4573,12 @@ class TestMainOmit(unittest.TestCase):
         self.assertTrue(tool.can_omit)
         tool.run_selection(self.series, channel="A", epochs="all")
         self.assertEqual(self.omitted, ["E1"])
-        sub = tool.toolfolder
-        np.testing.assert_array_almost_equal(sub.data["Avg_RecordA"].nparray,
-                                             [50.5, 101.0])  # E0 and E2
-        self.assertEqual([d.name for d in sub.sources["Avg_RecordA"]],
+        folder = self.series._parent
+        out = folder.data["Avg_Record_All_A0"]
+        np.testing.assert_array_almost_equal(out.nparray, [50.5, 101.0])  # E0 and E2
+        self.assertEqual([d.name for d in folder.sources["Avg_Record_All_A0"]],
                          ["RecordA0", "RecordA2"])
-        self.assertIn("(n=2)", sub.notes[0]["note"])
+        self.assertIn("(n=2)", out.notes[-1]["note"])
 
     def test_operations_cannot_omit(self):
         tool = self.nm.main
@@ -4670,9 +4658,9 @@ class TestMainOperations(unittest.TestCase):
             self.assertFalse(op.CHANGES_DATA)
         self.assertTrue(NMMainOpSmooth.CHANGES_DATA)
 
-    def test_subfolder_names_dont_double_underscores(self):
-        """A data series named SPK_ (Spike's): Main_SPK_A_All_0, not
-        Main_SPK__A_All_0; as Stats' and Spike's (subfolder_name)."""
+    def test_output_names_dont_double_underscores(self):
+        """A data series named SPK_ (Spike's): Avg_SPK_All_A0, not
+        Avg_SPK__All_A0; as subfolder names (subfolder_name)."""
         from pyneuromatic.tools.nm_tool import subfolder_name
         self.assertEqual(subfolder_name(["Stats", "SPK_", "A", "All"]), "Stats_SPK_A_All")
         self.assertEqual(subfolder_name(["Main", "_X__", "", "S1"]), "Main_X_S1")
@@ -4680,7 +4668,7 @@ class TestMainOperations(unittest.TestCase):
         tool = self.nm.main
         tool.op = NMMainOpAverage()
         tool.run_selection(spk, channel="A", epochs="all")
-        self.assertEqual(tool.toolfolder.name, "Main_SPK_A_All_0")
+        self.assertEqual(tool.outputs, ["Avg_SPK_All_A0"])
 
     def test_ops_that_need_all_arrays_run_from_nm_main(self):
         """Align's one value per array and Interpolate's common x axis need
@@ -4700,22 +4688,19 @@ class TestMainOperations(unittest.TestCase):
         self.assertIn("RecordA0", array_names(self.folder))
 
     def test_histogram_and_inequality_in_a_main_subfolder(self):
-        """nm.main writes them in a Main subfolder, a data series per kind
-        (#563); prefixed MN_ only if asked."""
+        """nm.main writes them in the folder, a data series per kind (#563,
+        #616): an output per array keeps its epoch; of them all, an epoch
+        per run."""
         from pyneuromatic.tools.nm_main_op import NMMainOpHistogram, NMMainOpInequality
         tool = self.nm.main
-        self.assertFalse(tool.prefix_outputs)  # off by default
         tool.op = NMMainOpInequality(op=">", a=11.0)
         tool.run_selection(self.series, channel="A", epochs="all")
         self.assertEqual(tool.outputs, ["IQ_RecordA0", "IQ_RecordA1"])
-        self.assertIn("IQ_Record", tool.toolfolder.dataseries)
-        self.assertNotIn("IQ_RecordA0", self.folder.data)  # not in the data's folder
-        tool.prefix_outputs = True
+        self.assertIn("IQ_Record", self.folder.dataseries)
         tool.op = NMMainOpHistogram(combine="all", bins=2)
         tool.run_selection(self.series, channel="A", epochs="all")
-        self.assertEqual(tool.outputs, ["MN_H_RecordA"])
-        self.assertEqual(tool.toolfolder.data["MN_H_RecordA"].nparray.sum(), 8)
-        tool.prefix_outputs = False
+        self.assertEqual(tool.outputs, ["H_Record_All_A0"])
+        self.assertEqual(self.folder.data["H_Record_All_A0"].nparray.sum(), 8)
 
     def test_set_x_start_and_x_array_refusals(self):
         """Set X Start (#561); it and Rescale X refuse an x array before

@@ -313,3 +313,31 @@ def test_slider_gives_up_its_room_first(app):
     assert not slider.usable()
     slider.resize(200, slider.height())
     assert slider.usable()
+
+
+def test_stepping_skips_epochs_with_no_array(qtbot):
+    """Histograms of Set1 (E1, E3, E7): H_Record's other epochs have no
+    array; ◀ ▶ |◀ ▶| go from one histogram to the next."""
+    from pyneuromatic.tools.nm_main_op import NMMainOpHistogram
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo", select=True)
+    series = folder.new_dataseries("Record", n_epochs=10, n_points=3)
+    epochs = series.epochs
+    epochs.sets.add("Set1", [epochs["E1"], epochs["E3"], epochs["E7"]])
+    manager.main.op = NMMainOpHistogram(bins=2)
+    manager.main.run_selection(series, channel="A", epochs="Set1")
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    window.selection_model.update(dataseries=folder.dataseries["H_Record"])
+    panel = window.plot_widget
+    assert _at(panel) == "E1"  # the first with a histogram (#616)
+    assert _enabled(panel) == [False, False, True, True]
+    panel.trace_next_button.click()
+    assert _at(panel) == "E3"
+    panel.trace_last_button.click()
+    assert _at(panel) == "E7"
+    panel.trace_previous_button.click()
+    assert _at(panel) == "E3"
+    panel.trace_first_button.click()
+    assert _at(panel) == "E1"
+    assert len(panel._trace_entries) == 8  # E0-E7: the empty epochs still listed

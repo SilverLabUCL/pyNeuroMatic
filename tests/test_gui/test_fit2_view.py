@@ -65,11 +65,9 @@ def test_a_run_shows_its_fit_curves_in_fit2(app):
 
 
 def test_only_fit_subfolders_are_listed(app):
-    app.manager.main.op = "average"
-    app.manager.main.run_selection(app.series, channel="A", epochs="all")
+    app.folder.toolfolders.new("Stats_Record_A_All_0")  # another tool's
     fit2 = app.fit2
     fit2.refresh()
-    assert any(name.startswith("Main_") for name in app.folder.toolfolders)
     assert [fit2.folder_combo.itemText(i) for i in range(fit2.folder_combo.count())] == [
         "Fit_Exp_Record_A_All_0"]
 

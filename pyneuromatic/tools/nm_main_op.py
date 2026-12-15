@@ -104,7 +104,8 @@ def _write_pending(op: "NMMainOp", folder: NMFolder | None) -> None:
     if folder is None:
         return
     for name, values, xscale, yscale, note in op._pending:
-        name = op._make_out_name(folder, name)  # overwrite off: name_0, name_1...
+        if op.output_name is None:  # nm.main names them (#616)
+            name = op._make_out_name(folder, name)  # overwrite off: name_0, name_1...
         out = op._write_out_array(folder, name, values, xscale=xscale, yscale=yscale)
         if out is not None:
             op._add_op_note(out, note)
@@ -190,8 +191,10 @@ class NMMainOp:
     # Its outputs go in a Main subfolder (nm.main), viewed in Main2: the
     # functions (Average...), Inequality, Histogram (#563)
     WRITES_OUTPUTS: bool = False
-    # Before each output's name (nm.main: "MN_" or "")
-    name_prefix: str = ""
+    # Its outputs' names, set by nm.main (#616): output_name(channel, None)
+    # for a channel's output (Average...), output_name(None, data) for an
+    # array's (Inequality...); None: the op's own (e.g. Avg_RecordA)
+    output_name = None
 
     @classmethod
     def form_keywords(cls, kwargs: dict) -> dict:
@@ -1318,9 +1321,9 @@ class NMMainOpReplaceValues(NMMainOp):
 
     name = "replace_values"
     PARAMS = (
-        NMParam("old_value", NUMBER, "Replace", default=math.nan, nan=True,
+        NMParam("old_value", NUMBER, "Replace", nan=True,  # empty: typed each time
                 tip="The value to find: a number, nan, inf or -inf"),
-        NMParam("new_value", NUMBER, "With", default=0.0, nan=True,
+        NMParam("new_value", NUMBER, "With", nan=True,
                 tip="The value it becomes: a number, nan, inf or -inf"),
     )
 
@@ -3341,9 +3344,6 @@ class NMMainOpAccumulate(NMMainOp):
         self.set_x_range(xbgn, xend)
         self._results: dict[str, str] = {}  # channel → output name
         self._out_prefix: str = self._output_prefix  # settable per-instance
-        # Before every output's name, e.g. "MN_" for the Main tool's (#553):
-        # MN_Avg_RecordA (and its SEM_MN_Avg_RecordA)
-        self.name_prefix: str = ""
 
     @property
     def xbgn(self) -> float:
@@ -3461,6 +3461,13 @@ class NMMainOpAccumulate(NMMainOp):
         self._accum[channel_name].append(data.nparray.astype(float).copy())
         self._data_names.setdefault(channel_name, []).append(data.name)
 
+    def _channel_output_name(self, folder: NMFolder, pfx: str, cname: str) -> str:
+        """Channel *cname*'s output: as nm.main names it (:attr:`output_name`,
+        #616), or e.g. Avg_RecordA (overwrite off: Avg_RecordA_0...)."""
+        if self.output_name is not None:
+            return self.output_name(cname, None)
+        return self._make_out_name(folder, self._out_prefix + pfx + cname)
+
     def _epoch_str(self, cname: str) -> str:
         """Format the epoch list for the note string."""
         return nmu.format_epoch_string(self._data_names.get(cname, []))
@@ -3527,8 +3534,7 @@ class NMMainOpAccumulate(NMMainOp):
         n = len(arrays)
         epoch_str = self._epoch_str(cname)
         arr = self._reduce(stack)
-        base_name = self.name_prefix + self._out_prefix + pfx + cname
-        out_name = self._make_out_name(folder, base_name)
+        out_name = self._channel_output_name(folder, pfx, cname)
         self._write_output_array(
             folder, out_name, arr, self._op_name, folder.name, pfx, cname, epoch_str, n
         )
@@ -3653,7 +3659,7 @@ class NMMainOpAverage(NMMainOpAccumulate):
         if not (self._compute_stdv or self._compute_var or self._compute_sem):
             return
         # Named after the average, as NeuroMatic's (#571): Stdv_Avg_RecordA
-        # for Avg_RecordA (its MN_ and _0, _1... too), so Stdv_ + an array's
+        # for Avg_RecordA (Stdv_Avg_Record_All_A0 for nm.main's), so Stdv_ + an array's
         # name is its standard deviation (e.g. Fit's weights)
         main_out_name = self._results[cname]
         min_len = min(len(a) for a in arrays)
@@ -3836,8 +3842,7 @@ class NMMainOpConcatenate(NMMainOpAccumulate):
 
         n = len(arrays)
         epoch_str = self._epoch_str(cname)
-        base_name = self.name_prefix + self._out_prefix + pfx + cname
-        out_name = self._make_out_name(folder, base_name)
+        out_name = self._channel_output_name(folder, pfx, cname)
         op_name = "%s_%s" % (self._op_name, self._mode)
         self._write_output_array(
             folder, out_name, arr, op_name,
@@ -3886,7 +3891,7 @@ class NMMainOpInequality(NMMainOp):
                 when=("op", ("<<", "<=<=", "<=<", "<<=")),
                 tip="The upper level of a range; or drag its line on the Plot"),
         NMParam("binary_output", CHOICE, "Output", default=True,
-                choices=((True, "1 where true, 0 where not"),
+                choices=((True, "1 where true, 0 where false"),
                          (False, "the y-value where true, NaN where false")),
                 tip="What each output point is"),
     )
@@ -4011,7 +4016,8 @@ class NMMainOpInequality(NMMainOp):
         )
         successes = int(np.sum(mask))
         condition = nm_math.inequality_condition_str(self._op, self._a, self._b)
-        out_name = self.name_prefix + self._out_prefix + data.name
+        out_name = (self.output_name(None, data) if self.output_name is not None
+                    else self._out_prefix + data.name)
         xscale = {
             "start": data.xscale.start,
             "delta": data.xscale.delta,
@@ -4087,11 +4093,11 @@ class NMMainOpHistogram(NMMainOp):
         NMParam("bin_width", NUMBER, "Bin width", default=1.0, finite=True,
                 minimum=0.0, when=("bins_by", "width"),
                 tip="Each bin's width, in the arrays' y units"),
-        NMParam("value_min", NUMBER, "Values from", default=-math.inf,
-                tip="The values counted, from (-inf: the smallest)"),
+        NMParam("value_min", NUMBER, "Limit y-values from", default=-math.inf,
+                tip="The y-values counted, from (-inf: the smallest)"),
         NMParam("value_max", NUMBER, "to", default=math.inf,
-                tip="The values counted, to (inf: the largest)"),
-        NMParam("density", BOOLEAN, "Density", default=False,
+                tip="The y-values counted, to (inf: the largest)"),
+        NMParam("density", BOOLEAN, "Density (PDF)", default=False,
                 tip="A probability density (its area is 1), not counts"),
     )
 
@@ -4106,7 +4112,7 @@ class NMMainOpHistogram(NMMainOp):
             kwargs.pop("bin_width", None)
         lo, hi = kwargs.pop("value_min", -math.inf), kwargs.pop("value_max", math.inf)
         if lo >= hi:
-            raise ValueError("Values from must be less than to")
+            raise ValueError("Limit y-values from must be less than to")
         kwargs["value_range"] = (lo, hi)
         return kwargs
 
@@ -4301,7 +4307,8 @@ class NMMainOpHistogram(NMMainOp):
             self._values.setdefault(key, []).append(arr)
             self._yscale = self._yscale or data.yscale
             return
-        out_name = self.name_prefix + self._out_prefix + data.name
+        out_name = (self.output_name(None, data) if self.output_name is not None
+                    else self._out_prefix + data.name)
         counts, edges, n = self._histogram(arr, out_name, data.yscale,
                                            self._op_params_str())
         self._results[out_name] = {
@@ -4318,7 +4325,8 @@ class NMMainOpHistogram(NMMainOp):
             pfx = prefix if prefix is not None else getattr(self, "_parsed_prefix", "")
             for channel, arrays in self._values.items():
                 values = np.concatenate(arrays)
-                name = self.name_prefix + self._out_prefix + (pfx or "") + channel
+                name = (self.output_name(channel, None) if self.output_name is not None
+                        else self._out_prefix + (pfx or "") + channel)
                 counts, edges, n = self._histogram(
                     values, name, self._yscale,
                     "%s, n=%d arrays" % (self._op_params_str(), len(arrays)))

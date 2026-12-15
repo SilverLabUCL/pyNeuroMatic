@@ -186,6 +186,7 @@ class ResultsPanel(QtWidgets.QWidget):
         # keeps a form's fields at their size hint, cutting off array names)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.addRow("Folder", self._folder_row())
+        self.form_layout = form
         self._add_rows(form)
         form.addRow("Array", self._array_row())
         layout.addLayout(form)
@@ -312,6 +313,11 @@ class ResultsPanel(QtWidgets.QWidget):
         """The arrays listed for the subfolder chosen (none)."""
         return []
 
+    def _array_label(self, name: str) -> str:
+        """How array *name* is shown in the Array list (itself; Main2: with
+        its run, e.g. "Avg_Record_All_A1 (run 1)")."""
+        return name
+
     def default_array(self) -> str | None:
         """The array chosen first, e.g. after a run (the first listed)."""
         names = self._array_names()
@@ -380,13 +386,7 @@ class ResultsPanel(QtWidgets.QWidget):
             previous = self._chosen_toolfolders.get(folder.name, previous)
         previous = select or previous
         self._folder = folder
-        names: list[str] = []
-        if self._folder is not None:
-            names = [
-                name
-                for name in self._folder.toolfolders.keys()
-                if name.startswith(self.TOOLFOLDER_PREFIX)
-            ]
+        names = self._listed_names()
         self.folder_combo.blockSignals(True)
         self.folder_combo.clear()
         for name in names:
@@ -400,6 +400,14 @@ class ResultsPanel(QtWidgets.QWidget):
         self.folder_combo.blockSignals(False)
         self._on_folder_changed()
         self.results_changed.emit()
+
+    def _listed_names(self) -> list[str]:
+        """The Folder list: the folder's subfolders of the tool (Main2: its
+        output data series)."""
+        if self._folder is None:
+            return []
+        return [name for name in self._folder.toolfolders.keys()
+                if name.startswith(self.TOOLFOLDER_PREFIX)]
 
     def has_results(self) -> bool:
         """True if the current folder has saved results of the tool."""
@@ -463,10 +471,11 @@ class ResultsPanel(QtWidgets.QWidget):
         self.array_combo.blockSignals(True)
         self.array_combo.clear()
         names = self._array_names()
-        for name in names:
-            self.array_combo.addItem(name, name)
+        labels = [self._array_label(name) for name in names]
+        for name, label in zip(names, labels):
+            self.array_combo.addItem(label, name)
         metrics = self.array_combo.fontMetrics()
-        longest = max(names, key=metrics.horizontalAdvance) if names else self.EXAMPLE_ARRAY
+        longest = max(labels, key=metrics.horizontalAdvance) if labels else self.EXAMPLE_ARRAY
         self.array_combo.setFixedWidth(metrics.horizontalAdvance(longest) + 44)
         # The subfolder's own choice, else the one before (e.g. the same
         # measure in another run's subfolder), else the default

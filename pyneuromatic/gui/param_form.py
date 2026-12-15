@@ -315,8 +315,10 @@ class ParamForm(QtWidgets.QWidget):
     # --- values -----------------------------------------------------------------
 
     def defaults(self) -> dict[str, Any]:
-        """Each parameter's default (an array to pick has none: kept)."""
-        return {p.name: p.default for p in self.params if p.default is not None}
+        """Each parameter's default (an array to pick has none: kept; a
+        number without one: empty, e.g. Replace Values')."""
+        return {p.name: p.default for p in self.params
+                if p.default is not None or p.kind in (NUMBER, INTEGER)}
 
     def reset(self) -> None:
         """Every control back to its default; the Plot's lines follow."""
@@ -385,7 +387,8 @@ class ParamForm(QtWidgets.QWidget):
             elif param.kind == COLOR:
                 self._show_color(param.name, value)
             elif param.kind in (NUMBER, INTEGER):
-                control.setText(bound_text(float(value)) if param.kind == NUMBER
+                control.setText("" if value is None
+                                else bound_text(float(value)) if param.kind == NUMBER
                                 else str(int(value)))
             elif param.kind == TEXT:
                 control.setText(str(value or ""))

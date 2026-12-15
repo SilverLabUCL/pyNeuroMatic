@@ -613,8 +613,8 @@ class NMToolFit(NMTool):
 
     def weights_for(self, data: NMData, folder: NMFolder | None = None) -> np.ndarray | None:
         """*data*'s weights (#571): the array of :attr:`weights_prefix` and
-        its name (``Stdv_RecordA0`` for ``RecordA0``, ``Stdv_Avg_RecordA``
-        for Main's ``Avg_RecordA``), in *data*'s own folder (e.g. a Main
+        its name (``Stdv_RecordA0`` for ``RecordA0``, ``Stdv_Avg_Record_All_A0``
+        for Main's ``Avg_Record_All_A0``), in *data*'s own folder (e.g. a
         subfolder), else *folder* (default: the run's); None if unweighted.
 
         Raises:
