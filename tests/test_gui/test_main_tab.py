@@ -285,24 +285,23 @@ def _run(app, name="Average", **values):
     tab.run_button.click()
 
 
-def test_average_of_all_channels_in_one_subfolder(app):
-    """One run, every channel: Avg_RecordA and Avg_RecordB in a Main
-    subfolder, made a data series; shown in Main2 and plotted."""
+def test_average_of_all_channels_in_one_series(app):
+    """One run, every channel: Avg_Record_All_A0 and Avg_Record_All_B0 in
+    the folder, a data series (#616); shown in Main2 and plotted."""
     _select(app, all_channels=True, epoch_set="All")
     _run(app, "Average", compute_sem=True)
-    folder = app.folder.toolfolders["Main_Record_AB_All_0"]
-    assert list(folder.data.keys()) == ["Avg_RecordA", "SEM_Avg_RecordA",
-                                        "Avg_RecordB", "SEM_Avg_RecordB"]
-    assert np.allclose(folder.data["Avg_RecordB"].nparray, np.arange(4.0) + 110)
-    series = folder.dataseries["Avg_Record"]
+    folder = app.folder
+    assert np.allclose(folder.data["Avg_Record_All_B0"].nparray, np.arange(4.0) + 110)
+    series = folder.dataseries["Avg_Record_All_"]
     assert list(series.channels.keys()) == ["A", "B"]
-    assert "SEM_Avg_Record" in folder.dataseries
-    assert folder.notes[0]["note"].startswith("NMMain: Average(")
+    assert "SEM_Avg_Record_All_" in folder.dataseries
+    assert folder.data["Avg_Record_All_A0"].notes[-1]["note"].startswith("NMMain: Average(")
+    assert not any(name.startswith("Main_") for name in folder.toolfolders)
     tab = app.main
     assert tab.mode_tabs.currentWidget() is tab.main2
-    assert tab.main2.toolfolder() is folder
-    assert tab.main2.selected_array() == "Avg_RecordA"
-    assert tab.plot_view.title_label.text() == "Main_Record_AB_All_0: Avg_Record"
+    assert tab.main2.series() is series
+    assert tab.main2.selected_array() == "Avg_Record_All_A0"
+    assert tab.plot_view.title_label.text() == "Avg_Record_All_: E0"
     assert len(tab.plot_view.plots) == 2  # A above B
     assert app.view_tabs.current_view() == ("tool", "Main")
 
@@ -312,8 +311,7 @@ def test_one_channel_and_the_command(app):
     manager.command_history.enabled = True
     _select(app, channel=app.series.channels["B"], epoch_set="Set1")
     _run(app, "Max")
-    folder = app.folder.toolfolders["Main_Record_B_S1_0"]
-    assert np.allclose(folder.data["Max_RecordB"].nparray, np.arange(4.0) + 120)
+    assert np.allclose(app.folder.data["Max_Record_S1_B0"].nparray, np.arange(4.0) + 120)
     commands = [e["command"] for e in manager.command_history.buffer]
     assert commands[-2] == "nm.main.op = NMMainOpMax(ignore_nans=True)"
     assert commands[-1] == (
@@ -351,34 +349,32 @@ def test_each_function_shows_and_keeps_its_own_form(app):
     assert tab.form().values()["compute_stdv"] is True
 
 
-def test_overwrite_in_settings_reuses_the_subfolder(app):
+def test_overwrite_in_settings_replaces_the_last(app):
     tab = app.main
     assert [o[:3] for o in tab.config_options()] == [
         ("ignore_nans", "Ignore NaNs", True), ("overwrite", "Overwrite results", False),
-        ("ask_before_changing", "Ask before changing arrays", True),
-        ("prefix_outputs", "Prefix outputs with MN_", False)]
+        ("ask_before_changing", "Ask before changing arrays", True)]
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Sum")
     _run(app, "Sum")
-    assert list(app.folder.toolfolders.keys()) == ["Main_Record_A_All_0",
-                                                   "Main_Record_A_All_1"]
+    assert app.main._tool.outputs == ["Sum_Record_All_A1"]  # the next epoch
     tab.set_config_option("overwrite", True)
     _run(app, "Sum")
-    assert len(app.folder.toolfolders) == 2  # _0 cleared and reused
-    assert app.main._tool.toolfolder.name == "Main_Record_A_All_0"
+    assert app.main._tool.outputs == ["Sum_Record_All_A1"]  # the last, replaced
+    assert "Sum_Record_All_A2" not in app.folder.data
 
 
 def test_main2_table_lists_the_outputs(app):
     tab = app.main
     _select(app, all_channels=True, epoch_set="All")
     _run(app, "Average")
-    tab.main2.select_array("Avg_RecordB")
+    tab.main2.select_array("Avg_Record_All_B0")
     tab.main2.table_action.trigger()
     model = tab.table_view.model
     headers = [model.headerData(c, QtCore.Qt.Orientation.Horizontal)
                for c in range(model.columnCount())]
-    assert headers[1:] == ["Avg_RecordA", "Avg_RecordB"]
-    assert tab.table_view.selected_array().name == "Avg_RecordB"
+    assert headers[1:] == ["Avg_Record_All_A0", "Avg_Record_All_B0"]
+    assert tab.table_view.selected_array().name == "Avg_Record_All_B0"
     assert app.context_panel.currentWidget() is app.table_panel
 
 
@@ -388,11 +384,11 @@ def test_ignore_nans_is_in_settings_not_the_form(app):
     app.series.get_data("A", "E1").nparray[0] = np.nan
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Sum")
-    folder = app.main._tool.toolfolder
-    assert folder.data["Sum_RecordA"].nparray[0] == 0 + 20  # the NaN left out
+    assert app.folder.data["Sum_Record_All_A0"].nparray[0] == 0 + 20  # the NaN left out
     tab.set_config_option("ignore_nans", False)
+    tab.set_config_option("overwrite", True)  # other settings: replaced
     _run(app, "Sum")
-    assert np.isnan(app.main._tool.toolfolder.data["Sum_RecordA"].nparray[0])
+    assert np.isnan(app.folder.data["Sum_Record_All_A0"].nparray[0])
     assert app.main._tool.config.ignore_nans is False
 
 
@@ -414,7 +410,7 @@ def test_x_range_and_its_lines(app):
     assert "x" in app.plot_widget.range_overlay.regions
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average")
-    output = app.main._tool.toolfolder.data["Avg_RecordA"]
+    output = app.folder.data["Avg_Record_All_A0"]
     assert np.allclose(output.nparray, [11.0, 12.0])  # points at x 0.5 and 1
     assert output.xscale.start == 0.5
     commands = [e["command"] for e in manager.command_history.buffer]
@@ -466,16 +462,18 @@ def test_average_with_a_stdv_or_sem_band(app):
     stdv.setChecked(True)
     assert len(bands()) == 1
     group = tab.plot_view.shown.groups[0]
-    var = main2.toolfolder().data["Var_Avg_RecordA"].nparray
+    var = app.folder.data["Var_Avg_Record_All_A0"].nparray
     assert np.allclose(group.errors[0], np.sqrt(var))
-    assert tab.plot_view.title_label.text().endswith("Avg_Record ± Stdv")
+    assert tab.plot_view.title_label.text().endswith("Avg_Record_All_: E0 ± Stdv")
     sem.setChecked(True)  # one band at a time
     assert not stdv.isChecked()
     assert np.allclose(tab.plot_view.shown.groups[0].errors[0],
-                       main2.toolfolder().data["SEM_Avg_RecordA"].nparray)
-    main2.select_array("SEM_Avg_RecordA")  # not an average: no band
-    assert not sem.isEnabled() and not stdv.isEnabled()
+                       app.folder.data["SEM_Avg_Record_All_A0"].nparray)
+    main2.show_series("SEM_Avg_Record_All_")  # an average's band: not listed
+    assert main2.series().name == "Avg_Record_All_"
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Average", compute_var=False, compute_sem=False)  # no band to make
+    assert tab._tool.outputs == ["Avg_Record_All_A1"]  # the same average: next epoch
     assert not stdv.isEnabled() and not sem.isEnabled()
 
 
@@ -516,9 +514,9 @@ def test_ask_then_omit_leaves_epochs_out_of_the_average(app):
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average")
     assert shown[0]  # Omit offered, for a function
-    folder = tab._tool.toolfolder
-    assert np.allclose(folder.data["Avg_RecordA"].nparray, np.arange(4.0) + 10)  # E0, E2
-    assert [d.name for d in folder.sources["Avg_RecordA"]] == ["RecordA0", "RecordA2"]
+    folder = app.folder
+    assert np.allclose(folder.data["Avg_Record_All_A0"].nparray, np.arange(4.0) + 10)  # E0, E2
+    assert [d.name for d in folder.sources["Avg_Record_All_A0"]] == ["RecordA0", "RecordA2"]
     assert tab.status_label.text() == "Complete (omitted E1)"
     runs = [e["command"] for e in manager.command_history.buffer if "run_selection" in e["command"]]
     assert runs[-1].endswith("epochs='all', omit=['E1'])")
@@ -535,19 +533,19 @@ def test_main2_keeps_the_status_line(app):
     assert tab.status_label.text() == "Complete"
 
 
-def test_overwrite_shows_each_runs_own_output(app):
-    """Overwrite: runs on one selection share ..._0; after each, Main2 chooses
-    and plots that run's first output, not the one chosen before."""
+def test_main2_shows_each_runs_own_output(app):
+    """After each run, Main2 chooses and plots that run's first output, in
+    its data series, not the one chosen before."""
     tab = app.main
     tab.set_config_option("overwrite", True)
     _select(app, channel=app.series.channels["A"], epoch_set="All")
-    for name, output in (("Average", "Avg_RecordA"), ("Max", "Max_RecordA"),
-                         ("Sum", "Sum_RecordA"), ("Average", "Avg_RecordA")):
+    for name, output in (("Average", "Avg_Record_All_A0"), ("Max", "Max_Record_All_A0"),
+                         ("Sum", "Sum_Record_All_A0"), ("Average", "Avg_Record_All_A0")):
         tab.mode_tabs.setCurrentWidget(tab.main1_page)
         _run(app, name)
-        assert tab.main2.toolfolder().name == "Main_Record_A_All_0"
+        assert tab.main2.series().name == output[:-2]
         assert tab.main2.selected_array() == output
-        assert tab.plot_view.title_label.text() == f"Main_Record_A_All_0: {output[:-1]}"
+        assert tab.plot_view.title_label.text() == f"{output[:-2]}: E0"
 
 
 def test_overwrite_shows_this_runs_outputs_not_an_earlier_stdv(app):
@@ -557,36 +555,29 @@ def test_overwrite_shows_this_runs_outputs_not_an_earlier_stdv(app):
     tab.set_config_option("overwrite", True)
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average", compute_stdv=True)
-    assert tab._tool.outputs == ["Avg_RecordA", "Stdv_Avg_RecordA"]
+    assert tab._tool.outputs == ["Avg_Record_All_A0", "Stdv_Avg_Record_All_A0"]
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Max")
-    assert tab._tool.outputs == ["Max_RecordA"]
-    assert tab.main2.selected_array() == "Max_RecordA"
+    assert tab._tool.outputs == ["Max_Record_All_A0"]
+    assert tab.main2.selected_array() == "Max_Record_All_A0"
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Average", compute_stdv=False)  # the form kept it: unticked
-    assert tab._tool.outputs == ["Avg_RecordA"]  # the Stdv is the earlier run's
-    assert tab.main2.selected_array() == "Avg_RecordA"
+    assert tab._tool.outputs == ["Avg_Record_All_A0"]  # the Stdv is the earlier run's
+    assert tab.main2.selected_array() == "Avg_Record_All_A0"
 
 
-
-def test_outputs_with_the_mn_prefix(app):
-    """Settings › Main, Prefix outputs with MN_: off by default (#563):
-    Avg_RecordA; on: MN_Avg_RecordA, its SEM and data series too; Main2's
-    ± SEM and its data behind it found either way."""
+def test_main2_bands_and_data_behind_an_average(app):
+    """Main2's ± SEM and the data behind an average, found in the folder."""
     tab = app.main
-    assert tab._tool.config.prefix_outputs is False
-    tab.set_config_option("prefix_outputs", True)
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average", compute_sem=True)
-    folder = app.folder.toolfolders["Main_Record_A_All_0"]
-    assert list(folder.data.keys()) == ["MN_Avg_RecordA", "SEM_MN_Avg_RecordA"]
-    assert "MN_Avg_Record" in folder.dataseries
+    assert tab._tool.outputs == ["Avg_Record_All_A0", "SEM_Avg_Record_All_A0"]
     main2 = tab.main2
-    assert main2.selected_array() == "MN_Avg_RecordA"
+    assert main2.selected_array() == "Avg_Record_All_A0"
     assert main2.error_actions["sem"].isEnabled()
     assert not main2.error_actions["stdv"].isEnabled()  # not computed
     assert main2.background_action.isEnabled()
-    tab.set_config_option("prefix_outputs", False)
+    assert main2._listed_names() == ["Avg_Record_All_"]  # not its SEM_
 
 
 def test_reset_sets_the_chosen_functions_form_back(app):
@@ -725,7 +716,13 @@ def test_points_operations_forms(app):
     _operate(app, "Redimension")  # no number of points yet
     assert tab.status_label.text().endswith("Points: enter a number")
     assert np.allclose(_a1(app), np.arange(4.0) + 10)
-    assert tab.forms["Replace Values"].control("old_value").text() == "nan"
+    replace = tab.forms["Replace Values"]  # empty: typed each time
+    assert (replace.control("old_value").text(), replace.control("new_value").text()) == ("", "")
+    _operate(app, "Replace Values")
+    assert tab.status_label.text().endswith("Replace: enter a number")
+    replace.set_values({"old_value": 1.0, "new_value": 2.0})
+    replace.reset()  # back to empty
+    assert replace.control("old_value").text() == ""
 
 
 def test_points_in_x_follow_the_selection(app):
@@ -967,11 +964,22 @@ def test_set_x_start_sets_or_shifts(app):
         "Set X Start changes start and delta, not its values; change the x array itself")
 
 
-def test_align_needs_a_value_per_array(app):
-    app.folder.data.new("Two", nparray=np.array([0.5, 1.0]), yscale={"units": "ms"})
-    _operate(app, "Align", values_array="Two")
-    assert app.main.status_label.text().endswith(
-        "Align: Two has 2 values for 3 arrays (one per array, in order)")
+def test_align_lists_only_a_value_per_array(app):
+    """Align's Reference x: only arrays of one x value per selected array
+    (3 epochs: 3 values), as Arithmetic by Array lists (#563)."""
+    folder = app.folder
+    folder.data.new("Two", nparray=np.array([0.5, 1.0]), yscale={"units": "ms"})
+    folder.data.new("Three", nparray=np.array([0.5, 1.0, 1.5]), yscale={"units": "ms"})
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    tab = app.main
+    tab.function_combo.setCurrentText("Align")
+    combo = tab.form().control("values_array")
+    names = [combo.itemText(i) for i in range(combo.count())]
+    assert "Three" in names and "Two" not in names
+    assert tab.form().note("values_array") == "arrays of 3 x values, one per selected array"
+    _select(app, channel=app.series.channels["A"], epoch_set="Set1")  # 2 epochs
+    names = [combo.itemText(i) for i in range(combo.count())]
+    assert "Two" in names and "Three" not in names
 
 
 def test_align_lists_only_x_values(app):
@@ -1003,15 +1011,15 @@ def test_arithmetic_by_array_lists_only_arrays_as_long(app):
     Single's 2), e.g. an average; applied point by point."""
     tab = app.main
     _select(app, channel=app.series.channels["A"], epoch_set="All")
-    _run(app, "Average")  # Avg_RecordA: 11, 12, 13, 14, in a Main subfolder
+    _run(app, "Average")  # Avg_Record_All_A0: 11, 12, 13, 14, in the folder
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     tab.function_combo.setCurrentText("Arithmetic by Array")
     form = tab.form()
     combo = form.control("ref")
     names = [combo.itemText(i) for i in range(combo.count())]
-    assert "Main_Record_A_All_0/Avg_RecordA" in names and "Single" not in names
+    assert "Avg_Record_All_A0" in names and "Single" not in names
     assert form.note("ref") == "arrays of 4 points"
-    _operate(app, "Arithmetic by Array", op="-", ref="Main_Record_A_All_0/Avg_RecordA")
+    _operate(app, "Arithmetic by Array", op="-", ref="Avg_Record_All_A0")
     assert np.allclose(_a1(app), [0.0, 0.0, 0.0, 0.0])  # A1 is the average
     assert np.allclose(app.series.get_data("A", "E0").nparray, [-10.0] * 4)
     app.series.get_data("A", "E2").nparray = np.arange(6.0)  # lengths differ
@@ -1079,9 +1087,9 @@ def test_arithmetic_by_array_lists_a_new_stats_window(app):
         "Stats_Record_A_All_0/ST_w0_mean_y", "Stats_Record_A_All_0/ST_w1_max_y"]
 
 
-def test_inequality_outputs_a_series_in_a_main_subfolder(app):
+def test_inequality_outputs_a_series_in_the_folder(app):
     """An output per array, IQ_RecordA0..2, made a data series IQ_Record
-    (an epoch each) in a Main subfolder, shown in Main2; a and b on the
+    (an epoch each) in the folder (#616), shown in Main2; a and b on the
     Plot, dragged."""
     tab = app.main
     _select(app, channel=app.series.channels["A"], epoch=app.series.epochs["E0"],
@@ -1094,15 +1102,16 @@ def test_inequality_outputs_a_series_in_a_main_subfolder(app):
     tab.set_plot_level("a", 10.5, final=True)  # dragged
     assert form.values()["a"] == 10.5
     _run(app, "Inequality", op="<<", a=10.5, b=22.0)
-    folder = app.folder.toolfolders["Main_Record_A_All_0"]
-    assert list(folder.data.keys()) == ["IQ_RecordA0", "IQ_RecordA1", "IQ_RecordA2"]
+    folder = app.folder
+    assert tab._tool.outputs == ["IQ_RecordA0", "IQ_RecordA1", "IQ_RecordA2"]
     assert np.allclose(folder.data["IQ_RecordA1"].nparray, [0, 1, 1, 1])  # 10..13
     series = folder.dataseries["IQ_Record"]
     assert list(series.channels.keys()) == ["A"] and len(series.epochs) == 3
     assert tab.mode_tabs.currentWidget() is tab.main2
-    main2 = tab.main2  # listed once, as its series (as Spike2's SPK_)
-    assert main2._array_names() == ["IQ_Record"]
-    assert main2.selected_array() == "IQ_Record"
+    main2 = tab.main2  # all its arrays first, overlaid
+    assert main2._array_names() == ["All (overlaid)", "IQ_RecordA0", "IQ_RecordA1",
+                                    "IQ_RecordA2"]
+    assert main2.selected_array() == "All (overlaid)"
     plotted = main2.selected_outputs()
     assert [d.name for d in plotted.arrays] == ["IQ_RecordA0", "IQ_RecordA1",
                                                 "IQ_RecordA2"]
@@ -1110,7 +1119,7 @@ def test_inequality_outputs_a_series_in_a_main_subfolder(app):
     # (many runs between NaNs) crashed Qt's stroker (a segfault)
     items = [i for p in tab.plot_view.plots for i in p.listDataItems()]
     assert items and all(i.curve.opts["segmentedLineMode"] == "on" for i in items)
-    # The table too (the Plot | Table toggle): the subfolder's outputs
+    # The table too (the Plot | Table toggle): the data series' outputs
     assert [d.name for d in tab.table_view.shown.arrays] == [
         "IQ_RecordA0", "IQ_RecordA1", "IQ_RecordA2"]
     # Overlaid: in a rainbow, an array a colour (red first)
@@ -1125,41 +1134,40 @@ def test_histogram_of_each_array_or_all_together(app):
     tab = app.main
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Histogram", bins=2)
-    folder = app.folder.toolfolders["Main_Record_A_All_0"]
-    assert list(folder.data.keys()) == ["H_RecordA0", "H_RecordA1", "H_RecordA2"]
+    folder = app.folder
+    assert tab._tool.outputs == ["H_RecordA0", "H_RecordA1", "H_RecordA2"]
     assert np.allclose(folder.data["H_RecordA0"].nparray, [2, 2])
     assert "H_Record" in folder.dataseries
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Histogram", combine="all", bins_by="width", bin_width=10.0)
-    hist = tab._tool.toolfolder.data["H_RecordA"]  # (Overwrite off: a new subfolder)
+    hist = folder.data["H_Record_All_A0"]  # of them all: as an average
     # 0..3, 10..13, 20..23: 4 in each bin of 10
     assert np.allclose(hist.nparray, [4, 4, 4])
-    assert tab.main2._array_names() == ["H_RecordA"]  # one per channel: itself
+    assert tab.main2._array_names() == ["H_Record_All_A0"]  # one epoch: itself
     items = tab.plot_view.plots[0].listDataItems()  # one array: the Plot's color
     assert items[0].opts["pen"].color().name() == tab.plot_view.options.color
     assert (hist.xscale.start, hist.xscale.delta) == (0.0, 10.0)
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
     _run(app, "Histogram", combine="each", bins_by="number", value_min=5.0,
          value_max=1.0)
-    assert tab.status_label.text().endswith("Values from must be less than to")
+    assert tab.status_label.text().endswith("Limit y-values from must be less than to")
 
 
-def test_main2_remembers_each_folders_subfolder(app):
-    """Another folder chosen, then this one again: Main2 shows the Main
-    subfolder chosen here before, not the newest."""
+def test_main2_remembers_each_folders_series(app):
+    """Another folder chosen, then this one again: Main2 shows the data
+    series chosen here before, not the newest."""
     tab = app.main
-    tab.set_config_option("overwrite", False)
     _select(app, channel=app.series.channels["A"], epoch_set="All")
     _run(app, "Average")
     tab.mode_tabs.setCurrentWidget(tab.main1_page)
-    _run(app, "Average")  # a second subfolder, the newest
+    _run(app, "Max")  # a second data series, the newest
     main2 = tab.main2
     names = [main2.folder_combo.itemData(i) for i in range(main2.folder_combo.count())]
-    assert len(names) == 2
+    assert names == ["Avg_Record_All_", "Max_Record_All_"]
     main2.folder_combo.setCurrentIndex(0)  # the first
     other = app._manager.folders.new("Other")
     app.selection_model.update({"folder": other, "dataseries": None, "source": None})
-    assert main2.toolfolder() is None
+    assert main2.series() is None
     app.selection_model.update({"folder": app.folder, "dataseries": app.series,
                                 "source": "dataseries"})
     assert main2.folder_combo.currentData() == names[0]
@@ -1243,3 +1251,213 @@ def test_crop_refused(app):
         "Warning: RecordA1 has an x array (Xs): Crop finds X begin and X end by the "
         "x scale's start and delta, not the x array's values; change the x array itself")
     assert np.allclose(_a1(app), np.arange(4.0) + 10)
+
+
+# --- Output prefix: suggested, or typed (#616) -----------------------------------
+
+def test_output_prefix_suggested_and_what_it_saves(app):
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="Set1")
+    tab.function_combo.setCurrentText("Average")
+    assert tab.output_row.isVisibleTo(tab)
+    edit = tab.output_prefix_edit
+    assert edit.text() == "" and edit.placeholderText() == "Avg_Record_S1_"
+    assert tab.output_note.text() == "Saves Avg_Record_S1_A0"
+    _select(app, channel=app.series.channels["A"], epoch_set="All")  # follows the strip
+    assert edit.placeholderText() == "Avg_Record_All_"
+    tab.function_combo.setCurrentText("Inequality")
+    assert edit.placeholderText() == "IQ_Record"
+    assert tab.output_note.text() == "Saves IQ_RecordA0, IQ_RecordA1 …"
+    tab.function_combo.setCurrentText("Baseline")  # changes the arrays: no outputs
+    assert not tab.output_row.isVisibleTo(tab)
+
+
+def test_a_clashing_prefix_warned_then_refused(app):
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    tab.function_combo.setCurrentText("Average")
+    tab.output_prefix_edit.setText("Record")
+    assert tab.output_note.text().startswith(
+        "⚠ Record is not a Main output data series (RecordA0)")
+    before = list(app.folder.data.keys())
+    _run(app, "Average")
+    assert tab.status_label.text().startswith("Failed: Record is not a Main output")
+    assert list(app.folder.data.keys()) == before
+    assert tab._tool.output_prefix is None  # not kept for the next run
+
+
+def test_a_typed_prefix_is_used_and_recorded(app):
+    manager = app.selection_model.manager
+    manager.command_history.enabled = True
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    tab.function_combo.setCurrentText("Average")
+    tab.output_prefix_edit.setText("Control_")
+    assert tab.output_note.text() == "Saves Control_A0"
+    _run(app, "Average")
+    assert tab._tool.outputs == ["Control_A0"]
+    assert tab.main2.series().name == "Control_"
+    commands = [e["command"] for e in manager.command_history.buffer]
+    assert "nm.main.output_prefix = 'Control_'" in commands
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
+    assert tab.output_note.text() == "Saves Control_A1"  # kept: the next epoch
+
+
+def test_all_sets_each_its_own_prefix(app):
+    from pyneuromatic.gui.selection_model import ALL_SETS
+    tab = app.main
+    app.series.epochs.sets.add("Set2", [app.series.epochs["E0"]])
+    _select(app, channel=app.series.channels["A"], epoch_set=ALL_SETS)
+    tab.function_combo.setCurrentText("Average")
+    assert not tab.output_prefix_edit.isEnabled()
+    assert tab.output_prefix_edit.placeholderText() == "one per set or group, suggested"
+    _run(app, "Average")
+    assert "Avg_Record_S1_A0" in app.folder.data and "Avg_Record_S2_A0" in app.folder.data
+
+
+def test_main2_deletes_a_series_and_its_bands(app):
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    _run(app, "Average", compute_sem=True)
+    main2 = tab.main2
+    main2._confirm_delete = lambda _text: True
+    main2.delete_folder_action.trigger()
+    assert "Avg_Record_All_" not in app.folder.dataseries
+    assert "Avg_Record_All_A0" not in app.folder.data
+    assert "SEM_Avg_Record_All_A0" not in app.folder.data
+    assert main2.series() is None
+
+
+def test_run_count_follows_the_epoch_sets_epochs(app):
+    """Epochs added to or removed from the Epoch Set (the Plot's Set boxes):
+    the count beside Run follows, as the strip's does."""
+    tab = app.main
+    tab.function_combo.setCurrentText("Average")
+    _select(app, channel=app.series.channels["A"], epoch=app.series.epochs["E0"],
+            epoch_set="Set1")
+    assert tab.run_info_label.text() == "n=2"  # E1, E2
+    box = app.plot_widget.set_checkboxes["Set1"]
+    box.setChecked(True)  # E0 added
+    assert "E0" in app.series.epochs.sets.get_items("Set1", get_keys=True)
+    assert tab.run_info_label.text() == "n=3"
+    assert tab.output_note.text() == "Saves Avg_Record_S1_A0"
+    box.setChecked(False)  # removed again
+    assert tab.run_info_label.text() == "n=2"
+
+
+def test_main2_says_each_averages_run(app):
+    """An Average's epochs are its runs: said in Main2's Array list; an
+    output per array (IQ_RecordA1: from epoch 1) as it is."""
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    _run(app, "Average")
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
+    _run(app, "Average")
+    combo = tab.main2.array_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "All (overlaid)", "Avg_Record_All_A0 (run 0)", "Avg_Record_All_A1 (run 1)"]
+    assert combo.itemData(2) == "Avg_Record_All_A1"
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
+    _run(app, "Inequality", op=">", a=11.0)
+    assert [combo.itemText(i) for i in range(combo.count())][1:] == [
+        "IQ_RecordA0", "IQ_RecordA1", "IQ_RecordA2"]
+
+
+def test_main2_compares_the_averages_of_each_set(app):
+    """Set1's and Set2's averages: Main2's "Avg_Record (all selections)"
+    plots them overlaid, each named in a legend, its ± SEM band its colour;
+    not over their data."""
+    import pyqtgraph as pg
+    tab = app.main
+    app.series.epochs.sets.add("Set2", [app.series.epochs["E0"], app.series.epochs["E1"]])
+    for epoch_set in ("Set1", "Set2"):
+        tab.mode_tabs.setCurrentWidget(tab.main1_page)
+        _select(app, channel=app.series.channels["A"], epoch_set=epoch_set)
+        _run(app, "Average", compute_sem=True)
+    main2 = tab.main2
+    names = [main2.folder_combo.itemData(i) for i in range(main2.folder_combo.count())]
+    assert names == ["Avg_Record (all selections)", "Avg_Record_S1_", "Avg_Record_S2_"]
+    main2.folder_combo.setCurrentIndex(0)
+    assert main2.combined() and main2.series() is None
+    assert main2._array_names() == ["All (overlaid)", "Avg_Record_S1_A0", "Avg_Record_S2_A0"]
+    main2.select_array("All (overlaid)")
+    main2.error_actions["sem"].setChecked(True)
+    main2.plot_action.trigger()
+    group = tab.plot_view.shown.groups[0]
+    assert [d.name for d in group.arrays] == ["Avg_Record_S1_A0", "Avg_Record_S2_A0"]
+    assert group.legend and group.background == []  # not over their data
+    plot = tab.plot_view.plots[0]
+    lines = [item for item in plot.listDataItems() if item.name()]  # not the bands' edges
+    assert [item.name() for item in lines] == ["Avg_Record_S1_A0", "Avg_Record_S2_A0"]
+    colors = [item.opts["pen"].color().name() for item in lines]
+    assert colors[0] != colors[1]
+    bands = [i for i in plot.items if isinstance(i, pg.FillBetweenItem)]
+    assert [b.brush().color().name() for b in bands] == colors  # each its colour
+    assert tab.plot_view.title_label.text() == "Avg_Record (all selections) ± SEM"
+    assert not main2.delete_folder_action.isEnabled()  # one data series at a time
+    main2.select_array("Avg_Record_S2_A0")  # one: as its own data series shows it
+    assert tab.plot_view.title_label.text().startswith("Avg_Record_S2_: E0")
+
+
+def _choose_series(app, name):
+    combo = app.selection_strip.combo("dataseries")
+    combo.setCurrentIndex(combo.findText(name))
+
+
+def _plotted_points(app):
+    items = app.plot_widget.plot_widget.getPlotItem().listDataItems()
+    return [len(i.getData()[0]) for i in items if i.getData()[0] is not None]
+
+
+def test_an_output_series_chosen_in_the_strip_is_plotted(app):
+    """Outputs of channel B alone (channel A: empty), or of epochs from E1
+    (E0: empty): choosing their data series in the strip shows an array,
+    not the empty channel or epoch."""
+    tab = app.main
+    _select(app, channel=app.series.channels["B"], epoch_set="Set1")
+    _run(app, "Average")
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
+    _run(app, "Inequality", op=">", a=11.0)
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)  # the Plot: the strip's channel
+    _choose_series(app, "Avg_Record_S1_")
+    selection = app.selection_model.selection
+    assert (selection["channel"].name, selection["epoch"].name) == ("B", "E0")
+    assert _plotted_points(app) == [4]
+    _choose_series(app, "IQ_Record")  # IQ_RecordB1, IQ_RecordB2: E0 empty
+    selection = app.selection_model.selection
+    assert (selection["channel"].name, selection["epoch"].name) == ("B", "E1")
+    assert _plotted_points(app) == [4]
+
+
+def test_main2_plot_cleared_when_its_folder_is_deleted(app):
+    """The only folder deleted (its arrays still listed in its own data):
+    Main2's Plot and Table cleared, as Stats2's."""
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    _run(app, "Average")
+    assert tab.plot_view.shown is not None
+    tab.main2.table_action.trigger()
+    assert tab.table_view.shown is not None
+    app.folder_actions.delete_folders(["Demo"])
+    assert len(app._manager.folders) == 0
+    assert tab.plot_view.shown is None and tab.plot_view.plots == []
+    assert tab.plot_view.title_label.text() == tab.plot_view.EMPTY_TITLE
+    assert tab.table_view.shown is None
+
+
+def test_align_lists_only_stats_x_measures_without_x_units(app):
+    """Arrays without x units: any numbers are x values, but of Stats'
+    only its x measures (_x), not y values, point numbers or counts."""
+    for d in app.series.channels["A"].data:
+        d.xscale.units = ""
+    sub = app.folder.toolfolders.new(name="Stats_Record_A_All_0")
+    for name in ("ST_w0_max_x", "ST_w0_max_y", "ST_w0_max_i", "ST_w0_max_i0",
+                 "ST_w0_max_n", "ST_w0_max_nans", "ST_w0_max_infs"):
+        sub.data.new(name, nparray=np.array([1.0, 1.5, 0.5]))
+    app.folder.data.new("Onsets", nparray=np.array([1.0, 2.0, 3.0]))  # not Stats': listed
+    _select(app, channel=app.series.channels["A"], epoch_set="All")
+    app.main.function_combo.setCurrentText("Align")
+    combo = app.main.form().control("values_array")
+    names = [combo.itemText(i) for i in range(combo.count())]
+    assert [n for n in names if "ST_" in n] == ["Stats_Record_A_All_0/ST_w0_max_x"]
+    assert "Onsets" in names

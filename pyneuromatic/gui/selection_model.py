@@ -343,8 +343,33 @@ class SelectionModel(QtCore.QObject):
         return ((name("folder"), name("toolfolder")),
                 (name("folder"), name("toolfolder"), name("dataseries")))
 
+    def _forget_gone(self) -> None:
+        """Forget the context remembered for folders, subfolders and data
+        series no longer there (e.g. deleted or renamed): it's remembered by
+        name, so a new data series of the same name would get it (Set0, not
+        All epochs)."""
+        folders = self._manager.folders
+
+        def exists(scope: tuple) -> bool:
+            folder_name, toolfolder_name = scope[0], scope[1]
+            series_name = scope[2] if len(scope) > 2 else None
+            if folder_name is None:
+                return True
+            owner = folders.get(folder_name)
+            if owner is not None and toolfolder_name is not None:
+                owner = owner.toolfolders.get(toolfolder_name)
+            if owner is None:
+                return False
+            return series_name is None or owner.dataseries.get(series_name) is not None
+
+        for memory in (self._data_set_memory, self._epoch_memory):
+            for scope in [s for s in memory if not exists(s)]:
+                del memory[scope]
+
     def refresh(self) -> None:
-        """Notify subscribers if selection was changed directly on the manager."""
+        """Notify subscribers if selection was changed directly on the manager
+        (or the folders' content changed)."""
+        self._forget_gone()
         previous = self._last_emitted_selection()
         previous_scopes = self._emitted_scopes()
         self._restore_context(previous_scopes)

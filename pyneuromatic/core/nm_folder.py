@@ -225,6 +225,16 @@ class NMFolder(NMObject):
     def toolresults(self) -> dict[str, object]:
         return self.__toolresults
 
+    @property
+    def sources(self) -> dict[str, list[NMData]]:
+        """The arrays each Main output was made from, by the output's name
+        (e.g. ``{"Avg_Record_All_A0": [RecordA0, RecordA1, ...]}``, #616):
+        to plot them behind it. Kept while the session lasts."""
+        sources = getattr(self, "_NMFolder__sources", None)
+        if sources is None:
+            sources = self.__sources = {}
+        return sources
+
     def toolresults_save(
         self,
         tool: str,
@@ -594,6 +604,7 @@ class NMFolder(NMObject):
         matches: dict[tuple[str, int], NMData],
         select: bool = False,
         quiet: bool = nmc.QUIET,
+        by_number: bool = False,
     ) -> NMDataSeries | None:
         """Build or extend an NMDataSeries from an explicit matches mapping.
 
@@ -614,12 +625,18 @@ class NMFolder(NMObject):
             select: Whether to select the dataseries after creation/update.
             quiet: Suppress history messages (caller is responsible for
                 logging a meaningful summary).
+            by_number: Each array in the channel and epoch its key names
+                (e.g. ("B", 3): channel B, epoch E3), making those before
+                them as needed (empty), as Main's outputs (#616); else
+                channels and epochs are made in order (A, B...; E0, E1...).
 
         Returns:
             The NMDataSeries (new or updated), or ``None`` on failure.
         """
         if not matches:
             return None
+        if by_number:
+            return self._build_dataseries_by_number(prefix, matches, select)
 
         # Get or create the dataseries
         is_new = prefix not in self.dataseries
@@ -2028,6 +2045,45 @@ class NMFolder(NMObject):
 
     # --- Make Relation (#614) -------------------------------------------------
 
+    def _build_dataseries_by_number(self, prefix: str, matches: dict,
+                                    select: bool = False) -> NMDataSeries | None:
+        """:meth:`build_dataseries` with *by_number*."""
+        ds = self.dataseries.get(prefix)
+        if ds is None:
+            ds = self.dataseries.new(name=prefix, select=select, quiet=True)
+            if ds is None:
+                return None
+        elif ds.locked:
+            raise RuntimeError("dataseries %r is locked" % ds.name)
+        for (ch_char, ep_num), data in sorted(matches.items(), key=lambda m: m[0]):
+            while ds.channels.get(ch_char) is None:
+                if ds.channels.new(quiet=True) is None:
+                    return ds
+            ep_name = "E%d" % ep_num
+            while ds.epochs.get(ep_name) is None:
+                if ds.epochs.new(quiet=True) is None:
+                    return ds
+            channel, epoch = ds.channels.get(ch_char), ds.epochs.get(ep_name)
+            if data not in channel.data:
+                channel.data.append(data)
+            if data not in epoch.data:
+                epoch.data.append(data)
+        # Channels and epochs made before the ones named can be empty (e.g.
+        # an average of channel B alone: A is): chosen first, one with data,
+        # so choosing the data series shows its arrays
+        selected = ds.channels.selected_value
+        if selected is None or not selected.data:
+            full = next((c for c in ds.channels.values() if c.data), None)
+            if full is not None:
+                ds.channels.selected_name = full.name
+        channel = ds.channels.selected_value
+        epoch = ds.epochs.selected_value
+        if channel is not None and (epoch is None or ds.get_data(channel.name, epoch.name) is None):
+            found = ds.epoch_data_map(channel.name)
+            if found:
+                ds.epochs.selected_name = next(iter(found))
+        return ds
+
     @nmch.records_command
     def make_relation(
         self,
@@ -2098,7 +2154,8 @@ class NMFolder(NMObject):
         else:
             y_new.nparray = ys
         y_new.set_xarray_from(x_new)
-        series = self.build_dataseries(prefix, {("A", epoch): y_new}, quiet=True)
+        series = self.build_dataseries(prefix, {("A", epoch): y_new}, quiet=True,
+                                       by_number=True)
         for ch in (series.channels.values() if series is not None else []):
             if y_new in ch.data:  # a series' arrays show its channel's scales
                 ch.yscale.label, ch.yscale.units = y_scale["label"], y_scale["units"]

@@ -1,6 +1,6 @@
 """The Main tool's tab (#550, #553): Main1, to plot and table the strip's
 selection (Display) and run functions on it (Functions); Main2, to view the
-functions' outputs, saved in Main subfolders.
+functions' outputs, data series of the folder (#616).
 
 Main2's Plot draws every selected epoch: each channel in a plot of its own,
 one above another, the epochs overlaid. Its Table lists their values, an x
@@ -11,6 +11,8 @@ what they show, and clicking again draws the selection then.
 from __future__ import annotations
 
 import math
+import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,11 +30,12 @@ from pyneuromatic.core.nm_params import BOOLEAN, CHOICE, COLOR, NUMBER, NMParam,
 from pyneuromatic.gui.param_form import ParamForm, XScale
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_ranges import PlotRange
+from pyneuromatic.gui.notes_view import notes_owner
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.selection_model import epoch_scope_label, scoped_epoch_names
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
-from pyneuromatic.tools.nm_tool_main import NMToolMain
+from pyneuromatic.tools.nm_tool_main import COMPANIONS, NMToolMain, made_by_main, main_key
 from pyneuromatic.tools.nm_main_op import (
     array_names, find_array, row_of, stats_rows)
 from pyneuromatic.tools.nm_main_op import (
@@ -62,6 +65,9 @@ class ChannelArrays:
     # Each array's error (e.g. an average's Stdv or SEM), drawn as a band
     # from array - error to array + error; None: none
     errors: list = field(default_factory=list)
+    # Each array its own line, colour and name in a legend (e.g. Set1's and
+    # Set2's averages compared); else the arrays as few lines (fast)
+    legend: bool = False
 
 
 @dataclass
@@ -260,11 +266,25 @@ class SelectionPlot(QtWidgets.QWidget):
                                      connect="finite")
                     back.setClipToView(True)
                     _draw_as_segments(back)
-            self._draw_bands(plot, group)  # e.g. ± SEM, behind the average
-            for x, y, color in self._lines(group):
-                curve = plot.plot(x, y, pen=pg.mkPen(color, width=1), connect="finite")
-                curve.setClipToView(True)
-                _draw_as_segments(curve)
+            colors = self._array_colors(group)
+            self._draw_bands(plot, group, colors)  # e.g. ± SEM, behind the average
+            if group.legend:  # each array named: e.g. Set1's and Set2's averages
+                if row == 0:
+                    plot.addLegend(offset=(-10, 10))
+                for data, color in zip(group.arrays, colors):
+                    y = shown_values(data, group.channel)
+                    if y is None or not y.size:
+                        continue
+                    curve = plot.plot(x_values(data, y.size), np.asarray(y, dtype=float),
+                                      pen=pg.mkPen(color, width=1), connect="finite",
+                                      name=data.name if row == 0 else None)
+                    curve.setClipToView(True)
+                    _draw_as_segments(curve)
+            else:
+                for x, y, color in self._lines(group):
+                    curve = plot.plot(x, y, pen=pg.mkPen(color, width=1), connect="finite")
+                    curve.setClipToView(True)
+                    _draw_as_segments(curve)
             first = group.arrays[0]
             units = first.yscale.units or None
             plot.setLabel("left", f"{group.label}  {first.yscale.label or ''}".strip(),
@@ -276,11 +296,24 @@ class SelectionPlot(QtWidgets.QWidget):
                 plot.getAxis("bottom").setStyle(showValues=False)
             self.plots.append(plot)
 
-    def _draw_bands(self, plot, group: ChannelArrays) -> None:
+    def _array_colors(self, group: ChannelArrays) -> list[str]:
+        """Each of *group*'s arrays' colour, when each is its own line (a
+        legend): in a rainbow, else the Plot's colour."""
+        options = getattr(self, "_drawn_options", None) or self.options
+        n = len(group.arrays)
+        if not group.legend or n < 2 or not options.rainbow:
+            return [options.color] * n
+        fractions = [(i + 0.5) / n for i in range(n)]
+        if options.reverse_colors:
+            fractions = [1.0 - f for f in fractions]
+        return [rainbow_color(f).name() for f in fractions]
+
+    def _draw_bands(self, plot, group: ChannelArrays, colors: list[str] | None = None) -> None:
         """A shaded band from each array - its error to + its error (an
         average's ± Stdv or ± SEM), in the trace color, see-through."""
         options = getattr(self, "_drawn_options", None) or self.options
-        for data, error in zip(group.arrays, group.errors):
+        colors = colors or [options.color] * len(group.arrays)
+        for data, error, trace_color in zip(group.arrays, group.errors, colors):
             y = shown_values(data, group.channel)
             if error is None or y is None or not y.size:
                 continue
@@ -295,7 +328,7 @@ class SelectionPlot(QtWidgets.QWidget):
             lower = pg.PlotCurveItem(x, y - error, pen=clear)
             plot.addItem(upper)
             plot.addItem(lower)
-            color = QtGui.QColor(options.color)
+            color = QtGui.QColor(trace_color)
             color.setAlpha(70)
             plot.addItem(pg.FillBetweenItem(upper, lower, brush=pg.mkBrush(color)))
 
@@ -401,8 +434,8 @@ FUNCTIONS = {
     "Max": (POINTWISE.format("maximum"), NMMainOpMax),
     "Concatenate": ("Compute one long array of the selected arrays joined end to end",
                     NMMainOpConcatenate),
-    # One output per selected array (or, Histogram, of them all), in a Main
-    # subfolder as a data series (#563)
+    # One output per selected array (or, Histogram, of them all), data series
+    # of the folder (#563, #616)
     "Inequality": ("Test each point of the selected arrays (e.g. y > a), making "
                    "an array of the results for each", NMMainOpInequality),
     "Histogram": ("Compute the distribution of the values of each selected "
@@ -478,17 +511,50 @@ POINT_RANGES = {
     "Insert Points": ("index", None, "#16a34a"),
 }
 # Outputs that can be plotted with the arrays they were made from behind them
-# (after MN_, if outputs are prefixed: Settings › Main)
 BACKGROUND_PREFIXES = ("Avg_", "Min_", "Max_")
 
 
-def output_kind(name: str) -> tuple[str, str]:
-    """An output's name as (its MN_ prefix or "", the rest), e.g.
-    ("MN_", "Avg_RecordA"), or ("", "Avg_RecordA") unprefixed."""
-    prefix = NMToolMain.OUTPUT_PREFIX
-    if name.startswith(prefix):
-        return prefix, name[len(prefix):]
-    return "", name
+def main_output_series(folder) -> list[str]:
+    """*folder*'s data series of Main outputs (#616), e.g. Avg_Record_All_,
+    IQ_Record: each array made by Main; not an average's Stdv_, Var_ or
+    SEM_ (shown as its bands)."""
+    names = []
+    for name, series in folder.dataseries.items():
+        arrays = [d for c in series.channels.values() for d in c.data]
+        if not arrays or not all(made_by_main(d) for d in arrays):
+            continue
+        if name.startswith(COMPANIONS) and any(
+                name[len(c):] in folder.dataseries for c in COMPANIONS if name.startswith(c)):
+            continue
+        names.append(name)
+    return names
+
+
+# A Series list entry of every selection's outputs of one function and source
+# (e.g. Avg_Record_All_, Avg_Record_S1_, Avg_Record_S2_), to compare them
+ALL_SELECTIONS = " (all selections)"
+_COMBINED_KEY = re.compile(r"^NMMain: (\w+)\(.*\); from (.+), selection (\S+)$")
+
+
+def combined_groups(folder, names: list[str]) -> dict[str, list[str]]:
+    """Main output data series *names* of one function and source but other
+    selections, two or more, by their Series list entry, e.g. {"Avg_Record
+    (all selections)": ["Avg_Record_All_", "Avg_Record_S1_", ...]}."""
+    groups: dict[tuple, list[str]] = {}
+    for name in names:
+        series = folder.dataseries.get(name)
+        first = next((d for c in series.channels.values() for d in c.data), None)
+        found = _COMBINED_KEY.match(main_key(first) or "")
+        if found:  # an Average's (Sum's...); not an output per array
+            groups.setdefault((found.group(1), found.group(2)), []).append(name)
+    entries = {}
+    for (function, source), members in groups.items():
+        if len(members) < 2:
+            continue
+        common = os.path.commonprefix(members)  # whole parts: Avg_Record, not Avg_Record_S
+        stem = common[:common.rfind("_")].rstrip("_") or f"{function} of {source}"
+        entries[stem + ALL_SELECTIONS] = members
+    return entries
 
 
 def light(color: str, amount: float = 0.55) -> str:
@@ -501,7 +567,7 @@ def light(color: str, amount: float = 0.55) -> str:
 
 POINTWISE_FUNCTIONS = ("Average", "Sum", "SumSqr", "Min", "Max")
 # Main1's list: its groups, in order, divided: Display; the functions, which
-# make MN_ arrays shown in Main2; the Points operations, which change an
+# make arrays shown in Main2; the Points operations, which change an
 # array's points (#559); the other operations
 LIST_GROUPS = (
     tuple(DISPLAY),
@@ -567,35 +633,201 @@ def is_x_values(data: NMData | None, xunits: str) -> bool:
     """*data* looks like x values for Align (#561): numbers in the selected
     arrays' x units (e.g. ms), e.g. Stats2's ST_w0_..._x; not a duration
     (..._dx, e.g. a rise time). Without x units: any numbers but a duration.
-    A Stats ..._x array without units (saved before #561) is listed too."""
+    A Stats ..._x array without units (saved before #561) is listed too; a
+    Stats array only if it's an x measure (..._x): not its y values,
+    point numbers (_i, _i0, _i1) or counts (_n, _nans, _infs), whatever
+    the units."""
     values = getattr(data, "nparray", None)
     if (not isinstance(values, np.ndarray) or values.ndim != 1 or values.size == 0
             or values.dtype.kind not in "biuf" or data.name.endswith("_dx")
             or data.name in NOT_X_POSITIONS):
         return False
+    if data.name.startswith("ST_") and not data.name.endswith("_x"):
+        return False  # a Stats y value, point number (_i...) or count (_n...)
     units = data.yscale.units
     return not xunits or units == xunits or (not units and data.name.endswith("_x"))
 
 
 class Main2Panel(ResultsPanel):
-    """Main2: a Main subfolder and an output in it, to Plot or Table (#553)."""
+    """Main2: a data series of Main outputs (e.g. Avg_Record_S1_) and an
+    array of it, to Plot or Table (#553, #616)."""
 
-    TOOLFOLDER_PREFIX = "Main_"
     TOOL_NAME = "Main"
     PANEL_NAME = "Main2"
     OBJECT_PREFIX = "main2"
-    EXAMPLE_ARRAY = "MN_Avg_RecordA"
+    EXAMPLE_ARRAY = "Avg_Record_All_A0"
+    # First in the Array list of a data series of several epochs (e.g.
+    # IQ_Record, an array each; or a run each): its arrays overlaid
+    ALL_EPOCHS = "All (overlaid)"
 
     # The output chosen, to plot: its data series' arrays (a Selected)
     outputs_plot_requested = QtCore.pyqtSignal(object)
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(manager, parent)
-        self.plot_action.setToolTip(
-            "Plot selected array")
-        self.table_action.setToolTip(
-            "List subfolder arrays in the Table panel")
+        self.form_layout.itemAt(0, QtWidgets.QFormLayout.ItemRole.LabelRole).widget() \
+            .setText("Series")
+        self.folder_combo.setToolTip("The folder's data series of Main outputs")
+        self.plot_action.setToolTip("Plot selected array")
+        self.table_action.setToolTip("List the data series' arrays in the Table panel")
+        # A data series of the folder: its arrays, renamed or copied as any
+        # data series' (the strip's Data Series ⋯)
+        self.rename_folder_action.setVisible(False)
+        self.copy_folder_action.setVisible(False)
+        self.notes_folder_action.setToolTip("Show the notes of the data series' first array")
+        self.delete_folder_action.setToolTip("Delete the data series and its arrays")
+        self.browse_folder_action.setToolTip("Show the data series in the browser")
+        self.folder_menu_button.setToolTip("Data series actions")
         self.refresh()
+
+    # --- the Series list (the panel's Folder list) -------------------------------
+
+    def _listed_names(self) -> list[str]:
+        if self._folder is None:
+            return []
+        names = main_output_series(self._folder)
+        self._combined = combined_groups(self._folder, names)
+        return list(self._combined) + names  # comparisons first
+
+    def members(self) -> list[NMDataSeries]:
+        """The data series chosen: one, or (… (all selections)) several."""
+        name = self.folder_combo.currentData()
+        if self._folder is None or name is None:
+            return []
+        names = getattr(self, "_combined", {}).get(name, [name])
+        return [s for s in (self._folder.dataseries.get(n) for n in names) if s is not None]
+
+    def combined(self) -> bool:
+        """An "… (all selections)" entry is chosen."""
+        return self.folder_combo.currentData() in getattr(self, "_combined", {})
+
+    def series(self) -> NMDataSeries | None:
+        """The data series chosen in the Series list (None for an "…
+        (all selections)" entry: see :meth:`members`)."""
+        members = self.members()
+        return members[0] if len(members) == 1 and not self.combined() else None
+
+    def toolfolder(self):
+        return None  # no subfolder: the folder's data series
+
+    def show_series(self, name: str | None) -> None:
+        """Show data series *name*, e.g. the one a run just made."""
+        self.refresh(select=name)
+
+    def _message(self) -> str:
+        if self._folder is None:
+            return "Select a folder to see its Main outputs."
+        if not self.members():
+            return self.no_results_message()
+        return ""
+
+    def _array_key(self) -> tuple | None:
+        name = self.folder_combo.currentData()
+        if self._folder is None or name is None:
+            return None
+        return (self._folder.name, name)
+
+    def _update_folder_actions(self) -> None:
+        usable = self.series() is not None  # one data series (not a comparison)
+        self.notes_folder_action.setEnabled(usable)
+        for action in (self.delete_folder_action, self.browse_folder_action):
+            action.setEnabled(usable and self._folder_actions is not None)
+
+    def show_folder_notes(self) -> None:
+        data = self.chosen_data() or next(iter(self._arrays()), None)
+        if data is not None:
+            self._open_notes(data.notes, notes_owner(data))
+
+    def delete_folder(self) -> None:
+        """Delete… the data series and its arrays (asked first)."""
+        series = self.series()
+        if series is None or self._folder is None:
+            return
+        n = len(self._arrays())
+        if not self._confirm_delete(
+                f"Delete {series.name} and its {n} array{'s' * (n != 1)}?"):
+            return
+        names = [d.name for d in self._arrays()]
+        self._folder.remove_dataseries(series.name, delete_data=True)
+        for companion in COMPANIONS:  # an average's Stdv_, Var_, SEM_
+            if companion + series.name in self._folder.dataseries:
+                self._folder.remove_dataseries(companion + series.name, delete_data=True)
+        for name in names:
+            self._folder.sources.pop(name, None)
+        self.refresh()
+        self._notes_changed()
+
+    def _confirm_delete(self, text: str) -> bool:
+        """Asked before deleting (replaced in tests)."""
+        answer = QtWidgets.QMessageBox.question(self, "Delete", text)
+        return answer == QtWidgets.QMessageBox.StandardButton.Yes
+
+    def show_folder_in_browser(self) -> None:
+        series = self.series()
+        if series is not None and self._folder_actions is not None:
+            data = next(iter(self._arrays()), None)
+            if data is not None:
+                self._folder_actions.browse_requested.emit(data)
+
+    def show_array_in_browser(self) -> None:
+        data = self.chosen_data()
+        if data is not None and self._folder_actions is not None:
+            self._folder_actions.browse_requested.emit(data)
+
+    # --- the Array list ------------------------------------------------------
+
+    def _arrays(self) -> list[NMData]:
+        """The chosen data series' arrays, epoch by epoch, each its channels
+        (… (all selections): each data series' in turn)."""
+        arrays = []
+        for series in self.members():
+            for epoch in series.epochs.keys():
+                for channel in series.channels.keys():
+                    data = series.get_data(channel, epoch)
+                    if isinstance(data, NMData) and data not in arrays:
+                        arrays.append(data)
+        return arrays
+
+    def _array_names(self) -> list[str]:
+        names = [d.name for d in self._arrays()]
+        several = sum(
+            any(isinstance(series.get_data(c, e), NMData) for c in series.channels.keys())
+            for series in self.members() for e in series.epochs.keys()) > 1
+        return ([self.ALL_EPOCHS] if several else []) + names
+
+    def listed_name(self, name: str) -> str:
+        return name
+
+    def _array_label(self, name: str) -> str:
+        """An Average's (Sum's...) output with its run, its epoch's number,
+        e.g. "Avg_Record_All_A1 (run 1)"; an output per array (e.g.
+        IQ_RecordA3: from epoch 3) as it is."""
+        data = self._folder.data.get(name) if self._folder is not None else None
+        parsed = nmu.parse_data_name(name)
+        if data is None or parsed is None or ", selection " not in (main_key(data) or ""):
+            return name
+        return f"{name} (run {parsed[2]})"
+
+    def _plotted_arrays(self) -> list[NMData]:
+        """The array chosen, or the data series' all (All (overlaid))."""
+        if self.selected_array() == self.ALL_EPOCHS:
+            return self._arrays()
+        data = self.chosen_data()
+        return [data] if data is not None else []
+
+    def chosen_data(self) -> NMData | None:
+        name = self.selected_array()
+        if self._folder is None or not name:
+            return None
+        if name == self.ALL_EPOCHS:
+            return next(iter(self._arrays()), None)
+        return self._folder.data.get(name)
+
+    def no_results_message(self) -> str:
+        return (f"No Main outputs in {self._folder.name}: run a function in Main1 "
+                "(e.g. Average).")
+
+    # --- Plot ----------------------------------------------------------------
 
     def _add_plot_options(self, menu: QtWidgets.QMenu) -> None:
         # An average (or Min, Max) over the arrays it was made from
@@ -626,19 +858,16 @@ class Main2Panel(ResultsPanel):
         self.array_changed.emit()
 
     def _update_array_tools(self, name: str | None) -> None:
-        self.background_action.setEnabled(bool(self._background_of(name)))
+        arrays = self._plotted_arrays()
+        self.background_action.setEnabled(any(self._background_of(d.name) for d in arrays))
         for kind, action in self.error_actions.items():
-            action.setEnabled(self._error_of(name, kind) is not None)
+            action.setEnabled(any(self._error_of(d.name, kind) is not None for d in arrays))
 
     def _error_of(self, name: str | None, kind: str) -> np.ndarray | None:
         """Average *name*'s Stdv (or the root of its Var) or SEM, if saved."""
-        folder = self.toolfolder()
-        if folder is None or not name:
+        if self._folder is None or not name or not name.startswith("Avg_"):
             return None
-        prefix, rest = output_kind(name)
-        if not rest.startswith("Avg_"):
-            return None
-        return spread_of(folder, name, kind)  # e.g. SEM_Avg_RecordA (#571)
+        return spread_of(self._folder, name, kind)  # e.g. SEM_Avg_Record_All_A0 (#571)
 
     def _errors(self, outputs) -> list:
         """The band of each of *outputs*, as chosen (± Stdv or ± SEM)."""
@@ -650,101 +879,75 @@ class Main2Panel(ResultsPanel):
         kind = next((k for k, a in self.error_actions.items() if a.isChecked()), None)
         return {"stdv": " ± Stdv", "sem": " ± SEM"}.get(kind, "")
 
-    def no_results_message(self) -> str:
-        return (f"No Main outputs in {self._folder.name}: run a function in Main1 "
-                "(e.g. Average).")
-
-    def _per_array_series(self) -> dict[str, Any]:
-        """The subfolder's data series of an output per array (e.g. IQ_Record:
-        IQ_RecordA0, IQ_RecordA1...), listed as one, as Spike2's SPK_ (#563);
-        its arrays: in the strip (the subfolder, then the series)."""
-        folder = self.toolfolder()
-        if folder is None:
-            return {}
-        per_array = {}
-        for name, series in folder.dataseries.items():
-            arrays = [d for c in series.channels.values() for d in c.data]
-            if arrays and all((nmu.parse_data_name(d.name) or ("",))[0] == name
-                              for d in arrays):
-                per_array[name] = series
-        return per_array
-
-    def _array_names(self) -> list[str]:
-        folder = self.toolfolder()
-        if folder is None:
-            return []
-        series = self._per_array_series()
-        in_series = {d.name for s in series.values()
-                     for c in s.channels.values() for d in c.data}
-        names = []
-        for name in folder.data.keys():
-            if name not in in_series:
-                names.append(name)
-            else:
-                parsed = nmu.parse_data_name(name)
-                if parsed is not None and parsed[0] not in names:
-                    names.append(parsed[0])  # the series, where its first array was
-        return names
-
-    def listed_name(self, name: str) -> str:
-        """The entry output *name* is listed under: its own, or its series'."""
-        parsed = nmu.parse_data_name(name)
-        if parsed is not None and parsed[0] in self._per_array_series():
-            return parsed[0]
-        return name
-
-    def chosen_data(self) -> NMData | None:
-        folder, name = self.toolfolder(), self.selected_array()
-        if folder is None or not name:
-            return None
-        series = self._per_array_series().get(name)
-        if series is not None:  # its first array: plotted with all the series'
-            return next((d for c in series.channels.values() for d in c.data), None)
-        return folder.data.get(name)
-
     def _background_of(self, name: str | None) -> list[NMData]:
         """The arrays output *name* was made from, if it's an average (or
         Min, Max) and they're still there."""
-        folder = self.toolfolder()
-        if (folder is None or not name
-                or not output_kind(name)[1].startswith(BACKGROUND_PREFIXES)):
+        if self._folder is None or not name or not name.startswith(BACKGROUND_PREFIXES):
             return []
-        return [d for d in folder.sources.get(name, [])
+        return [d for d in self._folder.sources.get(name, [])
                 if getattr(d, "_container", None) is not None
                 and d._container.get(d.name) is d]
 
     def _behind(self, outputs) -> list[NMData]:
         """What's plotted behind *outputs*: the arrays they were made from,
-        with Plot with its data on."""
-        if not self.background_action.isChecked():
+        with Plot with its data on (not when comparing selections' outputs
+        overlaid: their data would hide them)."""
+        if not self.background_action.isChecked() or (
+                self.combined() and self.selected_array() == self.ALL_EPOCHS):
             return []
         return [d for output in outputs for d in self._background_of(output.name)]
 
     def selected_outputs(self) -> Selected | None:
-        """The chosen output with its data series' other channels (e.g.
-        MN_Avg_RecordA and MN_Avg_RecordB), or alone; each over its data, if on."""
-        folder, data = self.toolfolder(), self.chosen_data()
-        if data is None:
+        """The chosen output with its epoch's other channels (e.g.
+        Avg_Record_All_A0 and Avg_Record_All_B0), or all overlaid (All
+        (overlaid); comparing selections: each named in a legend); each over
+        its data, if on."""
+        data = self.chosen_data()
+        members = self.members()
+        if data is None or not members:
             return None
-        for series in folder.dataseries.values():
-            channels = list(series.channels.values())
-            if any(d is data for c in channels for d in c.data):
-                groups = [ChannelArrays(c.name, list(c.data), background=self._behind(c.data),
-                                        errors=self._errors(c.data))
-                          for c in channels]
+        if self.selected_array() == self.ALL_EPOCHS:
+            channels = list(dict.fromkeys(c for s in members for c in s.channels.keys()))
+            groups = []  # each channel's arrays overlaid
+            for channel in channels:
+                arrays = [d for d in self._arrays() if any(
+                    s.get_data(channel, e) is d for s in members if channel in s.channels
+                    for e in s.epochs.keys())]
+                if arrays:
+                    groups.append(ChannelArrays(channel, arrays, background=self._behind(arrays),
+                                                errors=self._errors(arrays),
+                                                legend=self.combined()))
+            banded = any(e is not None for g in groups for e in g.errors)
+            return Selected(self.folder_combo.currentData()
+                            + (self.error_label() if banded else ""), groups)
+        series = next((s for s in members if any(
+            s.get_data(c, e) is data for c in s.channels.keys() for e in s.epochs.keys())),
+            None)
+        if series is not None:
+            epoch = next((e for e in series.epochs.keys()
+                          if any(series.get_data(c, e) is data for c in series.channels.keys())),
+                         None)
+            if epoch is not None:
+                groups = []
+                for channel in series.channels.keys():
+                    found = series.get_data(channel, epoch)
+                    if isinstance(found, NMData):
+                        groups.append(ChannelArrays(channel, [found],
+                                                    background=self._behind([found]),
+                                                    errors=self._errors([found])))
                 banded = any(e is not None for g in groups for e in g.errors)
-                return Selected(f"{folder.name}: {series.name}"
+                return Selected(f"{series.name}: {epoch}"
                                 + (self.error_label() if banded else ""), groups)
-        return Selected(f"{folder.name}: {data.name}",
-                        [ChannelArrays(data.name, [data], background=self._behind([data]),
-                                       errors=self._errors([data]))])
+        return Selected(data.name, [ChannelArrays(data.name, [data],
+                                                  background=self._behind([data]),
+                                                  errors=self._errors([data]))])
 
     def all_outputs(self) -> Selected | None:
-        """Every output of the subfolder, for its table."""
-        folder = self.toolfolder()
-        if folder is None or not len(folder.data):
+        """Every array of the data series (or series compared), for its table."""
+        arrays = self._arrays()
+        if not arrays:
             return None
-        return Selected(folder.name, [ChannelArrays("Outputs", list(folder.data.values()))])
+        return Selected(self.folder_combo.currentData(), [ChannelArrays("Outputs", arrays)])
 
     def plot_selected(self) -> None:
         selected = self.selected_outputs()
@@ -754,28 +957,26 @@ class Main2Panel(ResultsPanel):
 
 class MainToolTab(SelectionRunTab):
     """Main1: Display (plot or table the strip's selection) and Functions
-    (Average, Sum…, run on it). Main2: their outputs, saved in Main
-    subfolders."""
+    (Average, Sum…, run on it). Main2: their outputs, data series of the
+    folder (#616)."""
 
     RUN_TIP = ("Run the function on the selected arrays: some change them "
-               "(e.g. Baseline, Filter), others save new arrays in a Main "
-               "subfolder (e.g. Average, Histogram). Esc or Progress Cancel "
+               "(e.g. Baseline, Filter), others save new arrays in the folder, "
+               "as data series (e.g. Average, Histogram). Esc or Progress Cancel "
                "stops the run")
 
     # Its tab in the Plot and Table panels shows Main's plots and tables
     view_label = "Main2"
 
     _CONFIG_LABELS = {"ignore_nans": "Ignore NaNs", "overwrite": "Overwrite results",
-                      "ask_before_changing": "Ask before changing arrays",
-                      "prefix_outputs": "Prefix outputs with MN_"}
+                      "ask_before_changing": "Ask before changing arrays"}
     _CONFIG_TIPS = {
         "ignore_nans": "Functions ignore NaNs (otherwise a NaN input results "
                        "in a NaN output)",
         "ask_before_changing": "Ask before executing permanent operations on selected data (Baseline, Smooth...) ",
-        "prefix_outputs": "Function output arrays start with MN_ (e.g. "
-                          "MN_Avg_RecordA); off: Avg_RecordA",
-        "overwrite": "For a given selection, functions overwrite their Main "
-                     "subfolder (on), or create a new subfolder for each run (off)",
+        "overwrite": "Functions replace their last outputs of the same name, e.g. "
+                     "Set1's average (on), or add new ones: the next epoch, e.g. "
+                     "Avg_Record_S1_A1, or run number, e.g. IQ_Record_R1_A3 (off)",
     }
     RANGE_COLOR = "#2563eb"  # as Stats' and Spike's
 
@@ -835,9 +1036,28 @@ class MainToolTab(SelectionRunTab):
                 form.changed.connect(self._show_resample_note)
             if name == "Arithmetic by Array":  # its Array list follows Apply (#566)
                 form.changed.connect(self._show_by_array_form)
+            if name in FUNCTIONS:  # e.g. Inequality's condition: its outputs' names
+                form.changed.connect(self._update_output_prefix)
             self.forms[name] = form
             self.form_stack.addWidget(form)
         main1.addWidget(self.form_stack)
+        # A function's outputs' prefix (#616): suggested (shown greyed), or
+        # typed; what it saves, or why it can't
+        self.output_row = QtWidgets.QWidget(self.main1_page)
+        output_layout = QtWidgets.QFormLayout(self.output_row)
+        output_layout.setContentsMargins(0, 0, 0, 0)
+        self.output_prefix_edit = QtWidgets.QLineEdit(self.output_row)
+        self.output_prefix_edit.setObjectName("mainOutputPrefix")
+        self.output_prefix_edit.setClearButtonEnabled(True)
+        self.output_prefix_edit.setToolTip(
+            "The outputs' names start with this (the data series they're in): "
+            "empty, the one suggested; or type your own")
+        self.output_prefix_edit.textChanged.connect(self._update_output_prefix)
+        output_layout.addRow("Output prefix", self.output_prefix_edit)
+        self.output_note = QtWidgets.QLabel("", self.output_row)
+        self.output_note.setWordWrap(True)
+        output_layout.addRow(self.output_note)
+        main1.addWidget(self.output_row)
         main1.addStretch(1)
         self.mode_tabs.addTab(self.main1_page, "Main1")
 
@@ -905,10 +1125,69 @@ class MainToolTab(SelectionRunTab):
         config = self._tool.config
         if config is not None and key in config._schema:
             setattr(config, key, value)
+        self._update_output_prefix()  # e.g. Overwrite: the next epoch, or the last
 
     def _on_selection_changed(self, selection: dict[str, Any]) -> None:
         super()._on_selection_changed(selection)
         self._show_x_scale()
+        self._update_output_prefix()
+
+    # --- a function's outputs' prefix (#616) -----------------------------------
+
+    def _output_function(self):
+        """The chosen function's NMMainOp, if it saves outputs, else None."""
+        name = self.entry()
+        if name not in FUNCTIONS or not FUNCTIONS[name][1].WRITES_OUTPUTS:
+            return None
+        try:
+            return make_function(name, self.form().values(), ignore_nans=self._tool.ignore_nans)
+        except ValueError:  # e.g. an x range's begin after its end
+            return None
+
+    def typed_output_prefix(self) -> str | None:
+        """The output prefix typed in Main1, or None (the one suggested)."""
+        return self.output_prefix_edit.text().strip() or None
+
+    def _update_output_prefix(self, *_args) -> None:
+        """The Output prefix row, for a function that saves outputs: the
+        suggested prefix (greyed), and what the run would save, or why it
+        can't (e.g. a data series of other outputs)."""
+        if not hasattr(self, "output_row"):
+            return
+        name = self.entry()
+        shown = name in FUNCTIONS and FUNCTIONS[name][1].WRITES_OUTPUTS
+        self.output_row.setVisible(bool(shown))
+        if not shown:
+            return
+        note, warn, suggested, enabled = "", False, "", True
+        op = self._output_function()
+        try:
+            planned = self._run_batches()
+            targets = self._selected_targets() if planned is None else []
+        except RuntimeError:
+            planned, targets = None, []
+        if planned is not None:  # All Sets / All Groups: each its own
+            enabled, suggested = False, "one per set or group, suggested"
+        elif op is not None and targets:
+            source, args = self._run_selection_args(targets, self.selection)
+            try:
+                _targets, keys = self._tool._run_selection_targets(
+                    source, args.get("channel"), args.get("epochs"), args.get("group"),
+                    args.get("group_operator"), args.get("data"))
+            except (KeyError, ValueError, TypeError, RuntimeError):
+                keys = {}
+            suggested = self._tool.suggested_prefix(targets, keys, op) or ""
+            try:
+                plan = self._tool.output_plan(targets, keys, self.typed_output_prefix(), op)
+            except ValueError as error:
+                note, warn = str(error), True
+            else:
+                names = plan["names"]
+                note = "Saves " + ", ".join(names[:2]) + (" …" if len(names) > 2 else "")
+        self.output_prefix_edit.setEnabled(enabled)
+        self.output_prefix_edit.setPlaceholderText(suggested)
+        self.output_note.setText(("⚠ " if warn else "") + note)
+        self.output_note.setStyleSheet("color: #b45309;" if warn else "")
 
     def _show_x_scale(self) -> None:
         """The forms' points in x (e.g. Rotate by 10 points "(= 5 ms)"), by
@@ -943,8 +1222,14 @@ class MainToolTab(SelectionRunTab):
         names = array_names(folder)
         arrays = getattr(self, "_selected_arrays", [])
         xunits = arrays[0].xscale.units if arrays else ""
-        self.forms["Align"].set_array_names("values_array", [
-            n for n in names if is_x_values(find_array(folder, n), xunits)])
+        # Align: x values, one per selected array, in order: as many
+        align = [n for n in names if is_x_values(find_array(folder, n), xunits)
+                 and (not arrays or is_same_length(find_array(folder, n), len(arrays)))]
+        self.forms["Align"].set_array_names("values_array", align)
+        n = len(arrays)
+        self.forms["Align"].set_note("values_array", (
+            "" if not arrays else f"arrays of {n} x value{'s' * (n != 1)}, one per selected array"
+            if align else f"no array of {n} x value{'s' * (n != 1)} (one per selected array)"))
         self.forms["Interpolate"].set_array_names("template_name", names)
         self._show_by_array_form()
         xunits = sorted({d.xscale.units or "" for d in arrays})  # Set X Start's
@@ -1008,10 +1293,15 @@ class MainToolTab(SelectionRunTab):
         """The data changed (e.g. arrays deleted or edited): drawn again."""
         super().refresh()
         self._show_x_scale()
+        self._update_output_prefix()  # e.g. a data series of outputs deleted
         self.main2.refresh()
         for view in (self.plot_view, self.table_view):
             if view.shown is not None:
-                view.show_selected(self._still_there(view.shown))
+                kept = self._still_there(view.shown)
+                if kept.arrays:
+                    view.show_selected(kept)
+                else:  # all gone (e.g. their folder deleted): cleared, as Stats2's
+                    view.clear()
 
     def showEvent(self, event) -> None:
         """Back on the Main tab: its array pickers list the folder's arrays
@@ -1023,17 +1313,25 @@ class MainToolTab(SelectionRunTab):
 
     @staticmethod
     def _still_there(selected: Selected) -> Selected:
-        """*selected* without arrays since deleted."""
+        """*selected* without arrays since deleted, or in a subfolder or
+        folder since deleted (e.g. the only folder)."""
         def kept(data):
-            container = getattr(data, "_container", None)
-            return container is not None and container.get(data.name) is data
+            item = data
+            while not isinstance(item, NMManager):  # up to the manager: each in place
+                container = getattr(item, "_container", None)
+                if container is None or container.get(item.name) is not item:
+                    return False
+                item = getattr(item, "_parent", None)
+                if item is None:
+                    return False
+            return True
         groups = []
         for g in selected.groups:
             pairs = [(d, e) for d, e in zip(g.arrays, g.errors or [None] * len(g.arrays))
                      if kept(d)]
             groups.append(ChannelArrays(g.label, [d for d, _e in pairs], g.channel,
                                         [d for d in g.background if kept(d)],
-                                        [e for _d, e in pairs]))
+                                        [e for _d, e in pairs], legend=g.legend))
         return Selected(selected.title, groups)
 
     def _on_mode_tab_changed(self, _index: int) -> None:
@@ -1111,6 +1409,7 @@ class MainToolTab(SelectionRunTab):
         self._on_mode_tab_changed(self.mode_tabs.currentIndex())  # Progress: functions'
         self.ranges_changed.emit()  # its x ranges on the Plot
         self.levels_changed.emit()  # Inequality's levels
+        self._update_output_prefix()
 
     def plot_ranges(self) -> list[PlotRange]:
         # The chosen function's x ranges (draggable, locked or hidden: the
@@ -1211,6 +1510,13 @@ class MainToolTab(SelectionRunTab):
                 return
             self._changing = self._run_targets() if op.CHANGES_DATA else []
             self._tool.op = op  # nm.main.op = ...
+            typed = self.typed_output_prefix() if op.WRITES_OUTPUTS else None
+            if typed is not None and self._run_batches() is None:
+                try:
+                    self._tool.output_prefix = typed  # nm.main.output_prefix = ... (#616)
+                except ValueError as error:
+                    self.show_warning(str(error))
+                    return
         super()._on_run_clicked()
 
     def _all_targets(self) -> list[dict]:
@@ -1305,7 +1611,7 @@ class MainToolTab(SelectionRunTab):
 
     def _scope_runs(self) -> list[tuple[str, dict]] | None:
         """All Sets / All Groups: a run each; All Channels doesn't split a
-        run (a function's outputs: a channel each, in one subfolder)."""
+        run (a function's outputs: a channel each, in one data series)."""
         selection = self.selection
         series = selection.get("dataseries")
         if selection.get("source") != "dataseries" or series is None:
@@ -1334,14 +1640,23 @@ class MainToolTab(SelectionRunTab):
         return super()._run_selection_args(targets, selection)
 
     def show_run_results(self) -> None:
-        """The run's subfolder in Main2, its first output chosen (shown once
-        the run has finished): with Overwrite, the subfolder may hold earlier
-        runs' outputs too, and the one chosen there before."""
-        if self._tool.toolfolder is not None:
-            self.main2.show_toolfolder(self._tool.toolfolder)
+        """The run's data series in Main2, its first output chosen (shown
+        once the run has finished)."""
+        series = self._tool.output_series
+        if series:
+            self.main2.show_series(series[0])
             outputs = self._tool.outputs
-            if outputs:  # (one per array: their series, e.g. IQ_Record)
-                self.main2.select_array(self.main2.listed_name(outputs[0]))
+            if outputs and self._tool.combines(self._tool.op):
+                self.main2.select_array(outputs[0])
+            elif outputs:  # an output per array (e.g. IQ_Record): all overlaid
+                names = self.main2._array_names()
+                self.main2.select_array(names[0] if names else outputs[0])
+
+    def run_summary(self) -> str:
+        """e.g. "Complete → Avg_Record_S1_" (the run's data series)."""
+        status = self.status_label.text()
+        series = self._tool.output_series
+        return f"{status} → {series[0]}" if series else status
 
     def _on_run_finished(self, succeeded: bool) -> None:
         self._show_x_scale()  # e.g. Delete Points: the arrays' new lengths
@@ -1362,7 +1677,9 @@ class MainToolTab(SelectionRunTab):
                 "x values come from the x scale's start and delta")
         # After the Plot is back as it was before the run: Main2, the run's
         # first output plotted, as Stats2 and Spike2 show theirs
-        if succeeded and self._tool.toolfolder is not None:
+        self._tool.output_prefix = None  # one run's (if it didn't start)
+        self._update_output_prefix()  # e.g. the next epoch
+        if succeeded and self._tool.outputs:
             self.mode_tabs.setCurrentWidget(self.main2)
             self.main2.plot_selected()
 
@@ -1376,7 +1693,7 @@ class MainToolTab(SelectionRunTab):
                            reverse_colors=self.plot_view.options.reverse_colors)
 
     def _show_outputs(self) -> bool:
-        """The chosen output plotted, and the subfolder's outputs in the
+        """The chosen output plotted, and its data series' outputs in the
         table (the chosen one's column selected): the Plot | Table toggle
         and Main2's Plot and Table show the same. False: none chosen."""
         selected = self.main2.selected_outputs()

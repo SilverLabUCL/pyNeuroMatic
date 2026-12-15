@@ -1460,24 +1460,28 @@ class TestNMToolFitCore(unittest.TestCase):
         self.assertTrue(math.isnan(data["FT_A"].nparray[0]))
         self.assertEqual(float(data["FT_Converged"].nparray[0]), 0.0)
 
-    def test_weights_of_a_main_average_in_its_subfolder(self):
-        """Main's Average saves Stdv_Avg_RecordA beside Avg_RecordA in its
-        subfolder: Stdv_ + the array's name, found there (#571)."""
+    def test_weights_of_a_main_average(self):
+        """Main's Average saves Stdv_Avg_Record_All_A0 beside
+        Avg_Record_All_A0 in the folder (#616): Stdv_ + the array's name,
+        found there (#571); Fit1 fits the average's data series."""
         nm, folder, series = _nm_series()
         nm.main.op = "average"
         nm.main.op.compute_stdv = True
         nm.main.run_selection(series, channel="A", epochs="all")
-        sub = next(f for name, f in folder.toolfolders.items() if name.startswith("Main_"))
-        self.assertIn("Stdv_Avg_RecordA", sub.data)
+        self.assertIn("Stdv_Avg_Record_All_A0", folder.data)
         nm.fit.func_name = "exp"
         nm.fit.weights_prefix = "Stdv_"
-        avg = sub.data["Avg_RecordA"]
+        avg = folder.data["Avg_Record_All_A0"]
         weights = nm.fit.weights_for(avg, folder)
-        np.testing.assert_array_equal(weights, sub.data["Stdv_Avg_RecordA"].nparray)
+        np.testing.assert_array_equal(weights, folder.data["Stdv_Avg_Record_All_A0"].nparray)
         nm.fit.weights_prefix = "SEM_"
-        with self.assertRaisesRegex(ValueError, "no weights array SEM_Avg_RecordA in "
-                                                "Main_.* or Demo"):
+        with self.assertRaisesRegex(ValueError, "no weights array SEM_Avg_Record_All_A0 "
+                                                "in Demo"):
             nm.fit.weights_for(avg, folder)
+        nm.fit.weights_prefix = ""
+        nm.fit.run_selection(folder.dataseries["Avg_Record_All_"], channel="A",
+                             epochs="all")
+        self.assertIn("Fit_Exp_Avg_Record_All_A_All_0", folder.toolfolders)
 
     def test_overwrite_off_makes_a_new_subfolder(self):
         nm, folder, series = _nm_series()
