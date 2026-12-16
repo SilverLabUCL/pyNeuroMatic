@@ -8,6 +8,7 @@ PSTs can be made with the same bins and compared.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 import numpy as np
 from PyQt6 import QtWidgets
@@ -271,8 +272,8 @@ class ISIDialog(_AnalysisDialog):
 
 class WaveformsDialog(_AnalysisDialog):
     """Waveforms...: each spike's waveform, a window of its recording
-    around it (``nm.spike.extract_spike_waveforms``), saved in the Spike
-    subfolder as SPK_ arrays (the SPK_ data series)."""
+    around it (``nm.spike.extract_spike_waveforms``), saved in the folder
+    as a data series (SPK_, or SPK1_... to keep other subfolders', #617)."""
 
     EDGE_LABELS = {"skip": "Skip the spike", "pad": "Pad with NaN"}
     ALIGN_LABELS = {"spike": "Spike at 0", "zero": "Start at 0",
@@ -283,8 +284,11 @@ class WaveformsDialog(_AnalysisDialog):
 
     def __init__(self, name: str, times: np.ndarray, units: str = "",
                  previous: dict | None = None,
-                 parent: QtWidgets.QWidget | None = None) -> None:
+                 parent: QtWidgets.QWidget | None = None,
+                 prefix_check: Callable[[str | None], str] | None = None) -> None:
         super().__init__("Waveforms", f"Copy spike waveforms from {name}", parent)
+        # The prefix a typed one (None: blank) would save as, or ValueError
+        self._prefix_check = prefix_check
         previous = previous or {}
         values = np.asarray(times, dtype=float)
         self._times = values[np.isfinite(values)]  # every spike's, to count them
@@ -349,7 +353,55 @@ class WaveformsDialog(_AnalysisDialog):
             "(E0 spikes → G0, E5 spikes → G5...), to view/analyse an "
             "epoch's spikes together")
         self.form.addRow("", self.group_checkbox)
+        self._add_prefix_row()
         self._finish()
+
+    def _add_prefix_row(self) -> None:
+        """Prefix: the waveforms' data series in the folder (#617); blank for
+        the suggested one (its placeholder), a note below saying which."""
+        self.prefix_edit = QtWidgets.QLineEdit(self)
+        self.prefix_edit.setToolTip(
+            "The data series the waveforms are saved as, in the folder (e.g. "
+            "SPK_A0, SPK_A1... as SPK_); blank: the subfolder's own, else "
+            "SPK_ (Overwrite on) or the next free one, SPK1_, SPK2_...")
+        self.prefix_note = QtWidgets.QLabel("", self)
+        self.prefix_note.setWordWrap(True)
+        self.form.addRow("Prefix", self.prefix_edit)
+        self.form.addRow("", self.prefix_note)
+        suggested = self._checked_prefix(None)
+        self.prefix_edit.setPlaceholderText(suggested[0] or "SPK_")
+        self.prefix_edit.textChanged.connect(self._update_prefix_note)
+        self._update_prefix_note()
+
+    def _checked_prefix(self, typed: str | None) -> tuple[str | None, str]:
+        """(the prefix *typed* saves as, "") or (None, why it can't)."""
+        if self._prefix_check is None:
+            return typed, ""
+        try:
+            return self._prefix_check(typed), ""
+        except (ValueError, TypeError) as error:
+            return None, str(error)
+
+    def _update_prefix_note(self, *_args) -> None:
+        typed = self.prefix_edit.text().strip() or None
+        prefix, error = self._checked_prefix(typed)
+        if error:
+            text, warn = f"⚠ {error}", True
+        elif prefix is not None:
+            text, warn = f"Saved in the folder as data series {prefix}", False
+        else:
+            text, warn = "", False
+        self.prefix_note.setText(text)
+        self.prefix_note.setStyleSheet("color: #b45309;" if warn else "")
+
+    def settings(self) -> dict:
+        """As :meth:`kwargs` without the prefix (another subfolder's own may
+        be another)."""
+        try:
+            kwargs = self.kwargs(with_prefix=False)
+        except ValueError:
+            return {}
+        return kwargs
 
     def spike_count(self) -> int:
         """How many spikes there are to number: those within Spike times if
@@ -370,7 +422,7 @@ class WaveformsDialog(_AnalysisDialog):
         span = f"0-{count - 1} " if count > 1 else ("0 " if count == 1 else "")
         self.spikes_label.setText(f"{span}({count} {noun})")
 
-    def kwargs(self) -> dict:
+    def kwargs(self, with_prefix: bool = True) -> dict:
         pre = _number(self.pre_edit, "The time before")
         post = _number(self.post_edit, "The time after")
         if not (pre > 0 and post > 0):
@@ -388,6 +440,12 @@ class WaveformsDialog(_AnalysisDialog):
             kwargs["group_by_epoch"] = True
         kwargs["edge"] = self.edge_combo.currentData()
         kwargs["align"] = self.align_combo.currentData()
+        typed = self.prefix_edit.text().strip()
+        if with_prefix and typed:
+            _prefix, error = self._checked_prefix(typed)
+            if error:
+                raise ValueError(f"Prefix: {error}")
+            kwargs["prefix"] = typed
         return kwargs
 
 
