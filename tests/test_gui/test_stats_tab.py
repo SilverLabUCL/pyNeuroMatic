@@ -230,11 +230,11 @@ def test_stats_arrays_are_a_setting_and_no_cache(qtbot):
     tab.run_button.click()
     assert manager.stats.results_to_cache is False
     assert "stats" not in folder.toolresults  # nothing kept in memory
-    assert "Stats_0" in folder.toolfolders
+    assert "Stats_Data_0" in folder.toolfolders
 
     tab.set_config_option("results_to_numpy", False)
     tab.run_button.click()
-    assert "Stats_1" not in folder.toolfolders  # no arrays saved
+    assert "Stats_Data_1" not in folder.toolfolders  # no arrays saved
 
     manager.stats.results_to_cache = True  # from a script: still works
     tab.run_button.click()
@@ -640,7 +640,7 @@ def test_subfolder_named_after_the_epoch_selection(qtbot):
 
     # Data arrays: the Data Set's code
     folder.data.sets.add("Set2", ["RecordA0", "RecordA1"])
-    assert run(data=folder.data["RecordA0"], source="data", data_set="Set2") == "Stats_S2_0"
+    assert run(data=folder.data["RecordA0"], source="data", data_set="Set2") == "Stats_Data_S2_0"
 
 
 def test_choose_measurement_is_plain(qtbot):

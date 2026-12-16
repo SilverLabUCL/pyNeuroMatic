@@ -1242,7 +1242,7 @@ class TestNMToolRunEach(unittest.TestCase):
         self.folder.data.sets.add("Set1", [self.data["B"]])
         done = self.tool.run_each([self._batch("A", epoch="Set0"),
                                    self._batch("B", epoch="Set1")])
-        self.assertEqual([f.name for _, f in done], ["Test_S0_0", "Test_S1_0"])
+        self.assertEqual([f.name for _, f in done], ["Test_Data_S0_0", "Test_Data_S1_0"])
         self.assertEqual([keys for keys, _ in done], [{"data": "Set0"}, {"data": "Set1"}])
 
     def test_empty_batches_are_skipped(self):

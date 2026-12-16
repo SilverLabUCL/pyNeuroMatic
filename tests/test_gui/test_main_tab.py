@@ -1461,3 +1461,26 @@ def test_align_lists_only_stats_x_measures_without_x_units(app):
     names = [combo.itemText(i) for i in range(combo.count())]
     assert [n for n in names if "ST_" in n] == ["Stats_Record_A_All_0/ST_w0_max_x"]
     assert "Onsets" in names
+
+
+def test_data_averages_are_combined_outputs(qtbot):
+    """Averages of arrays (Avg_Data_, no "Sel", #628) and of Data Set0
+    (Avg_Data_S0_): one function and source, so Main2 compares them as
+    "Avg_Data (all selections)"; each array labelled with its run."""
+    from pyneuromatic.gui.main_tab import combined_groups
+    from pyneuromatic.tools.nm_main_op import NMMainOpAverage
+    manager = NMManager(quiet=True)
+    folder = manager.folders.new("Demo")
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=4)
+    for e, data in enumerate(series.channels["A"].data):
+        data.nparray = np.full(4, float(e))
+    folder.data.sets.add("Set0", ["RecordA0", "RecordA1"])
+    manager.main.op = NMMainOpAverage()
+    manager.main.run_selection(folder, data=["RecordA1", "RecordA2"])
+    manager.main.run_selection(folder, data="Set0")
+    assert combined_groups(folder, ["Avg_Data_", "Avg_Data_S0_"]) == {
+        "Avg_Data (all selections)": ["Avg_Data_", "Avg_Data_S0_"]}
+    window = NMAppWindow(manager)
+    qtbot.addWidget(window)
+    main2 = window.tool_tabs["Main"].main2
+    assert main2._array_label("Avg_Data_A0") == "Avg_Data_A0 (run 0)"

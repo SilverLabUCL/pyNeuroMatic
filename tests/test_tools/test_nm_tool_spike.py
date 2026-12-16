@@ -149,7 +149,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         # func_name="level+" counts upward crossings of ylevel=0.0
         d = _sine_data()
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         count_arr = f.data.get("SP_count")
         self.assertEqual(int(count_arr.nparray[0]), _CYCLES)
 
@@ -157,7 +157,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.func_name = "level-"
         d = _sine_data()
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         count_arr = f.data.get("SP_count")
         self.assertEqual(int(count_arr.nparray[0]), _CYCLES)
 
@@ -165,7 +165,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.func_name = "level"
         d = _sine_data()
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         count_arr = f.data.get("SP_count")
         self.assertEqual(int(count_arr.nparray[0]), 2*_CYCLES)
 
@@ -177,7 +177,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.xbgn = 0.002
         self.tool.xend = 0.048
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertEqual(int(f.data.get("SP_count").nparray[0]), 9)
 
     def test_ignore_nans_true_detects_crossing_across_nan_gap(self):
@@ -188,7 +188,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.ylevel = 0.5
         self.tool.ignore_nans = True
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertEqual(int(f.data.get("SP_count").nparray[0]), 1)
 
     def test_ignore_nans_false_blocks_crossing_across_nan_gap(self):
@@ -199,13 +199,13 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.ylevel = 0.5
         self.tool.ignore_nans = False
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertEqual(int(f.data.get("SP_count").nparray[0]), 0)
 
     def test_raster_arrays_created(self):
         data = [_sine_data(name="recA%d" % i) for i in range(3)]
         folder = _run(self.tool, data)
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertIn("SP_RX", f.data)
         self.assertIn("SP_RY", f.data)
         for i in range(3):  # no array per epoch
@@ -215,7 +215,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         self.tool.results_format = "epochs"
         data = [_sine_data(name="recA%d" % i) for i in range(3)]
         folder = _run(self.tool, data)
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         for i in range(3):
             self.assertIn("SP_recA%d" % i, f.data)
         self.assertNotIn("SP_RX", f.data)
@@ -224,13 +224,13 @@ class TestNMToolSpikeDetection(unittest.TestCase):
     def test_sp_count_length_equals_epoch_count(self):
         data = [_sine_data(name="recA%d" % i) for i in range(5)]
         folder = _run(self.tool, data)
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertEqual(len(f.data.get("SP_count").nparray), 5)
 
     def test_sp_count_matches_sp_array_lengths(self):
         data = [_sine_data(name="recA%d" % i, freq=100.0 * (i + 1)) for i in range(3)]
         folder = _run(self.tool, data)
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         counts = f.data.get("SP_count").nparray
         ry = f.data.get("SP_RY").nparray
         for i, d in enumerate(data):
@@ -243,7 +243,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
         d = NMData(NM, name="flat", nparray=y,
                    xscale={"start": 0.0, "delta": _DELTA})
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         self.assertEqual(int(f.data.get("SP_count").nparray[0]), 0)
         self.assertEqual(len(f.data.get("SP_RX").nparray), 0)
         self.assertTrue(np.isnan(f.data.get("SP_first").nparray[0]))
@@ -259,7 +259,7 @@ class TestNMToolSpikeDetection(unittest.TestCase):
     def test_sp_times_are_floats(self):
         d = _sine_data()
         folder = _run(self.tool, [d])
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         times = f.data.get("SP_RX").nparray
         self.assertEqual(times.dtype.kind, "f")
 
@@ -289,7 +289,7 @@ class TestNMToolSpikeSubfolderNaming(unittest.TestCase):
     def test_no_dataseries_no_channel(self):
         folder = NMFolder(NM, name="F")
         self._run_with_selection(folder)
-        self.assertIn("Spike_0", folder.toolfolders)
+        self.assertIn("Spike_Data_0", folder.toolfolders)
 
     def test_with_dataseries(self):
         folder = NMFolder(NM, name="F")
@@ -311,8 +311,8 @@ class TestNMToolSpikeSubfolderNaming(unittest.TestCase):
         self.tool = NMToolSpike()
         self.tool.overwrite = False
         self._run_with_selection(folder)
-        self.assertIn("Spike_0", folder.toolfolders)
-        self.assertIn("Spike_1", folder.toolfolders)
+        self.assertIn("Spike_Data_0", folder.toolfolders)
+        self.assertIn("Spike_Data_1", folder.toolfolders)
 
 
 class TestNMToolSpikePST(unittest.TestCase):
@@ -332,7 +332,7 @@ class TestNMToolSpikePST(unittest.TestCase):
         self.assertEqual(len(result.nparray), 50)
 
     def test_pst_total_counts_equals_total_spikes(self):
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         total_spikes = int(f.data.get("SP_count").nparray.sum())
         result = self.tool.pst(bins=50)
         self.assertEqual(int(result.nparray.sum()), total_spikes)
@@ -351,7 +351,7 @@ class TestNMToolSpikePST(unittest.TestCase):
         self.assertLess(int(result_win.nparray.sum()), int(result_full.nparray.sum()))
 
     def test_pst_output_mode_count_matches_total_spikes(self):
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         total_spikes = int(f.data.get("SP_count").nparray.sum())
         result = self.tool.pst(bins=50, output_mode="count")
         self.assertEqual(int(result.nparray.sum()), total_spikes)
@@ -366,7 +366,7 @@ class TestNMToolSpikePST(unittest.TestCase):
         result = self.tool.pst(bins=50, output_mode="rate")
         bin_width = result.xscale.delta
         reconstructed = result.nparray.sum() * bin_width * n_epochs
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         total_spikes = float(f.data.get("SP_count").nparray.sum())
         self.assertAlmostEqual(reconstructed, total_spikes, places=6)
 
@@ -415,20 +415,20 @@ class TestNMToolSpikePST(unittest.TestCase):
 
     def test_pst_written_to_subfolder(self):
         self.tool.pst(bins=50)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_PST", f.data)
 
     def test_pst_overwrite_true_reuses_sp_pst_0(self):
         self.tool.pst(bins=50)
         self.tool.pst(bins=100)  # overwrites SP_PST_0
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_PST", f.data)
         self.assertNotIn("H_SP_PST_1", f.data)
 
     def test_pst_overwrite_false_creates_new_numbered_arrays(self):
         self.tool.pst(bins=50, overwrite=False)
         self.tool.pst(bins=100, overwrite=False)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_PST", f.data)
         self.assertIn("H_SP_PST_1", f.data)
 
@@ -485,7 +485,7 @@ class TestNMToolSpikeISI(unittest.TestCase):
 
     def test_isi_written_to_subfolder(self):
         self.tool.isi(bins=50)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_ISI", f.data)
 
     def test_isi_total_intervals_correct(self):
@@ -531,7 +531,7 @@ class TestNMToolSpikeISI(unittest.TestCase):
     def test_isi_note_contains_new_params(self):
         self.tool.isi(bins=50, xbgn=0.0, xend=0.08, min_isi=0.001, max_isi=0.05,
                       output_mode="probability")
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         note = f.data.get("H_SP_ISI").notes.note
         self.assertIn("xbgn=", note)
         self.assertIn("xend=", note)
@@ -542,14 +542,14 @@ class TestNMToolSpikeISI(unittest.TestCase):
     def test_isi_overwrite_true_reuses_sp_isi_0(self):
         self.tool.isi(bins=50)
         self.tool.isi(bins=100)  # overwrites SP_ISI_0
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_ISI", f.data)
         self.assertNotIn("H_SP_ISI_1", f.data)
 
     def test_isi_overwrite_false_creates_new_numbered_arrays(self):
         self.tool.isi(bins=50, overwrite=False)
         self.tool.isi(bins=100, overwrite=False)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn("H_SP_ISI", f.data)
         self.assertIn("H_SP_ISI_1", f.data)
 
@@ -700,14 +700,14 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
         # In the folder (#617), none in the subfolder, whose note names them
         result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
         self.assertGreater(len(result), 0)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder.toolfolders.get("Spike_Data_0")
         self.assertIn(result[0].name, self.folder.data)
         self.assertEqual([n for n in f.data.keys() if n.startswith("SPK")], [])
         self.assertEqual(list(f.dataseries.keys()), [])
         self.assertEqual(f.notes[-1]["note"], "Waveforms: SPK_")
         self.assertEqual(waveform_prefix(f), "SPK_")
         self.assertEqual(waveform_data(f), result)
-        self.assertIn("subfolder=Spike_0)", result[0].notes[-1]["note"])
+        self.assertIn("subfolder=Spike_Data_0)", result[0].notes[-1]["note"])
 
     def test_array_name_format(self):
         # Names follow {prefix}{channel}{epoch} pattern: SPK_A0, SPK_A1, ...
@@ -1029,8 +1029,8 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
         for overwrite in (False, True):
             self.tool.overwrite = overwrite
             result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
-            self.assertEqual(list(self.folder.toolfolders.keys()), ["Spike_0"])
-            f = self.folder.toolfolders.get("Spike_0")
+            self.assertEqual(list(self.folder.toolfolders.keys()), ["Spike_Data_0"])
+            f = self.folder.toolfolders.get("Spike_Data_0")
             self.assertIn("SP_count", f.data)
             self.assertEqual(result[0].name, "SPK_A0")
             self.assertEqual(waveform_prefix(f), "SPK_")
@@ -1161,7 +1161,7 @@ class TestNMToolSpikeOverwrite(unittest.TestCase):
         tool = NMToolSpike()
         folder = NMFolder(NM, name="F")
         self._run_once(tool, folder)
-        self.assertIn("Spike_0", folder.toolfolders)
+        self.assertIn("Spike_Data_0", folder.toolfolders)
 
     def test_overwrite_true_reuses_Spike_A_0_on_second_run(self):
         tool = NMToolSpike()
@@ -1169,15 +1169,15 @@ class TestNMToolSpikeOverwrite(unittest.TestCase):
         folder = NMFolder(NM, name="F")
         self._run_once(tool, folder)
         self._run_once(tool, folder)
-        self.assertIn("Spike_0", folder.toolfolders)
-        self.assertNotIn("Spike_1", folder.toolfolders)
+        self.assertIn("Spike_Data_0", folder.toolfolders)
+        self.assertNotIn("Spike_Data_1", folder.toolfolders)
 
     def test_overwrite_true_replaces_sp_arrays(self):
         tool = NMToolSpike()
         folder = NMFolder(NM, name="F")
         tool.overwrite = True
         self._run_once(tool, folder, freq=100.0)
-        f = folder.toolfolders.get("Spike_0")
+        f = folder.toolfolders.get("Spike_Data_0")
         count_first = int(f.data.get("SP_count").nparray[0])
         # Run again with different freq — different spike count
         tool2 = NMToolSpike()
@@ -1193,7 +1193,7 @@ class TestNMToolSpikeOverwrite(unittest.TestCase):
         self._run_once(tool, folder)
         tool.xbgn, tool.xend = 0.05, 0.5
         self._run_once(tool, folder)
-        notes = folder.toolfolders.get("Spike_0").notes
+        notes = folder.toolfolders.get("Spike_Data_0").notes
         self.assertEqual(len(notes), 1)
         self.assertIn("x 0.05 to 0.5", notes.note)
 
@@ -1205,8 +1205,8 @@ class TestNMToolSpikeOverwrite(unittest.TestCase):
         tool2 = NMToolSpike()
         tool2.overwrite = False
         self._run_once(tool2, folder)
-        self.assertIn("Spike_0", folder.toolfolders)
-        self.assertIn("Spike_1", folder.toolfolders)
+        self.assertIn("Spike_Data_0", folder.toolfolders)
+        self.assertIn("Spike_Data_1", folder.toolfolders)
 
     def test_config_overwrite_default(self):
         cfg = NMToolSpikeConfig()
@@ -1248,7 +1248,7 @@ class TestNMToolSpikeNotes(unittest.TestCase):
         self.tool.func_name = "level+"
         data = [_sine_data(name="recA%d" % i, freq=100.0) for i in range(2)]
         self.folder = _run(self.tool, data)
-        self.f = self.folder.toolfolders.get("Spike_0")
+        self.f = self.folder.toolfolders.get("Spike_Data_0")
 
     def test_one_run_note_on_the_folder(self):
         note = self.f.notes.note
@@ -1722,7 +1722,7 @@ class TestNMToolSpikeRowMeasures(unittest.TestCase):
         flat = NMData(NM, name="flat", nparray=np.zeros(1000),
                       xscale={"start": 0.0, "delta": _DELTA, "units": "s"})
         self.folder = _run(self.tool, [_times_data("rec0"), flat, _times_data("rec2")])
-        self.f = self.folder.toolfolders.get("Spike_0")
+        self.f = self.folder.toolfolders.get("Spike_Data_0")
 
     def _values(self, name):
         return self.f.data.get(name).nparray
@@ -1742,7 +1742,7 @@ class TestNMToolSpikeRowMeasures(unittest.TestCase):
         tool.ylevel = 0.5
         tool.xbgn, tool.xend = 0.0, 0.05
         folder = _run(tool, [_times_data("rec0")])
-        rate = folder.toolfolders.get("Spike_0").data.get("SP_rate").nparray
+        rate = folder.toolfolders.get("Spike_Data_0").data.get("SP_rate").nparray
         self.assertAlmostEqual(rate[0], 2 / 0.05, places=6)  # 10 and 30 ms
 
     def test_rate_range_clipped_to_the_recording(self):
@@ -1751,7 +1751,7 @@ class TestNMToolSpikeRowMeasures(unittest.TestCase):
         tool.ylevel = 0.5
         tool.xbgn, tool.xend = 0.05, 10.0
         folder = _run(tool, [_times_data("rec0")])
-        rate = folder.toolfolders.get("Spike_0").data.get("SP_rate").nparray
+        rate = folder.toolfolders.get("Spike_Data_0").data.get("SP_rate").nparray
         self.assertAlmostEqual(rate[0], 1 / 0.05, places=6)  # 70 ms
 
     def test_rate_with_an_x_array(self):
@@ -1763,7 +1763,7 @@ class TestNMToolSpikeRowMeasures(unittest.TestCase):
         data = NMData(NM, name="xy", nparray=y, xarray=np.arange(10) * 0.1,
                       xscale={"units": "ms"})
         folder = _run(tool, [data])
-        rate = folder.toolfolders.get("Spike_0").data.get("SP_rate").nparray
+        rate = folder.toolfolders.get("Spike_Data_0").data.get("SP_rate").nparray
         self.assertAlmostEqual(rate[0], 1 / 1.0 * 1000, places=6)  # Hz
 
     def test_first_spike_and_mean_isi(self):

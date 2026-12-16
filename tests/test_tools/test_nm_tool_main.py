@@ -1844,9 +1844,9 @@ class TestNMToolMain(unittest.TestCase):
         self.tool.op = NMMainOpAverage()
         self.tool.run_all(targets)
         # In the folder, a data series (#616): Data, as no data series was run
-        self.assertEqual(self.tool.outputs, ["Avg_Data_Sel_A0"])
+        self.assertEqual(self.tool.outputs, ["Avg_Data_A0"])
         self.assertEqual(len(folder.toolfolders), 0)
-        out = folder.data.get("Avg_Data_Sel_A0")
+        out = folder.data.get("Avg_Data_A0")
         np.testing.assert_array_almost_equal(out.nparray, [3.0, 6.0])
 
     # --- end-to-end: arithmetic ---

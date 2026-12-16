@@ -31,7 +31,7 @@ def short_text(text: str, length: int = MESSAGE_LENGTH) -> str:
 
 # --- whose notes: "Name (Parent)", the Notes window's title -------------------------
 # A folder: its name. A subfolder, data array, Data Set or data series: its
-# folder ("Demo / Stats_0" inside a subfolder). An epoch, channel, Epoch Set
+# folder ("Demo / Stats_Data_0" inside a subfolder). An epoch, channel, Epoch Set
 # or group: its folder and data series ("Demo / Record"), so it's clear which
 # folder's (e.g. in the history, #507).
 
@@ -44,7 +44,7 @@ def context_text(owner) -> str:
 
 
 def series_text(series) -> str:
-    """A data series with its folder, e.g. "Demo / Record" ("Demo / Stats_0 /
+    """A data series with its folder, e.g. "Demo / Record" ("Demo / Stats_Data_0 /
     Record" inside a subfolder)."""
     parent = getattr(series, "_parent", None)
     return f"{context_text(parent)} / {series.name}" if parent is not None else series.name
@@ -52,7 +52,7 @@ def series_text(series) -> str:
 
 def notes_owner(obj) -> str:
     """Whose notes, for the Notes window's title: e.g. "Demo", "Record (Demo)",
-    "E3 (Demo / Record)", "A (Demo / Record)", "ST_w0_max_y (Demo / Stats_0)"."""
+    "E3 (Demo / Record)", "A (Demo / Record)", "ST_w0_max_y (Demo / Stats_Data_0)"."""
     from pyneuromatic.core.nm_dataseries import NMDataSeries
     from pyneuromatic.tools.nm_tool_folder import NMToolFolder
     parent = getattr(obj, "_parent", None)

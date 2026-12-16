@@ -459,7 +459,7 @@ class NMManager(NMObject):
         toolfolder's contents instead::
 
             nm.select_keys
-            # {"folder": "folder0", "toolfolder": "Spike_0",
+            # {"folder": "folder0", "toolfolder": "Spike_Data_0",
             #  "data": "SPK_A0", "dataseries": "SPK",
             #  "channel": "A", "epoch": "E0"}
 
@@ -881,12 +881,12 @@ class NMManager(NMObject):
 
         **Toolfolder + data mode** — target NMData items inside a tool subfolder::
 
-            {"folder": "folder0", "toolfolder": "Spike_0", "data": "all"}
+            {"folder": "folder0", "toolfolder": "Spike_Data_0", "data": "all"}
             {"folder": "all",     "toolfolder": "all",     "data": "selected"}
 
         **Toolfolder + dataseries mode** — target a dataseries inside a tool subfolder::
 
-            {"folder": "folder0", "toolfolder": "Spike_0",
+            {"folder": "folder0", "toolfolder": "Spike_Data_0",
              "dataseries": "SPK_", "channel": "A", "epoch": "all"}
 
         Values can be ``"selected"`` (current selection), ``"all"`` (every
