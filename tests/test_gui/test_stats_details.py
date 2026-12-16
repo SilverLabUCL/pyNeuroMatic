@@ -207,7 +207,8 @@ def test_decimals_shown_in_settings(app, qtbot):
     # Stats2: its tables, after a run
     tab.run_button.click()
     tables = tab.stats2.tables
-    assert StatsTables.decimals == 1
+    assert tables.decimals == 1  # its own, not the class's (#626)
+    assert StatsTables.DEFAULT_DECIMALS == 3
     text = tables.arrays_table.item(0, 0).text()
     assert len(text.split(".")[1]) == 1
 

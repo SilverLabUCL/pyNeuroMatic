@@ -33,7 +33,7 @@ from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.gui.results_panel import fit_names_width, menu_button
-from pyneuromatic.gui.spike2_view import Spike2Panel, SpikeTables
+from pyneuromatic.gui.spike2_view import Spike2Panel
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_spike import NMToolSpike
@@ -425,7 +425,7 @@ class SpikeToolTab(SelectionRunTab):
 
     def apply_settings(self) -> None:
         super().apply_settings()  # the Display control
-        SpikeTables.decimals = self.decimals()  # Spike2's tables
+        self.spike2.tables.decimals = self.decimals()  # Spike2's own tables (#626)
         self.spike2.tables.refresh()
         self.spike2.refresh_details()
         self._show_details()  # e.g. other decimals

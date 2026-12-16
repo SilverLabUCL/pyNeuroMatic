@@ -128,10 +128,13 @@ def test_the_table_a_row_per_trace(app):
     assert seen == ["table"]
 
 
-def test_values_to_significant_digits_not_decimals():
-    assert FitTables._value_text(1.234567e-11) == "1.23457e-11"
-    assert FitTables._value_text(1250.0) == "1250"
-    assert FitTables._value_text(float("nan")) == "NaN"
+def test_values_to_significant_digits_not_decimals(qtbot):
+    tables = FitTables()
+    qtbot.addWidget(tables)
+    assert tables.decimals is None  # significant digits (#626: the table's own)
+    assert tables._value_text(1.234567e-11) == "1.23457e-11"
+    assert tables._value_text(1250.0) == "1250"
+    assert tables._value_text(float("nan")) == "NaN"
 
 
 def test_the_subfolder_is_remembered_per_folder(app):

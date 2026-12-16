@@ -179,9 +179,9 @@ def test_decimals_apply_to_the_tables(app):
     _run_all(app)
     app.spike.spike2.select_array("SP_count")  # the row arrays' table
     app.spike.set_config_option("decimals", 1)
-    assert SpikeTables.decimals == 1
+    assert app.spike.spike2.tables.decimals == 1  # its own, not the class's (#626)
+    assert SpikeTables.DEFAULT_DECIMALS == 3
     assert app.spike.spike2.tables.arrays_table.item(0, 2).text() == "9.5"
-    app.spike.set_config_option("decimals", 3)
 
 
 def test_plot_x_epoch(app):

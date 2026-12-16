@@ -119,7 +119,7 @@ class FitTables(ResultsTables):
     can be 1e-11 and 1250 (copying keeps them all).
     """
 
-    decimals = None
+    DEFAULT_DECIMALS = None
     window_arrays = False  # FT_xbgn, FT_xend, FT_n, FT_nans too (#585; Fit1 sets it)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -138,8 +138,7 @@ class FitTables(ResultsTables):
         # fitted: its epoch's, E2)
         return row_labels(toolfolder)
 
-    @classmethod
-    def _shared_x(cls, toolfolder: NMToolFolder, key: str) -> list[str]:
+    def _shared_x(self, toolfolder: NMToolFolder, key: str) -> list[str]:
         """The curves' rows, named by their points' x if they all share them
         (e.g. "0.25"), else [] (numbered)."""
         curves = per_trace(toolfolder, key)
@@ -152,7 +151,7 @@ class FitTables(ResultsTables):
         if any(len(x) != len(first) or not np.allclose(x, first, equal_nan=True)
                for x in xs[1:]):
             return []
-        return [cls._value_text(v) for v in first]
+        return [self._value_text(v) for v in first]
 
     def _header(self, name: str, key) -> str:
         if key in (CURVES, RESIDUALS):
@@ -165,16 +164,6 @@ class FitTables(ResultsTables):
         if key == RESIDUALS:
             return f"{toolfolder.name}  {RESIDUALS} residuals (a column each)"
         return toolfolder.name
-
-    @classmethod
-    def _value_text(cls, value) -> str:
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return str(value)
-        if not math.isfinite(number):
-            return "NaN" if math.isnan(number) else ("-inf" if number < 0 else "inf")
-        return f"{number:.6g}"
 
 
 class FitPlotView(QtWidgets.QWidget):
@@ -578,7 +567,7 @@ class Fit2Panel(ResultsPanel):
             label = "R²" if param == "R2" else param
             summary = self.tables._summary(toolfolder, name)
             table.append([f"{label} ({units})" if units else label]
-                         + [FitTables._value_text(summary.get(k, np.nan))
+                         + [self.tables._value_text(summary.get(k, np.nan))
                             for k in self.PARAM_STATS])
         widths = [max(len(row[c]) for row in table) for c in range(len(table[0]))]
         return ["  ".join(text.ljust(widths[c]) if c == 0 else text.rjust(widths[c])
@@ -686,7 +675,8 @@ class Fit2Panel(ResultsPanel):
             lines += ["", name]
             summary = self.tables._summary(toolfolder, name)
             for key, row_label in FitTables.SUMMARY_ROWS:
-                lines.append(f"{row_label:<6}{FitTables._value_text(summary.get(key, np.nan))}")
+                lines.append(f"{row_label:<6}"
+                             f"{self.tables._value_text(summary.get(key, np.nan))}")
         # The traces whose fit failed: NaN in the chosen array (else R²'s)
         failed = data if data is not None else toolfolder.data.get("FT_R2")
         if failed is not None and failed.nparray is not None:

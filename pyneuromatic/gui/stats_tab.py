@@ -29,7 +29,7 @@ from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.tools.nm_stat_win import NMStatWin
 from pyneuromatic.gui.results_view import (
-    Stats2Panel, StatsTables, display_name, points_text, shows_points,
+    Stats2Panel, display_name, points_text, shows_points,
 )
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_combo, fit_number_edit
@@ -612,7 +612,7 @@ class StatsToolTab(SelectionRunTab):
 
     def apply_settings(self) -> None:
         super().apply_settings()  # the Display control
-        StatsTables.decimals = self.decimals()
+        self.stats2.tables.decimals = self.decimals()  # its own tables' (#626)
         self.stats2.set_detail_arrays(self.detail_arrays())
         self.stats2.tables.refresh()
         self.stats2.refresh_details()

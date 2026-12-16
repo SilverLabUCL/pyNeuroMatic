@@ -18,6 +18,22 @@ from pyneuromatic.gui import table_format
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
 
+def value_text(value, decimals: int | None) -> str:
+    """Plain text for a value (NaN always as "NaN"), to *decimals* places
+    (None: 6 significant digits, as Fit2's); a whole number as it is."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+        return str(int(value))
+    if not math.isfinite(number):
+        return "NaN" if math.isnan(number) else ("-inf" if number < 0 else "inf")
+    if decimals is None:
+        return f"{number:.6g}"
+    return table_format.fixed(number, decimals)
+
+
 class ResultsTables(QtWidgets.QWidget):
     """Two aligned tables of a results subfolder's arrays.
 
@@ -26,8 +42,9 @@ class ResultsTables(QtWidgets.QWidget):
     text) and :meth:`_title`.
     """
 
-    # Decimal places of the values shown (Settings); copying keeps them all
-    decimals = 3
+    # Decimal places of a new table's values; each table's own is
+    # :attr:`decimals` (its tool's Settings, #626); copying keeps them all
+    DEFAULT_DECIMALS: int | None = 3
 
     # array_stats key -> row label
     SUMMARY_ROWS = (
@@ -47,6 +64,9 @@ class ResultsTables(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        # Decimal places of the values shown: this table's, not its class's
+        # (one window's Settings don't change another's tables, #626)
+        self.decimals: int | None = self.DEFAULT_DECIMALS
         self._columns: list[str] = []  # array name per table column
         self._syncing = False
 
@@ -302,36 +322,25 @@ class ResultsTables(QtWidgets.QWidget):
         )
         table.setMaximumHeight(height)
 
-    @classmethod
-    def _value_text(cls, value) -> str:
+    def _value_text(self, value) -> str:
         """Plain text for a value (NaN always as "NaN"), to the decimals shown."""
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return str(value)
-        if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
-            return str(int(value))
-        if not math.isfinite(number):
-            return "NaN" if math.isnan(number) else ("-inf" if number < 0 else "inf")
-        return table_format.fixed(number, cls.decimals)
+        return value_text(value, self.decimals)
 
     _ALIGN = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
 
-    @classmethod
-    def _value_item(cls, value) -> QtWidgets.QTableWidgetItem:
+    def _value_item(self, value) -> QtWidgets.QTableWidgetItem:
         """A table cell; NaN as the Settings say (NaN, grey or blank)."""
         item = QtWidgets.QTableWidgetItem()
         item.setData(QtCore.Qt.ItemDataRole.UserRole, value)  # for refresh()
-        text, is_nan = table_format.cell(value, decimals=cls.decimals)
+        text, is_nan = table_format.cell(value, decimals=self.decimals)
         item.setText(text)
         if is_nan:  # a new cell has no colour or tip: only a NaN's is set
-            cls._style_item(item, value)
-        item.setTextAlignment(cls._ALIGN)
+            self._style_item(item, value)
+        item.setTextAlignment(self._ALIGN)
         return item
 
-    @classmethod
-    def _style_item(cls, item: QtWidgets.QTableWidgetItem, value) -> None:
-        text, is_nan = table_format.cell(value, decimals=cls.decimals)
+    def _style_item(self, item: QtWidgets.QTableWidgetItem, value) -> None:
+        text, is_nan = table_format.cell(value, decimals=self.decimals)
         item.setText(text)
         color = table_format.nan_foreground() if is_nan else None
         item.setForeground(QtGui.QBrush(color) if color is not None else QtGui.QBrush())
@@ -420,4 +429,4 @@ class ResultsTables(QtWidgets.QWidget):
         )
 
 
-__all__ = ["ResultsTables"]
+__all__ = ["ResultsTables", "value_text"]
