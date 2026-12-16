@@ -1933,7 +1933,7 @@ class TestRunSelection(unittest.TestCase):
         self.folder.data.sets.add("DS", ["RecordA0", "RecordA3"])
         self.tool.run_selection(self.folder, data="DS")
         self.assertEqual(self._means(), [0.0, 3.0])
-        self.assertEqual(self.tool.toolfolder.name, "Stats_DS_0")
+        self.assertEqual(self.tool.toolfolder.name, "Stats_Data_DS_0")
         self.tool.run_selection(self.folder, data="RecordA2")
         self.assertEqual(self._means(), [2.0])
         self.assertEqual(self._commands()[-1],

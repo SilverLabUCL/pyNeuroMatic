@@ -301,7 +301,7 @@ class TestNMToolFitLine(unittest.TestCase):
         slope, intercept = 2.5, -3.0
         data = _make_linear_data(slope, intercept)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIsNotNone(tf)
         m = tf.data.get("FT_M")
         b = tf.data.get("FT_B")
@@ -313,14 +313,14 @@ class TestNMToolFitLine(unittest.TestCase):
     def test_line_r2_near_one(self):
         data = _make_linear_data(1.0, 0.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         r2 = tf.data.get("FT_R2")
         self.assertAlmostEqual(float(r2.nparray[0]), 1.0, places=6)
 
     def test_line_output_arrays_exist(self):
         data = _make_linear_data(1.0, 0.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         for name in ("FT_M", "FT_B", "FT_R2", "FT_ChiSqr"):
             self.assertIn(name, tf.data, msg="missing %s" % name)
 
@@ -339,7 +339,7 @@ class TestNMToolFitPoly(unittest.TestCase):
         coeffs = [1.0, -0.5, 0.02]  # C0 + C1*x + C2*x^2
         data = _make_poly_data(coeffs)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         self.assertIsNotNone(tf)
         for k, expected in enumerate(coeffs):
             arr = tf.data.get("FT_C%d" % k)
@@ -349,14 +349,14 @@ class TestNMToolFitPoly(unittest.TestCase):
     def test_poly_r2_near_one(self):
         data = _make_poly_data([1.0, 2.0, 0.5])
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         r2 = tf.data.get("FT_R2")
         self.assertAlmostEqual(float(r2.nparray[0]), 1.0, places=6)
 
     def test_poly_output_arrays_exist(self):
         data = _make_poly_data([1.0, 0.0, 0.0])
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         for name in ("FT_C0", "FT_C1", "FT_C2", "FT_R2", "FT_ChiSqr"):
             self.assertIn(name, tf.data, msg="missing %s" % name)
 
@@ -365,7 +365,7 @@ class TestNMToolFitPoly(unittest.TestCase):
         coeffs = [1.0, -0.5, 0.02, -0.001]
         data = _make_poly_data(coeffs)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Poly3_0")
+        tf = folder.toolfolders.get("Fit_Poly3_Data_0")
         for k in range(4):
             self.assertIn("FT_C%d" % k, tf.data)
 
@@ -384,7 +384,7 @@ class TestNMToolFitExp(unittest.TestCase):
         A, B, C = 50.0, 20.0, 5.0
         data = _make_exp_data(A, B, C)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertIsNotNone(tf)
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]), A, delta=0.5)
         self.assertAlmostEqual(float(tf.data["FT_Tau"].nparray[0]), B, delta=0.5)
@@ -393,20 +393,20 @@ class TestNMToolFitExp(unittest.TestCase):
     def test_exp_r2_near_one(self):
         data = _make_exp_data(50.0, 20.0, 5.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         r2 = tf.data.get("FT_R2")
         self.assertGreater(float(r2.nparray[0]), 0.999)
 
     def test_exp_converged(self):
         data = _make_exp_data(50.0, 20.0, 5.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
 
     def test_exp_output_arrays_exist(self):
         data = _make_exp_data(50.0, 20.0, 5.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         for name in ("FT_A", "FT_Tau", "FT_X0", "FT_Y0", "FT_R2", "FT_ChiSqr", "FT_Converged"):
             self.assertIn(name, tf.data, msg="missing %s" % name)
 
@@ -425,7 +425,7 @@ class TestNMToolFitGauss(unittest.TestCase):
         A, mu, sigma_g, C = 100.0, 50.0, 10.0, 2.0
         data = _make_gauss_data(A, mu, sigma_g, C)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         self.assertIsNotNone(tf)
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]),     A,       delta=1.0)
         self.assertAlmostEqual(float(tf.data["FT_Mu"].nparray[0]),    mu,      delta=0.5)
@@ -435,19 +435,19 @@ class TestNMToolFitGauss(unittest.TestCase):
     def test_gauss_r2_near_one(self):
         data = _make_gauss_data(100.0, 50.0, 10.0, 0.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         self.assertGreater(float(tf.data["FT_R2"].nparray[0]), 0.999)
 
     def test_gauss_converged(self):
         data = _make_gauss_data(100.0, 50.0, 10.0, 0.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
 
     def test_gauss_output_arrays_exist(self):
         data = _make_gauss_data(100.0, 50.0, 10.0, 0.0)
         folder = _run(self.tool, [data])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         for name in ("FT_A", "FT_Mu", "FT_Sigma", "FT_Y0", "FT_R2", "FT_ChiSqr", "FT_Converged"):
             self.assertIn(name, tf.data, msg="missing %s" % name)
 
@@ -465,7 +465,7 @@ class TestNMToolFitP0Override(unittest.TestCase):
         tool.func_name = "exp"
         tool.p0 = {"A": 45.0, "Tau": 18.0, "Y0": 4.0}
         folder = _run(tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]), A, delta=0.5)
 
@@ -476,7 +476,7 @@ class TestNMToolFitP0Override(unittest.TestCase):
         tool.func_name = "gauss"
         tool.p0 = {"A": 95.0, "Mu": 48.0, "Sigma": 9.0, "Y0": 1.0}
         folder = _run(tool, [data])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
         self.assertAlmostEqual(float(tf.data["FT_Mu"].nparray[0]), mu, delta=0.5)
 
@@ -500,7 +500,7 @@ class TestNMToolFitXRange(unittest.TestCase):
         tool.xbgn = 0.0
         tool.xend = 50.0
         folder = _run(tool, [data])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertAlmostEqual(float(tf.data["FT_M"].nparray[0]), 2.0, delta=0.01)
 
 
@@ -514,31 +514,31 @@ class TestNMToolFitOutputArrays(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(1.0, 0.0)])
-        self.assertIn("Fit_Line_0", folder.toolfolders)
+        self.assertIn("Fit_Line_Data_0", folder.toolfolders)
 
     def test_toolfolder_name_poly(self):
         tool = NMToolFit()
         tool.func_name = "poly2"
         folder = _run(tool, [_make_poly_data([1.0, 0.0, 0.0])])
-        self.assertIn("Fit_Poly2_0", folder.toolfolders)
+        self.assertIn("Fit_Poly2_Data_0", folder.toolfolders)
 
     def test_toolfolder_name_exp(self):
         tool = NMToolFit()
         tool.func_name = "exp"
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 0.0)])
-        self.assertIn("Fit_Exp_0", folder.toolfolders)
+        self.assertIn("Fit_Exp_Data_0", folder.toolfolders)
 
     def test_toolfolder_name_gauss(self):
         tool = NMToolFit()
         tool.func_name = "gauss"
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
-        self.assertIn("Fit_Gauss_0", folder.toolfolders)
+        self.assertIn("Fit_Gauss_Data_0", folder.toolfolders)
 
     def test_data_names_array_written(self):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(1.0, 0.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertNotIn("FT_epoch_names", tf.data)  # FT_data_names now (#570)
         names = tf.data.get("FT_data_names")
         self.assertIsNotNone(names)
@@ -549,7 +549,7 @@ class TestNMToolFitOutputArrays(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(1.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data.get("FT_M")
         notes_text = " ".join(str(n) for n in d.notes)
         self.assertIn("line", notes_text)
@@ -558,7 +558,7 @@ class TestNMToolFitOutputArrays(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(1.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data.get("FT_M")
         self.assertEqual(d.xscale.units, "epoch")
 
@@ -575,7 +575,7 @@ class TestNMToolFitMultiEpoch(unittest.TestCase):
         d0 = _make_linear_data(1.0, 0.0, name="recordA0")
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         m = tf.data.get("FT_M")
         self.assertEqual(len(m.nparray), 2)
         self.assertAlmostEqual(float(m.nparray[0]), 1.0, places=5)
@@ -587,7 +587,7 @@ class TestNMToolFitMultiEpoch(unittest.TestCase):
         d0 = _make_linear_data(0.0, 3.0, name="recordA0")
         d1 = _make_linear_data(0.0, 7.0, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         b = tf.data.get("FT_B")
         self.assertAlmostEqual(float(b.nparray[0]), 3.0, places=5)
         self.assertAlmostEqual(float(b.nparray[1]), 7.0, places=5)
@@ -650,7 +650,7 @@ class TestNMToolFitOverwrite(unittest.TestCase):
         tool.run_all(targets)
         tool.run_all(targets)
         # With overwrite=True the toolfolder name ends in _0 both times
-        self.assertIn("Fit_Line_0", folder.toolfolders)
+        self.assertIn("Fit_Line_Data_0", folder.toolfolders)
 
     def test_overwrite_false_creates_new_folder(self):
         tool = NMToolFit()
@@ -661,8 +661,8 @@ class TestNMToolFitOverwrite(unittest.TestCase):
         targets, _ = _make_targets([data], folder=folder)
         tool.run_all(targets)
         tool.run_all(targets)
-        self.assertIn("Fit_Line_0", folder.toolfolders)
-        self.assertIn("Fit_Line_1", folder.toolfolders)
+        self.assertIn("Fit_Line_Data_0", folder.toolfolders)
+        self.assertIn("Fit_Line_Data_1", folder.toolfolders)
 
 
 # ---------------------------------------------------------------------------
@@ -695,7 +695,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_err_M", tf.data)
         self.assertIn("FT_err_B", tf.data)
 
@@ -704,7 +704,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "line"
         tool.results_errors = False
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertNotIn("FT_err_M", tf.data)
         self.assertNotIn("FT_err_B", tf.data)
 
@@ -713,7 +713,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "line"
         tool.results_errors = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_err_M", tf.data)
         self.assertIn("FT_err_B", tf.data)
 
@@ -722,7 +722,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "line"
         tool.results_errors = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         err_a = float(tf.data["FT_err_M"].nparray[0])
         err_b = float(tf.data["FT_err_B"].nparray[0])
         self.assertLess(err_a, 1e-6)
@@ -733,7 +733,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "poly2"
         tool.results_errors = True
         folder = _run(tool, [_make_poly_data([1.0, -0.5, 0.02])])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         for k in range(3):
             self.assertIn("FT_err_C%d" % k, tf.data, msg="FT_err_C%d missing" % k)
 
@@ -742,7 +742,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "poly2"
         tool.results_errors = False
         folder = _run(tool, [_make_poly_data([1.0, 0.0, 0.0])])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         self.assertNotIn("FT_err_C0", tf.data)
 
     def test_exp_errors_written_when_enabled(self):
@@ -750,7 +750,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "exp"
         tool.results_errors = True
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 5.0)])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         for name in ("FT_err_A", "FT_err_Tau", "FT_err_Y0"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
 
@@ -759,7 +759,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "gauss"
         tool.results_errors = True
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         for name in ("FT_err_A", "FT_err_Mu", "FT_err_Sigma", "FT_err_Y0"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
 
@@ -768,7 +768,7 @@ class TestNMToolFitResultsErrors(unittest.TestCase):
         tool.func_name = "gauss"
         tool.results_errors = True
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         for name in ("FT_err_A", "FT_err_Mu", "FT_err_Sigma", "FT_err_Y0"):
             err = float(tf.data[name].nparray[0])
             self.assertLess(err, 1e-3, msg="%s=%g unexpectedly large" % (name, err))
@@ -784,7 +784,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertNotIn("Res_recordA0", tf.data)
 
     def test_residuals_written_when_enabled(self):
@@ -792,7 +792,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("Res_recordA0", tf.data)
 
     def test_residuals_near_zero_for_exact_line(self):
@@ -800,7 +800,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         resid = tf.data["Res_recordA0"].nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-9)
 
@@ -809,7 +809,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         resid = tf.data["Res_recordA0"].nparray
         self.assertEqual(len(resid), _N)
 
@@ -818,7 +818,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data["Res_recordA0"]
         self.assertIsNotNone(d.xarray)
         self.assertEqual(len(d.xarray), _N)
@@ -830,7 +830,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         d0 = _make_linear_data(1.0, 0.0, name="recordA0")
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("Res_recordA0", tf.data)
         self.assertIn("Res_recordA1", tf.data)
 
@@ -841,7 +841,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.xend = 50.0
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         resid = tf.data["Res_recordA0"].nparray
         # x range [0, 50] with xdelta=0.5 → 101 points (0.0 to 50.0 inclusive)
         self.assertEqual(len(resid), 101)
@@ -851,7 +851,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "exp"
         tool.results_residuals = True
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 5.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         resid = tf.data["Res_recordA0"].nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-3)
 
@@ -866,7 +866,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("Fit_recordA0", tf.data)
 
     def test_fit_array_not_written_when_off(self):
@@ -874,7 +874,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "line"
         tool.results_fit_array = False
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertNotIn("Fit_recordA0", tf.data)
 
     def test_fit_array_written_when_enabled(self):
@@ -882,7 +882,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "line"
         tool.results_fit_array = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("Fit_recordA0", tf.data)
 
     def test_fit_array_xarray_set(self):
@@ -890,7 +890,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "line"
         tool.results_fit_array = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data["Fit_recordA0"]
         self.assertIsNotNone(d.xarray)
         self.assertEqual(len(d.xarray), _N)
@@ -901,7 +901,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "line"
         tool.results_fit_array = True
         folder = _run(tool, [_make_linear_data(slope, intercept, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data["Fit_recordA0"]
         expected = slope * d.xarray + intercept
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-5)
@@ -912,7 +912,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "exp"
         tool.results_fit_array = True
         folder = _run(tool, [_make_exp_data(A, B, C, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         d = tf.data["Fit_recordA0"]
         expected = A * np.exp(-d.xarray / B) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
@@ -923,7 +923,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "gauss"
         tool.results_fit_array = True
         folder = _run(tool, [_make_gauss_data(A, mu, sg, C, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         d = tf.data["Fit_recordA0"]
         expected = A * np.exp(-0.5 * ((d.xarray - mu) / sg) ** 2) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
@@ -934,7 +934,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         tool.results_fit_npts = 1000
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data["Fit_recordA0"]
         self.assertEqual(len(d.nparray), 1000)
         self.assertEqual(len(d.xarray), 1000)
@@ -945,7 +945,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         tool.results_fit_npts = 50
         folder = _run(tool, [_make_linear_data(1.0, 0.0, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf.data["Fit_recordA0"]
         # x-range should span [xstart, xstart + (N-1)*xdelta]
         self.assertAlmostEqual(float(d.xarray[0]),  _XSTART, places=6)
@@ -958,7 +958,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         d0 = _make_linear_data(1.0, 0.0, name="recordA0")
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("Fit_recordA0", tf.data)
         self.assertIn("Fit_recordA1", tf.data)
 
@@ -968,7 +968,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "poly2"
         tool.results_fit_array = True
         folder = _run(tool, [_make_poly_data(coeffs, name="recordA0")])
-        tf = folder.toolfolders.get("Fit_Poly2_0")
+        tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         d = tf.data["Fit_recordA0"]
         x = d.xarray
         expected = coeffs[0] + coeffs[1] * x + coeffs[2] * x ** 2
@@ -989,7 +989,7 @@ class TestNMToolFitXOrigin(unittest.TestCase):
         tool.x_origin = xbgn
         data = _make_exp_data(A, B, C, xstart=xbgn)
         folder = _run(tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertAlmostEqual(float(tf.data["FT_X0"].nparray[0]), xbgn, places=6)
 
     def test_x_origin_zero_matches_default_result(self):
@@ -1004,8 +1004,8 @@ class TestNMToolFitXOrigin(unittest.TestCase):
         tool_explicit.x_origin = 0.0
         folder2 = _run(tool_explicit, [data])
 
-        tf1 = folder1.toolfolders.get("Fit_Exp_0")
-        tf2 = folder2.toolfolders.get("Fit_Exp_0")
+        tf1 = folder1.toolfolders.get("Fit_Exp_Data_0")
+        tf2 = folder2.toolfolders.get("Fit_Exp_Data_0")
         self.assertAlmostEqual(
             float(tf1.data["FT_A"].nparray[0]),
             float(tf2.data["FT_A"].nparray[0]),
@@ -1025,7 +1025,7 @@ class TestNMToolFitXOrigin(unittest.TestCase):
         tool.func_name = "exp"
         tool.x_origin = X0
         folder = _run(tool, [data])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]),  A,  delta=0.5)
         self.assertAlmostEqual(float(tf.data["FT_Tau"].nparray[0]),  B,  delta=0.5)
         self.assertAlmostEqual(float(tf.data["FT_Y0"].nparray[0]), Y0, delta=0.5)
@@ -1042,7 +1042,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.func_name = "line"
         tool.param_names = {"M": "slope", "B": "intercept"}
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_slope",     tf.data)
         self.assertIn("FT_intercept", tf.data)
         self.assertNotIn("FT_M", tf.data)
@@ -1053,7 +1053,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.func_name = "line"
         tool.param_names = {"M": "slope"}   # only rename M
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_slope", tf.data)   # renamed
         self.assertIn("FT_B",     tf.data)   # default kept
 
@@ -1062,7 +1062,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.func_name = "exp"
         tool.param_names = {"A": "amplitude", "Tau": "decay", "Y0": "baseline"}
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 5.0)])
-        tf = folder.toolfolders.get("Fit_Exp_0")
+        tf = folder.toolfolders.get("Fit_Exp_Data_0")
         self.assertIn("FT_amplitude", tf.data)
         self.assertIn("FT_decay",     tf.data)
         self.assertIn("FT_baseline",  tf.data)
@@ -1075,7 +1075,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.func_name = "gauss"
         tool.param_names = {"A": "amp", "Mu": "mean", "Sigma": "std", "Y0": "offset"}
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Gauss_0")
+        tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         for expected in ("FT_amp", "FT_mean", "FT_std", "FT_offset"):
             self.assertIn(expected, tf.data, msg="%s missing" % expected)
 
@@ -1085,7 +1085,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.results_errors = True
         tool.param_names = {"M": "slope", "B": "intercept"}
         folder = _run(tool, [_make_linear_data(2.0, 1.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_err_slope",     tf.data)
         self.assertIn("FT_err_intercept", tf.data)
         self.assertNotIn("FT_err_M", tf.data)
@@ -1096,7 +1096,7 @@ class TestNMToolFitParamNames(unittest.TestCase):
         tool.param_names = {"M": "slope"}
         tool.param_names = None
         folder = _run(tool, [_make_linear_data(1.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Line_0")
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
         self.assertIn("FT_M", tf.data)
         self.assertIn("FT_B", tf.data)
 
@@ -1116,13 +1116,13 @@ class TestNMToolFitExp2(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "exp2"
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0)])
-        self.assertIn("Fit_Exp2_0", folder.toolfolders)
+        self.assertIn("Fit_Exp2_Data_0", folder.toolfolders)
 
     def test_output_arrays_present(self):
         tool = NMToolFit()
         tool.func_name = "exp2"
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         for name in ("FT_A1", "FT_Tau1", "FT_A2", "FT_Tau2", "FT_X0", "FT_Y0",
                      "FT_R2", "FT_ChiSqr", "FT_Converged"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
@@ -1132,7 +1132,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "exp2"
         folder = _run(tool, [_make_exp2_data(A1, Tau1, A2, Tau2, C)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         fit_a1   = float(tf.data["FT_A1"].nparray[0])
         fit_tau1 = float(tf.data["FT_Tau1"].nparray[0])
         fit_a2   = float(tf.data["FT_A2"].nparray[0])
@@ -1151,7 +1151,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "exp2"
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         r2 = float(tf.data["FT_R2"].nparray[0])
         self.assertGreater(r2, 0.9999)
 
@@ -1161,7 +1161,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         # Deliberately give larger Tau first in p0 to ensure sort works
         tool.p0 = {"Tau1": 20.0, "Tau2": 5.0}
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         tau1 = float(tf.data["FT_Tau1"].nparray[0])
         tau2 = float(tf.data["FT_Tau2"].nparray[0])
         self.assertLessEqual(tau1, tau2)
@@ -1171,7 +1171,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         tool.func_name = "exp2"
         tool.results_errors = True
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         for name in ("FT_err_A1", "FT_err_Tau1", "FT_err_A2", "FT_err_Tau2", "FT_err_Y0"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
 
@@ -1179,7 +1179,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "exp2"
         folder = _run(tool, [_make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0)])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
 
     def test_multi_epoch_array_length(self):
@@ -1188,7 +1188,7 @@ class TestNMToolFitExp2(unittest.TestCase):
         d0 = _make_exp2_data(30.0, 5.0, 20.0, 20.0, 2.0, name="recordA0")
         d1 = _make_exp2_data(15.0, 5.0, 10.0, 20.0, 1.0, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Exp2_0")
+        tf = folder.toolfolders.get("Fit_Exp2_Data_0")
         self.assertEqual(len(tf.data["FT_A1"].nparray), 2)
 
     def test_config_accepts_exp2(self):
@@ -1212,13 +1212,13 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        self.assertIn("Fit_Boltz_0", folder.toolfolders)
+        self.assertIn("Fit_Boltz_Data_0", folder.toolfolders)
 
     def test_output_arrays_present(self):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         for name in ("FT_A", "FT_X50", "FT_K", "FT_Y0",
                      "FT_R2", "FT_ChiSqr", "FT_Converged"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
@@ -1228,7 +1228,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(A, X50, K, C)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         self.assertAlmostEqual(float(tf.data["FT_A"].nparray[0]),   A,   places=4)
         self.assertAlmostEqual(float(tf.data["FT_X50"].nparray[0]), X50, places=3)
         self.assertAlmostEqual(float(tf.data["FT_K"].nparray[0]),   K,   places=3)
@@ -1238,7 +1238,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         r2 = float(tf.data["FT_R2"].nparray[0])
         self.assertGreater(r2, 0.9999)
 
@@ -1247,7 +1247,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, -10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         K_fit = float(tf.data["FT_K"].nparray[0])
         self.assertLess(K_fit, 0.0)
 
@@ -1256,7 +1256,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool.func_name = "boltzmann"
         tool.results_errors = True
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         for name in ("FT_err_A", "FT_err_X50", "FT_err_K", "FT_err_Y0"):
             self.assertIn(name, tf.data, msg="%s missing" % name)
 
@@ -1264,7 +1264,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "boltzmann"
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         self.assertEqual(float(tf.data["FT_Converged"].nparray[0]), 1.0)
 
     def test_multi_epoch_array_length(self):
@@ -1273,7 +1273,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         d0 = _make_boltzmann_data(1.0, 50.0, 10.0, 0.0, name="recordA0")
         d1 = _make_boltzmann_data(2.0, 40.0,  8.0, 0.5, name="recordA1")
         folder = _run(tool, [d0, d1])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         self.assertEqual(len(tf.data["FT_A"].nparray), 2)
 
     def test_p0_override_used(self):
@@ -1281,7 +1281,7 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
         tool.func_name = "boltzmann"
         tool.p0 = {"X50": 50.0, "K": 10.0}
         folder = _run(tool, [_make_boltzmann_data(1.0, 50.0, 10.0, 0.0)])
-        tf = folder.toolfolders.get("Fit_Boltz_0")
+        tf = folder.toolfolders.get("Fit_Boltz_Data_0")
         self.assertGreater(float(tf.data["FT_R2"].nparray[0]), 0.999)
 
     def test_config_accepts_boltzmann(self):
@@ -1355,20 +1355,20 @@ class TestNMToolFitCore(unittest.TestCase):
         tool.hold = {"Y0": 5.0}  # the data's Y0 is 0: A and Tau still fitted
         tool.results_errors = True
         folder = _run(tool, [_make_exp_data(100.0, 10.0, 5.0)])
-        data = folder.toolfolders["Fit_Exp_0"].data
+        data = folder.toolfolders["Fit_Exp_Data_0"].data
         self.assertEqual(float(data["FT_Y0"].nparray[0]), 5.0)
         self.assertTrue(math.isnan(data["FT_err_Y0"].nparray[0]))
         self.assertAlmostEqual(float(data["FT_Tau"].nparray[0]), 10.0, places=3)
         self.assertFalse(math.isnan(data["FT_err_Tau"].nparray[0]))
         self.assertIn("hold={'Y0': 5.0}", data["FT_A"].notes[0]["note"])
-        self.assertIn("hold Y0=5", folder.toolfolders["Fit_Exp_0"].notes[0]["note"])
+        self.assertIn("hold Y0=5", folder.toolfolders["Fit_Exp_Data_0"].notes[0]["note"])
 
     def test_hold_gauss_y0(self):
         tool = NMToolFit()
         tool.func_name = "gauss"
         tool.hold = {"Y0": 0.0}
         folder = _run(tool, [_make_gauss_data(100.0, 50.0, 10.0, 0.0)])
-        data = folder.toolfolders["Fit_Gauss_0"].data
+        data = folder.toolfolders["Fit_Gauss_Data_0"].data
         self.assertEqual(float(data["FT_Y0"].nparray[0]), 0.0)
         self.assertAlmostEqual(float(data["FT_Mu"].nparray[0]), 50.0, places=3)
         self.assertAlmostEqual(float(data["FT_Sigma"].nparray[0]), 10.0, places=3)
@@ -1378,7 +1378,7 @@ class TestNMToolFitCore(unittest.TestCase):
         tool.func_name = "line"
         tool.hold = {"B": 0.0}
         folder = _run(tool, [_make_linear_data(2.0, 0.0)])
-        data = folder.toolfolders["Fit_Line_0"].data
+        data = folder.toolfolders["Fit_Line_Data_0"].data
         self.assertAlmostEqual(float(data["FT_M"].nparray[0]), 2.0, places=6)
         self.assertEqual(float(data["FT_B"].nparray[0]), 0.0)
 
@@ -1387,7 +1387,7 @@ class TestNMToolFitCore(unittest.TestCase):
         tool.func_name = "poly2"
         tool.hold = {"C0": 0.0}
         folder = _run(tool, [_make_poly_data([0.0, 1.5, -0.02])])
-        data = folder.toolfolders["Fit_Poly2_0"].data
+        data = folder.toolfolders["Fit_Poly2_Data_0"].data
         self.assertEqual(float(data["FT_C0"].nparray[0]), 0.0)
         self.assertAlmostEqual(float(data["FT_C1"].nparray[0]), 1.5, places=5)
         self.assertAlmostEqual(float(data["FT_C2"].nparray[0]), -0.02, places=6)
@@ -1397,7 +1397,7 @@ class TestNMToolFitCore(unittest.TestCase):
         tool.func_name = "exp2"
         tool.hold = {"Y0": 2.0}
         folder = _run(tool, [_make_exp2_data(50.0, 3.0, 30.0, 20.0, 2.0)])
-        data = folder.toolfolders["Fit_Exp2_0"].data
+        data = folder.toolfolders["Fit_Exp2_Data_0"].data
         self.assertEqual(float(data["FT_Y0"].nparray[0]), 2.0)
         self.assertAlmostEqual(float(data["FT_Tau1"].nparray[0]), 3.0, places=2)
         self.assertAlmostEqual(float(data["FT_Tau2"].nparray[0]), 20.0, places=2)
@@ -1440,7 +1440,7 @@ class TestNMToolFitCore(unittest.TestCase):
                        xscale={"start": 0.0, "delta": 1.0})  # too few points
         with patch.object(nmh, "history") as history:
             folder = _run(tool, [good, short])
-        data = folder.toolfolders["Fit_Exp_0"].data
+        data = folder.toolfolders["Fit_Exp_Data_0"].data
         a = data["FT_A"].nparray
         self.assertAlmostEqual(float(a[0]), 100.0, places=2)
         self.assertTrue(math.isnan(a[1]))
@@ -1456,7 +1456,7 @@ class TestNMToolFitCore(unittest.TestCase):
         tool.func_name = "exp"
         tool.maxfev = 1  # gives up at once
         folder = _run(tool, [_make_exp_data(100.0, 10.0, 0.0)])
-        data = folder.toolfolders["Fit_Exp_0"].data
+        data = folder.toolfolders["Fit_Exp_Data_0"].data
         self.assertTrue(math.isnan(data["FT_A"].nparray[0]))
         self.assertEqual(float(data["FT_Converged"].nparray[0]), 0.0)
 

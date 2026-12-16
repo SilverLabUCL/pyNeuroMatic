@@ -595,8 +595,9 @@ class NMToolStats(NMTool):
         Creates a subfolder named ``Stats_{dataseries}_{channel}_{epoch_set}_N``
         (first unused N) under the current folder's toolfolder.  Components are
         omitted when not set; epoch set is included only when present in
-        ``run_keys``.  Examples: ``Stats_0``, ``Stats_Record_A_0``,
-        ``Stats_Record_A_Set1_0``.
+        ``run_keys``; a Data run's (arrays, not a data series) has "Data" in
+        place of the data series (#628).  Examples: ``Stats_Record_A_0``,
+        ``Stats_Record_A_S1_0``, ``Stats_Data_0``, ``Stats_Data_S2_0``.
 
         Writes one NMData array per numeric result key per window/func
         combination.  Array naming rules:

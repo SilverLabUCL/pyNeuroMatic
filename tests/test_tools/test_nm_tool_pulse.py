@@ -822,9 +822,9 @@ class TestNMToolPulseOverwrite(unittest.TestCase):
         t.overwrite = True
         t.pulses.new(cfg)
         t.run_all(targets)
-        times_first = list(folder.toolfolders["Pulse_0"].data["PGT_0"].nparray)
+        times_first = list(folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray)
         t.run_all(targets)
-        times_second = list(folder.toolfolders["Pulse_0"].data["PGT_0"].nparray)
+        times_second = list(folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray)
         self.assertEqual(times_first, times_second)
 
     def test_overwrite_true_gaussian_times_change(self):
@@ -840,10 +840,10 @@ class TestNMToolPulseOverwrite(unittest.TestCase):
         data = [_make_empty_data("w0", n=500)]
         targets, _ = _make_targets(data, folder=folder)
         t.run_all(targets)
-        times_first = list(folder.toolfolders["Pulse_0"].data["PGT_0"].nparray)
+        times_first = list(folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray)
         t.pulses["p0"].seed = 2
         t.run_all(targets)
-        times_second = list(folder.toolfolders["Pulse_0"].data["PGT_0"].nparray)
+        times_second = list(folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray)
         self.assertNotEqual(times_first, times_second)
 
     def test_overwrite_false_raises_on_second_run(self):
@@ -874,7 +874,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.xdelta = 1.0
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 10.0, "duration": 5.0})
         folder = _run_tool(t, [_make_empty_data("w0")])
-        self.assertIn("Pulse_0", folder.toolfolders)
+        self.assertIn("Pulse_Data_0", folder.toolfolders)
 
     def test_times_single_pulse_onset(self):
         t = NMToolPulse()
@@ -883,7 +883,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.xdelta = 1.0
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 10.0, "duration": 5.0})
         folder = _run_tool(t, [_make_empty_data("w0")])
-        times = folder.toolfolders["Pulse_0"].data["PGT_0"].nparray
+        times = folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray
         self.assertEqual(len(times), 1)
         self.assertAlmostEqual(times[0], 10.0)
 
@@ -896,7 +896,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 0.0, "duration": 5.0,
                       "n_pulses": 3, "interval": 20.0})
         folder = _run_tool(t, [_make_empty_data("w0")])
-        times = folder.toolfolders["Pulse_0"].data["PGT_0"].nparray
+        times = folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray
         self.assertEqual(len(times), 3)
         self.assertAlmostEqual(times[0], 0.0)
         self.assertAlmostEqual(times[1], 20.0)
@@ -910,7 +910,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 5.0, "duration": 3.0,
                       "epoch": "all"})
         folder = _run_tool(t, [_make_empty_data("w0"), _make_empty_data("w1")])
-        tf = folder.toolfolders["Pulse_0"]
+        tf = folder.toolfolders["Pulse_Data_0"]
         self.assertIn("PGT_0", tf.data)
         self.assertIn("PGT_1", tf.data)
 
@@ -923,7 +923,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 30.0, "duration": 3.0})
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 10.0, "duration": 3.0})
         folder = _run_tool(t, [_make_empty_data("w0")])
-        times = folder.toolfolders["Pulse_0"].data["PGT_0"].nparray
+        times = folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray
         self.assertEqual(list(times), sorted(times))
 
     def test_times_channel_prefix(self):
@@ -934,7 +934,7 @@ class TestNMToolPulseTimes(unittest.TestCase):
         t.chan = "A"
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 5.0, "duration": 3.0})
         folder = _run_tool(t, [_make_empty_data("w0")])
-        self.assertIn("PGT_A0", folder.toolfolders["Pulse_0"].data)
+        self.assertIn("PGT_A0", folder.toolfolders["Pulse_Data_0"].data)
 
 
 # ---------------------------------------------------------------------------
@@ -1410,7 +1410,7 @@ class TestNMToolPulsePoisson(unittest.TestCase):
                       "n_pulses": n_pulses, "interval": mean_interval,
                       "interval_type": "poisson", "seed": seed})
         folder = _run_tool(t, [_make_empty_data("w0", n=5000)])
-        return folder.toolfolders["Pulse_0"].data["PGT_0"].nparray
+        return folder.toolfolders["Pulse_Data_0"].data["PGT_0"].nparray
 
     def test_correct_number_of_pulses(self):
         times = self._run_poisson(n_pulses=10, mean_interval=50.0)
@@ -1565,7 +1565,7 @@ class TestNMToolPulseBinomialOutput(unittest.TestCase):
                       "n_pulses": 5, "interval": 20.0,
                       "binomial_n": binomial_n, "binomial_p": binomial_p, "seed": seed})
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        return folder.toolfolders["Pulse_0"]
+        return folder.toolfolders["Pulse_Data_0"]
 
     def test_pgq_array_created(self):
         tf = self._run_binomial(4, 0.5)
@@ -1904,7 +1904,7 @@ class TestNMToolPulseRPOutput(unittest.TestCase):
         cfg.update(kwargs)
         t.pulses.new(cfg)
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        return folder.toolfolders["Pulse_0"]
+        return folder.toolfolders["Pulse_Data_0"]
 
     def test_pgr_array_created(self):
         tf = self._run_rp()
@@ -1923,7 +1923,7 @@ class TestNMToolPulseRPOutput(unittest.TestCase):
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 0.0, "duration": 5.0,
                       "n_pulses": 3, "interval": 20.0})
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        tf = folder.toolfolders["Pulse_0"]
+        tf = folder.toolfolders["Pulse_Data_0"]
         self.assertNotIn("PGR_0", tf.data)
         self.assertNotIn("PGP_0", tf.data)
 
@@ -2174,7 +2174,7 @@ class TestNMToolPulseDFOutput(unittest.TestCase):
         cfg.update(kwargs)
         t.pulses.new(cfg)
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        return folder.toolfolders["Pulse_0"]
+        return folder.toolfolders["Pulse_Data_0"]
 
     def test_pgd_array_created(self):
         tf = self._run_df()
@@ -2192,7 +2192,7 @@ class TestNMToolPulseDFOutput(unittest.TestCase):
         t.pulses.new({"pulse": "square", "amp": 1.0, "onset": 0.0, "duration": 5.0,
                       "n_pulses": 3, "interval": 20.0})
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        tf = folder.toolfolders["Pulse_0"]
+        tf = folder.toolfolders["Pulse_Data_0"]
         self.assertNotIn("PGD_0", tf.data)
         self.assertNotIn("PGF_0", tf.data)
 
@@ -2679,7 +2679,7 @@ class TestNMPulseUserIntervals(unittest.TestCase):
             "intervals": [20.0, 20.0, 20.0],
         })
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        tf = folder.toolfolders["Pulse_0"]
+        tf = folder.toolfolders["Pulse_Data_0"]
         times = list(tf.data["PGT_0"].nparray)
         self.assertEqual(len(times), 4)
 
@@ -2694,7 +2694,7 @@ class TestNMPulseUserIntervals(unittest.TestCase):
             "intervals": [20.0, 30.0, 40.0],
         })
         folder = _run_tool(t, [_make_empty_data("w0", n=200)])
-        tf = folder.toolfolders["Pulse_0"]
+        tf = folder.toolfolders["Pulse_Data_0"]
         note_text = tf.data["PGT_0"].notes.note
         self.assertIn("interval_type='user'", note_text)
         self.assertIn("intervals=<len=3>", note_text)

@@ -28,7 +28,7 @@ import numpy as np
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.tools.nm_main_op import (
     NMMainOp, NMMainOpAccumulate, NMMainOpAverage, NMMainOpHistogram, op_from_name)
-from pyneuromatic.tools.nm_tool import NMTool, selection_code
+from pyneuromatic.tools.nm_tool import DATA_STEM, NMTool, selection_code
 from pyneuromatic.tools.nm_tool_config import NMToolConfig
 from pyneuromatic.core.nm_command_history import add_nm_command, records_command
 from pyneuromatic.core.nm_folder import NMFolder
@@ -488,11 +488,17 @@ class NMToolMain(NMTool):
         epoch, an epoch per run."""
         epochs = list(dict.fromkeys(t["epoch"].name for t in targets
                                     if t.get("epoch") is not None))
-        code = selection_code(run_keys or {}, series, folder, epochs) or "Sel"
-        stem = series.name if series is not None else "Data"
-        suggested = re.sub(r"_{2,}", "_", "%s%s_%s_" % (op.out_prefix, stem, code))
+        code = selection_code(run_keys or {}, series, folder, epochs)
+        if series is None:
+            # Arrays without a Data Set: no code (Avg_Data_, as Stats_Data_0,
+            # #628); the key still says "selection" (an Average's, Main2)
+            stem, selection = DATA_STEM, code or "arrays"
+        else:
+            stem = series.name
+            code = selection = code or "Sel"
+        suggested = re.sub(r"_{2,}", "_", "%s%s_%s_" % (op.out_prefix, stem, code or ""))
         chosen = prefix or suggested
-        key = "%s %s; from %s, selection %s" % (MAIN_NOTE, params, stem, code)
+        key = "%s %s; from %s, selection %s" % (MAIN_NOTE, params, stem, selection)
         channels = []
         for target in targets:
             data = self._target_data(target)[0]
@@ -690,7 +696,7 @@ class NMToolMain(NMTool):
         key = plan.get("key")
         if key is None:  # an output per array: its source series
             key = "%s %s; from %s" % (MAIN_NOTE, _key_params(self._op),
-                                      self._run_prefix or "Data")
+                                      self._run_prefix or DATA_STEM)
         params = self._op._op_params_str() or ""
         extras = ", ".join(re.findall(r"compute_\w+=True", params))  # its Stdv_...
         return "%s; %s%s" % (key, self._run_scope(self._run_count),

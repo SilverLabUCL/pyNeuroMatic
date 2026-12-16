@@ -63,6 +63,22 @@ def set_code(name: str) -> str:
     return name[:8]
 
 
+# The stem of a Data run's names, where a data series' name goes (#628):
+# Stats_Data_0 (arrays), Stats_Data_S0_0 (Data Set0), as Main's Avg_Data_
+DATA_STEM = "Data"
+
+
+def data_set_code(name: str) -> str:
+    """A Data Set's code in a Data run's names: :func:`set_code` (``Set0``
+    -> ``S0``), with ``Set`` in front of one that could be read as a channel
+    letter (a set named ``A`` or ``A_x``: ``SetA``...), so Stats_Data_SetA_0
+    isn't data series Data's channel A, Stats_Data_A_0 (#628)."""
+    code = set_code(name)
+    if re.match(r"[A-Za-z](_|$)", code):
+        return "Set" + code
+    return code
+
+
 def subfolder_name(parts: list[str]) -> str:
     """A tool's subfolder name from its *parts*, joined by "_", e.g.
     ``Stats_Record_A_All``; a part's own "_" not doubled (data series SPK_:
@@ -77,15 +93,15 @@ def selection_code(keys: dict, dataseries, folder, epochs: list | None = None) -
     ``"group_operator"`` when both are chosen): ``All``, ``S1`` (Set1),
     ``G0`` (Group 0, or ``"group0"``), ``S1andG0`` / ``S1orG0``, or an
     epoch's name (e.g. ``E3``; or the one of *epochs*, the epochs run, for
-    "selected"). Data arrays: the Data Set's code (``"data"``), e.g. ``S2``.
-    None when there is nothing to add.
+    "selected"). Data arrays: the Data Set's code (``"data"``), e.g. ``S2``
+    (:func:`data_set_code`). None when there is nothing to add.
     """
     keys = keys or {}
     if dataseries is None and "epoch" not in keys:
         data_set = keys.get("data")
         sets = getattr(getattr(folder, "data", None), "sets", None)
         if data_set and sets is not None and data_set in sets:
-            return set_code(data_set)
+            return data_set_code(data_set)
         return None
     value = keys.get("epoch")
     group = keys.get("group")
@@ -413,6 +429,11 @@ class NMTool:
             obj = target.get(tier)
             if isinstance(obj, NMObject) and obj.name not in self._run_meta[meta_key]:
                 self._run_meta[meta_key].append(obj.name)
+        # Arrays, not a data series's (no series nor channel): a Data run
+        # (its names' "Data", #628)
+        if (target.get("data") is not None and target.get("dataseries") is None
+                and target.get("channel") is None):
+            self._run_meta["data_run"] = True
 
     def run_init(self) -> bool:
         """Called once before run loop. Override in subclass."""
@@ -436,7 +457,9 @@ class NMTool:
 
         Assembles the name from ``self.dataseries``, ``self.channel`` and a
         short code for the epochs or data analysed (see :meth:`_selection_code`),
-        e.g. ``Stats_Record_A_S1_0`` or ``Stats_S2_0`` for a Data Set.
+        e.g. ``Stats_Record_A_S1_0``; a Data run's (arrays, not a data
+        series) with "Data" in its place (#628): ``Stats_Data_0``, or
+        ``Stats_Data_S2_0`` for Data Set2.
 
         Args:
             prefix: Tool-specific prefix, e.g. ``"Spike"`` or ``"Stats"``.
@@ -446,6 +469,8 @@ class NMTool:
         parts = [prefix]
         if self.dataseries is not None:
             parts.append(self.dataseries.name)
+        elif self._run_meta.get("data_run"):  # arrays, not a data series (#628)
+            parts.append(DATA_STEM)
         if self.channel is not None:
             parts.append(self.channel.name)
         code = self._selection_code()
