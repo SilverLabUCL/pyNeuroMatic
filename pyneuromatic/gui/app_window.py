@@ -1992,6 +1992,9 @@ class NMAppWindow(QtWidgets.QMainWindow):
         self.plot_widget.show_home_trace(tool_name == HOME)
         idx = self.tool_rail.index_for_name(tool_name)
         self.tool_workspace.setCurrentIndex(idx)
+        tab = self.tool_tabs.get(tool_name)
+        if tab is not None:
+            tab.tool_shown()  # e.g. Spike1's first threshold, from the trace (#623)
         action = getattr(self, "tool_view_actions", {}).get(tool_name)
         if action is not None:
             action.setChecked(True)  # View › the tool, as the rail

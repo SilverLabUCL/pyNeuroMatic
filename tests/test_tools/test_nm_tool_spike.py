@@ -2144,3 +2144,74 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
         self.assertEqual(int(isi.nparray.sum()), 2)  # one ISI (40) an epoch
         with self.assertRaises(ValueError):
             self.tool.pst(binwidth=0.0, toolfolder=self.toolfolder)
+
+
+class TestNMToolSpikeSuggestYlevel(unittest.TestCase):
+    """suggest_ylevel(): a threshold from a trace, not 0 (#623)."""
+
+    def setUp(self):
+        self.tool = NMToolSpike()
+        self.rng = np.random.default_rng(0)
+
+    def _data(self, y, **kwargs):
+        return NMData(NM, name="recA0", nparray=np.asarray(y, dtype=float), **kwargs)
+
+    def _spikes(self, baseline, sd, peak, width=20):
+        y = baseline + self.rng.normal(0, sd, 10000)
+        for i in range(0, 10000, 1000):
+            y[i:i + width] = peak
+        return y
+
+    def test_intracellular_halfway(self):
+        # Baseline -65 mV, spikes to +30: halfway, -17.5
+        y = self._spikes(-65.0, 0.5, 30.0)
+        self.assertEqual(self.tool.suggest_ylevel(self._data(y)), -17.5)
+
+    def test_extracellular_halfway_above_the_noise(self):
+        # Baseline 0, noise SD 10 µV, spikes to 200: about 100
+        y = self._spikes(0.0, 10.0, 200.0, width=5)
+        level = self.tool.suggest_ylevel(self._data(y))
+        self.assertAlmostEqual(level, 100.0, delta=2.0)
+
+    def test_no_spikes_five_times_the_noise(self):
+        y = self.rng.normal(0, 10.0, 10000)
+        level = self.tool.suggest_ylevel(self._data(y))
+        self.assertAlmostEqual(level, 50.0, delta=2.0)  # 5 x SD 10
+        self.assertLess(int((y > level).sum()), 3)  # almost no crossings
+
+    def test_falling_toward_the_trough(self):
+        y = self._spikes(-65.0, 0.5, -160.0)
+        self.assertEqual(self.tool.suggest_ylevel(self._data(y), "level-"), -112.5)
+        self.tool.func_name = "level-"  # the tool's, by default
+        self.assertEqual(self.tool.suggest_ylevel(self._data(y)), -112.5)
+        # Either: the side reaching further
+        self.assertEqual(self.tool.suggest_ylevel(self._data(y), "level"), -112.5)
+        self.assertEqual(
+            self.tool.suggest_ylevel(self._data(self._spikes(-65.0, 0.5, 30.0)), "level"),
+            -17.5)
+
+    def test_flat_or_empty_none(self):
+        self.assertIsNone(self.tool.suggest_ylevel(self._data(np.zeros(100))))
+        self.assertIsNone(self.tool.suggest_ylevel(self._data(np.full(5, np.nan))))
+        self.assertIsNone(self.tool.suggest_ylevel(self._data([])))
+        self.assertIsNone(self.tool.suggest_ylevel(NMData(NM, name="empty")))
+        with self.assertRaises(ValueError):
+            self.tool.suggest_ylevel(self._data(np.zeros(3)), "up")
+
+    def test_within_the_x_range(self):
+        # Spikes to 30 only after x 50; before, a pulse to 10
+        y = np.full(100, -65.0)
+        y[20:23], y[70:73] = 10.0, 30.0
+        data = self._data(y, xscale={"start": 0.0, "delta": 1.0})
+        self.assertEqual(self.tool.suggest_ylevel(data), -17.5)
+        self.assertEqual(self.tool.suggest_ylevel(data, xend=50.0), -27.5)
+        self.tool.xend = 50.0  # the tool's, by default
+        self.assertEqual(self.tool.suggest_ylevel(data), -27.5)
+
+    def test_nothing_set_and_given(self):
+        self.assertFalse(self.tool.ylevel_given)
+        self.tool.suggest_ylevel(self._data(self._spikes(-65.0, 0.5, 30.0)))
+        self.assertEqual(self.tool.ylevel, 0.0)
+        self.assertFalse(self.tool.ylevel_given)
+        self.tool.ylevel = 0.0  # set, even to the default
+        self.assertTrue(self.tool.ylevel_given)
