@@ -127,9 +127,9 @@ def test_inequality_joins_or_takes_a_run_number():
         "IQ_RecordA%d" % e for e in range(6)]  # each in its source's epoch
     nm.main.op = NMMainOpInequality(op="<", a=3.5)  # another condition
     nm.main.run_selection(series, channel="A", epochs="Set0")
-    assert nm.main.outputs == ["IQ_Record_R1_A0", "IQ_Record_R1_A1", "IQ_Record_R1_A2"]
+    assert nm.main.outputs == ["IQ1_RecordA0", "IQ1_RecordA1", "IQ1_RecordA2"]
     nm.main.run_selection(series, channel="A", epochs="Set0")  # names taken: the next
-    assert nm.main.outputs[0] == "IQ_Record_R2_A0"
+    assert nm.main.outputs[0] == "IQ2_RecordA0"
     nm.main.overwrite = True  # replaced
     nm.main.op = NMMainOpInequality(op="<", a=0.5)
     nm.main.run_selection(series, channel="A", epochs="Set0")
@@ -144,7 +144,7 @@ def test_histogram_alike():
     assert nm.main.outputs == ["H_RecordA3", "H_RecordA4", "H_RecordA5"]
     nm.main.op = NMMainOpHistogram(bins=3)
     nm.main.run_selection(series, channel="A", epochs="Set1")
-    assert nm.main.outputs[0] == "H_Record_R1_A3"
+    assert nm.main.outputs[0] == "H1_RecordA3"
     nm.main.op = NMMainOpHistogram(combine="all", bins=2)  # of them all: as Average
     nm.main.run_selection(series, channel="A", epochs="Set1")
     assert nm.main.outputs == ["H_Record_S1_A0"]
