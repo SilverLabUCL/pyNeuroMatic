@@ -115,10 +115,10 @@ class NMToolMain(NMTool):
       selection>_`` + channel + epoch, an epoch per run, e.g.
       ``Avg_Record_S1_A0`` (Set1's average of Record, channel A). Overwrite
       replaces the selection's last epoch; off, the next is added.
-    - Functions with an output per array (Inequality, Histogram of each):
+    - Functions with an output per array (Copy, Inequality, Histogram of each):
       the function's prefix before the array's name, keeping its epoch,
       e.g. ``IQ_RecordA3``. A later run whose names exist: replaced
-      (Overwrite), or under the next run number (``IQ_Record_R1_A3``); a run
+      (Overwrite), or under the next run number (``IQ1_RecordA3``); a run
       of the same settings on other epochs joins the data series.
 
     The prefix is suggested (:meth:`output_plan`); a run can be given its
@@ -448,7 +448,7 @@ class NMToolMain(NMTool):
         one combining arrays (Average, Sum, SumSqr, Min, Max, Concatenate)
         needs 2 or more per channel (#630; of one, a copy), e.g. "Average
         needs 2 or more arrays; the selection has 1 (RecordA1): choose a Data
-        Set or an Epoch Set". *run_keys* (the run's Data Set, Epoch Set or
+        Set or an Epoch Set, or use Copy for a copy". *run_keys* (the run's Data Set, Epoch Set or
         Group, as :meth:`run_selection` makes them) tailor the advice, e.g.
         "add arrays to Set1, or choose another Data Set". None if it can (or
         there are none)."""
@@ -495,7 +495,7 @@ class NMToolMain(NMTool):
                        if t.get("dataseries") is not None), None)
         if series is not None and epoch in series.epochs.sets:
             return "add epochs to %s, or choose another Epoch Set" % epoch
-        return "choose a Data Set or an Epoch Set"
+        return "choose a Data Set or an Epoch Set, or use Copy for a copy"  # (#631)
 
     @staticmethod
     def combines(op: NMMainOp) -> bool:
@@ -598,7 +598,7 @@ class NMToolMain(NMTool):
     def _per_array_plan(self, op, folder, targets, prefix, params) -> dict:
         """Inequality...: the function's prefix before each array's name,
         keeping its epoch (IQ_RecordA3); the next run number when its names
-        are taken (IQ_Record_R1_A3), unless Overwrite."""
+        are taken (IQ1_RecordA3, as Spike's SPK1_), unless Overwrite."""
         sources = []  # (data, (series prefix, channel, epoch) or None)
         for target in targets:
             data = self._target_data(target)[0]
@@ -613,12 +613,11 @@ class NMToolMain(NMTool):
         for stem in stems:  # the next free run number (#616)
             keys[stem] = "%s %s; from %s" % (MAIN_NOTE, params, stem)
             ours = [(p[1], p[2]) for _d, p in sources if p is not None and p[0] == stem]
-            base, number = op.out_prefix + stem, 0
-            while self._per_array_clash(
-                    folder, base if number == 0 else "%s_R%d_" % (base, number),
-                    keys[stem], ours, refuse=False):
+            number = 0
+            while self._per_array_clash(folder, numbered_prefix(op.out_prefix, number) + stem,
+                                        keys[stem], ours, refuse=False):
                 number += 1
-            chosen[stem] = base if number == 0 else "%s_R%d_" % (base, number)
+            chosen[stem] = numbered_prefix(op.out_prefix, number) + stem
         suggested = next(iter(chosen.values()), None)
         if prefix is not None:
             stem = stems[0]
@@ -762,6 +761,16 @@ class NMToolMain(NMTool):
         extras = ", ".join(re.findall(r"compute_\w+=True", params))  # its Stdv_...
         return "%s; %s%s" % (key, self._run_scope(self._run_count),
                              "; " + extras if extras else "")
+
+
+def numbered_prefix(prefix: str, number: int) -> str:
+    """An output prefix with run *number* (not 0), before its "_": e.g.
+    IQ_, 1: IQ1_ (IQ1_RecordA3), as Spike's waveforms' SPK1_."""
+    if number == 0:
+        return prefix
+    if prefix.endswith("_"):
+        return "%s%d_" % (prefix[:-1], number)
+    return "%s%d" % (prefix, number)
 
 
 def op_title(op: NMMainOp) -> str:

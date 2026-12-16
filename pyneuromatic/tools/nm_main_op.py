@@ -4054,6 +4054,89 @@ class NMMainOpInequality(NMMainOp):
 
 
 # =========================================================================
+# NMMainOpCopy
+# =========================================================================
+
+
+class NMMainOpCopy(NMMainOp):
+    """Copy each data array (#631): e.g. to keep the selected arrays before
+    an operation (Baseline, Smooth...) changes them.
+
+    Each copy is a new array ``C_{data.name}``, its own values with the same
+    x and y scales (and x array); by nm.main, data series of the folder
+    (``C_RecordA0``, ``C_RecordA1``...), viewed in Main2. Run alone, in the
+    source folder. Original data is unchanged. Unlike Average..., it runs on
+    one array (#630).
+    """
+
+    name = "copy"
+    CHANGES_DATA = False  # makes new arrays
+    WRITES_OUTPUTS = True  # data series of the folder, viewed in Main2
+
+    def __init__(self) -> None:
+        self._out_prefix: str = "C_"
+        self._pending: list = []  # (name, source)
+        self.output_names: list[str] = []
+
+    @property
+    def out_prefix(self) -> str:
+        """Prefix for output array names (default ``"C_"``)."""
+        return self._out_prefix
+
+    @out_prefix.setter
+    def out_prefix(self, value: str) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "out_prefix", "string"))
+        self._out_prefix = value
+
+    @property
+    def results(self) -> dict:
+        """Each copy's name: its source's (after :meth:`run_all`)."""
+        return {name: data.name for name, data in self._pending}
+
+    def run_init(self) -> None:
+        self._pending = []
+        self.output_names = []
+
+    def run(self, data: NMData, channel_name: str | None = None) -> None:
+        if not isinstance(data.nparray, np.ndarray):
+            return
+        out_name = (self.output_name(None, data) if self.output_name is not None
+                    else self._out_prefix + data.name)
+        self._pending.append((out_name, data))  # written by run_finish
+
+    def run_finish(self, folder: NMFolder | None = None,
+                   prefix: str | None = None) -> None:
+        """The copies, written into *folder* (nm.main: the data's folder;
+        alone: the data's folder too), each noted with its source."""
+        folder = folder if folder is not None else getattr(self, "_folder", None)
+        self.output_names = []
+        if folder is None:
+            return
+        for name, data in self._pending:
+            if self.output_name is None:  # nm.main names them (#616)
+                name = self._make_out_name(folder, name)
+            existing = folder.data.get(name)
+            if existing is not None:
+                existing.set_xarray_from(None)  # its old one may not fit
+            out = self._write_out_array(folder, name, np.array(data.nparray, copy=True),
+                                        xscale=data.xscale.to_dict(),
+                                        yscale=data.yscale.to_dict())
+            if out is None:
+                continue
+            source = data.xarray_source
+            if source is not None:  # the same x array (brought, if elsewhere)
+                out.set_xarray_from(folder.data.bring_xarray(source))
+            elif data.xarray is not None:  # x values set directly: a copy
+                out.xarray = np.array(data.xarray, copy=True)
+            self._add_op_note(out, "source=%s" % data.name)
+            self.output_names.append(name)
+
+    def _op_params_str(self) -> str:
+        return ""
+
+
+# =========================================================================
 # NMMainOpHistogram
 # =========================================================================
 
@@ -4498,6 +4581,7 @@ _OP_REGISTRY: dict[str, type[NMMainOp]] = {
     "integrate": NMMainOpIntegrate,
     "smooth": NMMainOpSmooth,
     # --- statistics / comparison ---
+    "copy": NMMainOpCopy,
     "histogram": NMMainOpHistogram,
     "inequality": NMMainOpInequality,
     "max": NMMainOpMax,

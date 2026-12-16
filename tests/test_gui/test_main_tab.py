@@ -233,7 +233,7 @@ def test_one_list_with_plot_and_its_form(app):
     combo = tab.function_combo
     items = [combo.itemText(i) or "---" for i in range(combo.count())]
     assert items == ["Choose…", "---", "Plot", "Table", "---", "Average", "Sum",
-                     "SumSqr", "Min", "Max", "---", "Concatenate", "Inequality", "Histogram", "---", "Insert Points",
+                     "SumSqr", "Min", "Max", "---", "Copy", "Concatenate", "Inequality", "Histogram", "---", "Insert Points",
                      "Delete Points", "Delete NaNs", "Crop", "Redimension",
                      "Reverse", "Rotate", "---", "Rescale X", "Set X Start", "Resample",
                      "Interpolate", "Align", "---", "Arithmetic", "Arithmetic by Array", "Replace Values",
@@ -1253,6 +1253,30 @@ def test_crop_refused(app):
     assert np.allclose(_a1(app), np.arange(4.0) + 10)
 
 
+def test_copy_keeps_the_arrays_before_an_operation(app):
+    """Copy (#631): C_RecordA1, C_RecordA2, a data series of the folder,
+    suggested as Inequality's are; on one array too; Baseline of the
+    copies leaves the recordings."""
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set="Set1")
+    tab.function_combo.setCurrentText("Copy")
+    assert tab.form().values() == {}
+    assert tab.output_prefix_edit.placeholderText() == "C_Record"
+    assert tab.output_note.text() == "Saves C_RecordA1, C_RecordA2"
+    assert tab.run_button.isEnabled()
+    _run(app, "Copy")
+    folder = app.folder
+    assert tab._tool.outputs == ["C_RecordA1", "C_RecordA2"]
+    copies = folder.dataseries["C_Record"]
+    assert np.array_equal(copies.get_data("A", "E1").nparray, app.series.get_data("A", "E1").nparray)
+    assert copies.get_data("A", "E1").xscale.delta == 0.5
+    tab.mode_tabs.setCurrentWidget(tab.main1_page)
+    _select(app, channel=app.series.channels["A"], epoch_set=None,
+            epoch=app.series.epochs["E0"])  # one array: allowed (#630)
+    tab.function_combo.setCurrentText("Copy")
+    assert tab.run_button.isEnabled()
+
+
 # --- Output prefix: suggested, or typed (#616) -----------------------------------
 
 def test_output_prefix_suggested_and_what_it_saves(app):
@@ -1494,7 +1518,7 @@ def test_one_array_greys_run(app):
     _select(app, channel=app.series.channels["A"], epoch_set=None)  # the current epoch
     tab.function_combo.setCurrentText("Average")
     reason = ("Average needs 2 or more arrays; the selection has 1 (RecordA0): "
-              "choose a Data Set or an Epoch Set")
+              "choose a Data Set or an Epoch Set, or use Copy for a copy")
     assert not tab.run_button.isEnabled()
     assert tab.run_button.toolTip() == reason
     assert tab.output_note.text() == "⚠ " + reason

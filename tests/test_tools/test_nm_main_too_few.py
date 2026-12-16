@@ -36,7 +36,7 @@ def _commands(nm):
     return [e["command"] for e in nm.command_history.buffer]
 
 
-CHOOSE = "choose a Data Set or an Epoch Set"
+CHOOSE = "choose a Data Set or an Epoch Set, or use Copy for a copy"
 
 
 @pytest.mark.parametrize("cls", COMBINING)
@@ -88,8 +88,7 @@ def test_each_channel_checked():
                 "epoch": series.epochs[e], "data": series.get_data(c, e)}
                for c, e in (("A", "E0"), ("A", "E1"), ("B", "E0"))]
     assert nm.main.too_few(targets) == (
-        "Average needs 2 or more arrays; channel B has 1 (RecordB0): choose a Data "
-        "Set or an Epoch Set")
+        "Average needs 2 or more arrays; channel B has 1 (RecordB0): " + CHOOSE)
     assert nm.main.too_few(targets[:2]) is None
     assert nm.main.too_few([]) is None  # nothing to say
 

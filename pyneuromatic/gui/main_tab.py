@@ -41,7 +41,7 @@ from pyneuromatic.tools.nm_main_op import (
 from pyneuromatic.tools.nm_main_op import (
     NMMainOpAlign, NMMainOpInterpolate, NMMainOpResample, NMMainOpRescaleX,
     NMMainOpSetXStart, NMMainOpArithmeticByArray, NMMainOpHistogram,
-    NMMainOpInequality,
+    NMMainOpCopy, NMMainOpInequality,
     NMMainOpArithmetic, NMMainOpAverage, NMMainOpBaseline, NMMainOpConcatenate,
     NMMainOpCrop, NMMainOpDeleteNaNs, NMMainOpDeletePoints, NMMainOpDFOF, NMMainOpDifferentiate,
     NMMainOpFilter, NMMainOpInsertPoints, NMMainOpIntegrate, NMMainOpMax, NMMainOpMin,
@@ -432,6 +432,9 @@ FUNCTIONS = {
     "SumSqr": (POINTWISE.format("sum of squares"), NMMainOpSumSqr),
     "Min": (POINTWISE.format("minimum"), NMMainOpMin),
     "Max": (POINTWISE.format("maximum"), NMMainOpMax),
+    # A copy of each selected array, a data series of the folder (#631)
+    "Copy": ("Copy the selected arrays, a new array for each (e.g. to keep "
+             "them before an operation changes them)", NMMainOpCopy),
     "Concatenate": ("Compute one long array of the selected arrays joined end to end",
                     NMMainOpConcatenate),
     # One output per selected array (or, Histogram, of them all), data series
@@ -976,7 +979,7 @@ class MainToolTab(SelectionRunTab):
         "ask_before_changing": "Ask before executing permanent operations on selected data (Baseline, Smooth...) ",
         "overwrite": "Functions replace their last outputs of the same name, e.g. "
                      "Set1's average (on), or add new ones: the next epoch, e.g. "
-                     "Avg_Record_S1_A1, or run number, e.g. IQ_Record_R1_A3 (off)",
+                     "Avg_Record_S1_A1, or run number, e.g. IQ1_RecordA3 (off)",
     }
     RANGE_COLOR = "#2563eb"  # as Stats' and Spike's
 
