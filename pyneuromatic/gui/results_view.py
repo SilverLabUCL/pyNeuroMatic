@@ -581,7 +581,7 @@ class Stats2Panel(ResultsPanel):
         for row, label in enumerate(StatsTables._row_labels(toolfolder, window)):
             if not label:  # e.g. an epoch not analysed (one point per epoch)
                 continue
-            steps = epoch_result_lines(toolfolder, window, row, StatsTables.decimals, xunits,
+            steps = epoch_result_lines(toolfolder, window, row, self.tables.decimals, xunits,
                                        x_limits, known)
             # The baseline's X range is in the header; Δ a step of its own
             steps = [re.sub(r"  \(x [^)]*\)$", "", step).replace("   \u0394 = ", "; \u0394 = ")
@@ -589,8 +589,7 @@ class Stats2Panel(ResultsPanel):
             lines.append(f"{label}: " + "; ".join(steps))
         return "\n".join(lines)
 
-    @staticmethod
-    def array_details(toolfolder: NMToolFolder, window: str, name: str,
+    def array_details(self, toolfolder: NMToolFolder, window: str, name: str,
                       xunits: str = "") -> str:
         """Text describing ST_ array *name*: units, notes, summary, NaN rows.
         A histogram (H_<array>): its units and notes (source, bins, output)."""
@@ -614,7 +613,7 @@ class Stats2Panel(ResultsPanel):
         summary = NMToolStats2.stats(toolfolder, select=name).get(name, {})
         for key, label in StatsTables.SUMMARY_ROWS:
             value = summary.get(key, math.nan)
-            lines.append(f"{label:<6}{StatsTables._value_text(value)}")
+            lines.append(f"{label:<6}{self.tables._value_text(value)}")
         if name.startswith("IQ_"):  # its NaNs: in the counts above (#499)
             return "\n".join(lines)
         rows = StatsTables._row_labels(toolfolder, window)

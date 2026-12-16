@@ -98,23 +98,22 @@ class SpikeTables(ResultsTables):
             rows.append(str(name))
         return rows
 
-    @classmethod
-    def _waveform_times(cls, toolfolder: NMToolFolder) -> list[str]:
+    def _waveform_times(self, toolfolder: NMToolFolder) -> list[str]:
         """The waveforms' rows, named by their points' times if they all
         share them (e.g. "-1.000"), else [] (numbered)."""
         names = waveform_arrays(toolfolder)
         if not names:
             return []
-        first = cls._waveform(toolfolder, names[0])
+        first = self._waveform(toolfolder, names[0])
         if first.xarray is not None or first.nparray is None:
             return []
         n, start, delta = len(first.nparray), first.xscale.start, first.xscale.delta
         for name in names[1:]:
-            data = cls._waveform(toolfolder, name)
+            data = self._waveform(toolfolder, name)
             if (data.xarray is not None or data.nparray is None or len(data.nparray) != n
                     or data.xscale.start != start or data.xscale.delta != delta):
                 return []
-        return [cls._value_text(start + i * delta) for i in range(n)]
+        return [self._value_text(start + i * delta) for i in range(n)]
 
     @staticmethod
     def _waveform(toolfolder: NMToolFolder, name: str):
@@ -501,7 +500,8 @@ class Spike2Panel(ResultsPanel):
         lines.append("")
         summary = self.tables._summary(toolfolder, name)
         for key, row_label in SpikeTables.SUMMARY_ROWS:
-            lines.append(f"{row_label:<6}{SpikeTables._value_text(summary.get(key, np.nan))}")
+            lines.append(f"{row_label:<6}"
+                         f"{self.tables._value_text(summary.get(key, np.nan))}")
         return "\n".join(lines)
 
 

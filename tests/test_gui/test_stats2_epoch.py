@@ -106,7 +106,8 @@ def test_summary_is_still_there_and_decimals_apply(qtbot):
     assert stats2.results_combo.currentData() == "summary"  # as before, by default
     assert stats2.details.toPlainText().startswith("ST_w0_max_y")
     app.stats.set_config_option("decimals", 1)
-    assert StatsTables.decimals == 1
+    assert stats2.tables.decimals == 1  # its own, not the class's (#626)
+    assert StatsTables.DEFAULT_DECIMALS == 3
     toolfolder = stats2.toolfolder()
     assert epoch_result_lines(toolfolder, "w0", 1, decimals=0)[1] == "max = -54 mV at 80 ms   Δ = 16 mV"
     stats2.results_combo.setCurrentIndex(stats2.results_combo.findData("summary"))
