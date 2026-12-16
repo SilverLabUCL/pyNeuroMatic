@@ -64,8 +64,14 @@ class SelectionRunTab(ToolTabWidget):
         if self._running:
             return
         editing = self._editing()
-        self.run_button.setEnabled(not editing)
-        self.run_button.setToolTip(self.RUN_LOCKED_TIP if editing else self.RUN_TIP)
+        refused = None if editing else self._run_refused()
+        self.run_button.setEnabled(not editing and refused is None)
+        self.run_button.setToolTip(self.RUN_LOCKED_TIP if editing else refused or self.RUN_TIP)
+
+    def _run_refused(self) -> str | None:
+        """Why Run can't run on the selection (greyed, its tip says why),
+        e.g. Main's Average of one array (#630); None if it can."""
+        return None
 
     def _show_run_button(self, running: bool) -> None:
         super()._show_run_button(running)
@@ -75,6 +81,10 @@ class SelectionRunTab(ToolTabWidget):
     def _on_run_clicked(self) -> None:
         if not self._running and self._editing():
             self.set_status(self.RUN_LOCKED_TIP)
+            return
+        refused = None if self._running else self._run_refused()
+        if refused is not None:
+            self.set_status(refused)
             return
         super()._on_run_clicked()
 

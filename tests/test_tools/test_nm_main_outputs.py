@@ -84,7 +84,9 @@ def test_a_channel_and_epochs_by_their_numbers():
 def test_selected_epochs_and_a_data_set():
     nm, folder, series = _demo()
     assert _average(nm, series, ["E1", "E2"]) == ["Avg_Record_Sel_A0"]  # several: Sel
-    assert _average(nm, series, "E4") == ["Avg_Record_E4_A0"]  # one: its name
+    with pytest.raises(ValueError, match="Average needs 2 or more arrays"):
+        _average(nm, series, "E4")  # one: refused (#630)
+    assert "Avg_Record_E4_" not in folder.dataseries
     folder.data.sets.add("Set2", ["RecordA0", "RecordA1"])
     nm.main.op = NMMainOpAverage()
     nm.main.run_selection(folder, data="Set2")

@@ -557,6 +557,7 @@ class NMTool:
         targets = [t for t in targets if self._target_name(t) not in omit]
         if not targets:
             raise RuntimeError("nothing to analyze")
+        self._refuse(targets, run_keys)  # before anything is done: no command recorded
         self._omitted = []
         try:
             return self.run_all(targets, run_keys=run_keys)
@@ -571,6 +572,11 @@ class NMTool:
                 text["epochs"] = nmu.names_repr(epochs)
             call = nmu.kwargs_repr(self.run_selection, values, text=text or None)
             nmch.add_nm_command("%s.run_selection(%s%s)" % (self._name, nm_ref(source), call))
+
+    def _refuse(self, targets: list[dict], run_keys: dict | None = None) -> None:
+        """Raise ValueError if the tool can't run on *targets* at all, before
+        :meth:`run_selection` starts (so no command is recorded), e.g.
+        Main's Average of one array (#630). Nothing to refuse by default."""
 
     @staticmethod
     def _target_name(target: dict) -> str | None:
