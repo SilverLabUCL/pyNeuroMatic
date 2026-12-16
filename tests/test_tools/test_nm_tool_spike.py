@@ -11,7 +11,8 @@ import unittest
 
 import numpy as np
 
-from pyneuromatic.tools.nm_tool_spike import NMToolSpike, NMToolSpikeConfig
+from pyneuromatic.tools.nm_tool_spike import (
+    NMToolSpike, NMToolSpikeConfig, waveform_data, waveform_prefix)
 from pyneuromatic.core.nm_channel import NMChannel
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_dataseries import NMDataSeries
@@ -695,11 +696,18 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
         result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
         self.assertIsInstance(result, list)
 
-    def test_arrays_written_to_subfolder(self):
+    def test_arrays_written_to_the_folder(self):
+        # In the folder (#617), none in the subfolder, whose note names them
         result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
         self.assertGreater(len(result), 0)
         f = self.folder.toolfolders.get("Spike_0")
-        self.assertIn(result[0].name, f.data)
+        self.assertIn(result[0].name, self.folder.data)
+        self.assertEqual([n for n in f.data.keys() if n.startswith("SPK")], [])
+        self.assertEqual(list(f.dataseries.keys()), [])
+        self.assertEqual(f.notes[-1]["note"], "Waveforms: SPK_")
+        self.assertEqual(waveform_prefix(f), "SPK_")
+        self.assertEqual(waveform_data(f), result)
+        self.assertIn("subfolder=Spike_0)", result[0].notes[-1]["note"])
 
     def test_array_name_format(self):
         # Names follow {prefix}{channel}{epoch} pattern: SPK_A0, SPK_A1, ...
@@ -1015,20 +1023,22 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
 
     # --- build_dataseries ---
 
-    def test_written_to_the_runs_subfolder_keeping_sp_arrays(self):
-        # Whatever Overwrite is: no new subfolder, the SP_ arrays kept
+    def test_the_runs_subfolder_keeping_sp_arrays(self):
+        # Whatever Overwrite is: no new subfolder, the SP_ arrays kept, its
+        # waveforms replaced (its own prefix)
         for overwrite in (False, True):
             self.tool.overwrite = overwrite
             result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
             self.assertEqual(list(self.folder.toolfolders.keys()), ["Spike_0"])
             f = self.folder.toolfolders.get("Spike_0")
             self.assertIn("SP_count", f.data)
-            self.assertIn(result[0].name, f.data)
+            self.assertEqual(result[0].name, "SPK_A0")
+            self.assertEqual(waveform_prefix(f), "SPK_")
 
     def test_extract_again_replaces_waveforms(self):
         first = self.tool.extract_spike_waveforms(self._PRE, self._POST)
         second = self.tool.extract_spike_waveforms(self._PRE / 2, self._POST)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder
         names = [n for n in f.data.keys() if n.startswith("SPK_")]
         self.assertEqual(len(names), len(second))
         self.assertEqual(len(first), len(second))
@@ -1038,25 +1048,25 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
     def test_build_dataseries_called_automatically(self):
         result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
         self.assertGreater(len(result), 0)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder
         # dataseries should be populated after extract_spike_waveforms
         self.assertGreater(len(list(f.dataseries.keys())), 0)
 
     def test_build_dataseries_prefix_is_SPK(self):
         self.tool.extract_spike_waveforms(self._PRE, self._POST)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder
         self.assertIn("SPK_", f.dataseries)
 
     def test_build_dataseries_has_channel_A(self):
         self.tool.extract_spike_waveforms(self._PRE, self._POST)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder
         ds = f.dataseries.get("SPK_")
         self.assertIsNotNone(ds)
         self.assertIn("A", ds.channels)
 
     def test_build_dataseries_epoch_count_matches_snippets(self):
         result = self.tool.extract_spike_waveforms(self._PRE, self._POST)
-        f = self.folder.toolfolders.get("Spike_0")
+        f = self.folder
         ds = f.dataseries.get("SPK_")
         self.assertEqual(len(list(ds.epochs.keys())), len(result))
 
@@ -1501,8 +1511,10 @@ class TestNMToolSpikeExtractWaveformsFromToolfolder(unittest.TestCase):
 
     def test_snippets_written_into_toolfolder(self):
         self.tool.extract_spike_waveforms(pre=0.002, post=0.002, toolfolder=self.tf1)
-        spk_names = [n for n in self.tf1.data if n.startswith("SPK_")]
+        self.assertEqual([n for n in self.tf1.data if n.startswith("SPK")], [])
+        spk_names = [n for n in self.folder.data if n.startswith("SPK_")]
         self.assertGreater(len(spk_names), 0)
+        self.assertEqual(waveform_prefix(self.tf1), "SPK_")
 
     def test_raises_if_toolfolder_has_no_sp_arrays(self):
         from pyneuromatic.tools.nm_tool_folder import NMToolFolder
@@ -2012,14 +2024,19 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
         import pyneuromatic.core.nm_command_history as nmch
         return nmch.get_command_history().buffer[-1]["command"]
 
+    def _waveforms(self, toolfolder):
+        """*toolfolder*'s waveforms' data series, in its folder (#617)."""
+        return self.folder.dataseries.get(waveform_prefix(toolfolder))
+
     def test_waveforms_from_the_subfolders_folder_and_channel(self):
         result = self.tool.extract_spike_waveforms(3, 5, toolfolder=self.toolfolder)
         self.assertEqual([d.name for d in result], ["SPK_B0", "SPK_B1", "SPK_B2", "SPK_B3"])
-        self.assertIn("SPK_", self.toolfolder.dataseries)
+        self.assertIn("SPK_", self.folder.dataseries)  # in its folder (#617)
+        self.assertNotIn("SPK_", self.toolfolder.dataseries)
         self.assertIn("SP_RX", self.toolfolder.data)  # kept
         self.assertEqual(
             self._command(),
-            "nm.spike.extract_spike_waveforms(3, 5, "
+            "nm.spike.extract_spike_waveforms(3, 5, prefix='SPK_', "
             "toolfolder=nm.folders['D'].toolfolders['%s'])" % self.toolfolder.name)
 
     def test_waveforms_of_a_range_of_spikes(self):
@@ -2039,7 +2056,7 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
         self.assertEqual(len(later), 3)
         self.assertEqual(self._command(),
                          "nm.spike.extract_spike_waveforms(3, 5, align='source', "
-                         "spikes=(1, None), toolfolder=nm.folders['D'].toolfolders['%s'])"
+                         "spikes=(1, None), prefix='SPK_', toolfolder=nm.folders['D'].toolfolders['%s'])"
                          % tf.name)
         # Numbered within Spike times: those after 40, E0's then E1's
         after = self.tool.extract_spike_waveforms(3, 5, align="source", xbgn=40.0,
@@ -2068,12 +2085,12 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
                                                        toolfolder=toolfolder)
             self.assertEqual(len(result), 4)
             written = toolfolder or self.tool.toolfolder  # the run's, without one
-            groups = written.dataseries.get("SPK_").epochs.groups
+            groups = self._waveforms(written).epochs.groups
             self.assertEqual(groups.get_items(0), ["E0", "E1"])
             self.assertEqual(groups.get_items(1), ["E2", "E3"])
         # Off (the default): no groups
         self.tool.extract_spike_waveforms(3, 5, toolfolder=self.tool.toolfolder)
-        groups = self.tool.toolfolder.dataseries.get("SPK_").epochs.groups
+        groups = self._waveforms(self.tool.toolfolder).epochs.groups
         self.assertEqual(list(groups.group_numbers), [])
         with self.assertRaises(TypeError):
             self.tool.extract_spike_waveforms(3, 5, group_by_epoch=1,
@@ -2084,7 +2101,7 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
         self.tool.run_selection(self.series, channel="B", epochs=["E1"])
         self.tool.extract_spike_waveforms(3, 5, group_by_epoch=True,
                                           toolfolder=self.tool.toolfolder)
-        groups = self.tool.toolfolder.dataseries.get("SPK_").epochs.groups
+        groups = self._waveforms(self.tool.toolfolder).epochs.groups
         self.assertEqual(list(groups.group_numbers), [1])
 
     def test_pst_and_isi_commands(self):

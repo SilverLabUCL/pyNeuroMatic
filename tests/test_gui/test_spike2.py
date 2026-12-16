@@ -317,14 +317,17 @@ def test_waveforms(app, monkeypatch):
     assert widget.plotItem.titleLabel.text == "Spike_Record_A_All_0: SPK_ (6 waveforms)"
     assert not panel.epoch_x_action.isEnabled()
     lines = panel.details.toPlainText().splitlines()
-    assert lines[0] == "SPK_  6 spike waveforms, SPK_A0 to SPK_A5 (the SPK_ data series)"
+    assert lines[0] == ("SPK_  6 spike waveforms, SPK_A0 to SPK_A5 "
+                        "(the folder's SPK_ data series)")
     toolfolder = panel.toolfolder()
-    assert "SP_RX" in toolfolder.data and "SPK_" in toolfolder.dataseries
+    folder = toolfolder._parent  # in the folder, not the subfolder (#617)
+    assert "SP_RX" in toolfolder.data and "SPK_" in folder.dataseries
+    assert "SPK_" not in toolfolder.dataseries
     assert _last_command().startswith("nm.spike.extract_spike_waveforms(2.0, 3.0, ")
     # Again: replaced, not added to
     _answer(monkeypatch, panel, {"pre": 1.0, "post": 1.0, "align": "spike"})
     panel.analysis_actions["waveforms"].trigger()
-    assert len([n for n in toolfolder.data.keys() if n.startswith("SPK_")]) == 6
+    assert len([n for n in folder.data.keys() if n.startswith("SPK_")]) == 6
 
 
 def test_cancelled_or_failed(app, monkeypatch):
@@ -513,12 +516,125 @@ def test_the_waveforms_table(app, monkeypatch):
 def test_many_columns_are_sized_from_a_few(qtbot):
     """Over MANY_COLUMNS columns (e.g. 1921 waveforms), each is as wide as
     the first few's values, or its header."""
-    from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+    from pyneuromatic.core.nm_folder import NMFolder
     tables = SpikeTables()
     qtbot.addWidget(tables)
-    folder = NMToolFolder(name="Spike_X_0")
+    folder = NMFolder(name="F")
+    toolfolder = folder.toolfolders.new("Spike_X_0")
+    toolfolder.notes.add("Waveforms: SPK_")  # its waveforms, in the folder (#617)
     for i in range(SpikeTables.MANY_COLUMNS + 10):
-        folder.data.new(f"SPK_A{i}", nparray=np.full(4, -60.0 - i % 3))
-    tables.show_results(folder, "waveforms")
+        data = folder.data.new(f"SPK_A{i}", nparray=np.full(4, -60.0 - i % 3))
+        data.notes.add("NMSpike.extract_spike_waveforms(source=X)")
+    tables.show_results(toolfolder, "waveforms")
     widths = {tables.arrays_table.columnWidth(c) for c in range(len(tables.columns))}
     assert len(widths) == 1 and widths.pop() > 0
+
+
+def test_each_subfolders_waveforms(app, monkeypatch):
+    """Two runs' waveforms, SPK_ and SPK1_ in the folder (#617): each
+    subfolder lists its own; one whose were replaced lists none."""
+    tool, panel = app.manager.spike, app.spike.spike2
+    tool.overwrite = False
+    _run_all(app)
+    first = tool.toolfolder
+    _answer(monkeypatch, panel, {"pre": 2.0, "post": 3.0, "align": "spike"})
+    panel.analysis_actions["waveforms"].trigger()
+    assert panel.selected_array() == "SPK_"
+    _run_all(app)
+    second = tool.toolfolder
+    assert second is not first and panel.toolfolder() is second
+    panel.analysis_actions["waveforms"].trigger()
+    assert panel.selected_array() == "SPK1_"
+    assert _items(panel.array_combo)[-1] == "SPK1_"
+    assert panel.tables.columns == [f"SPK1_A{i}" for i in range(6)]
+    assert app.spike.plot_view.plot_widget.plotItem.titleLabel.text == (
+        f"{second.name}: SPK1_ (6 waveforms)")
+    panel.folder_combo.setCurrentIndex(panel.folder_combo.findData(first.name))
+    assert _items(panel.array_combo)[-1] == "SPK_"
+    # Replaced by the second's (Overwrite on): the first lists none
+    tool.overwrite = True
+    tool.extract_spike_waveforms(2.0, 3.0, prefix="SPK_", toolfolder=second)
+    panel.refresh()
+    assert panel.toolfolder() is first
+    assert "SPK_" not in _items(panel.array_combo)
+
+
+def _strip_series(app):
+    from PyQt6 import QtWidgets
+    combo = app.findChild(QtWidgets.QComboBox, "select_dataseries")
+    return _items(combo)
+
+
+def test_waveforms_listed_in_the_strip(app, monkeypatch):
+    """Waveforms... (and a typed Prefix): the strip's Data Series lists the
+    new series at once; the message says where they are (#617)."""
+    tool, panel = app.manager.spike, app.spike.spike2
+    tool.overwrite = False
+    _run_all(app)
+    assert "SPK_" not in _strip_series(app)
+    _answer(monkeypatch, panel, {"pre": 2.0, "post": 3.0, "align": "spike"})
+    panel.analysis_actions["waveforms"].trigger()
+    assert "SPK_" in _strip_series(app)
+    assert panel.message_label.text() == (
+        "Saved 6 waveforms in Demo as data series SPK_ (SPK_A0...)")
+    assert not panel.message_label.isHidden()
+    _answer(monkeypatch, panel, {"pre": 2.0, "post": 3.0, "align": "spike",
+                                 "prefix": "Snip_"})
+    panel.analysis_actions["waveforms"].trigger()
+    assert panel.selected_array() == "Snip_"
+    assert "Snip_" in _strip_series(app)
+    assert "prefix='Snip_'" in _last_command()
+
+
+def test_waveforms_dialog_prefix(qtbot):
+    """Prefix: blank for the suggested one (placeholder); one that can't be
+    used warned of, and OK refused; not shown again next time (#617)."""
+    def check(prefix):
+        if prefix is None:
+            return "SPK1_"
+        if prefix == "SPK_":
+            raise ValueError("SPK_ holds other spike waveforms: turn Overwrite on")
+        return prefix
+
+    dialog = WaveformsDialog("S", np.array([9.5, 69.5]), "ms", prefix_check=check)
+    qtbot.addWidget(dialog)
+    assert dialog.prefix_edit.text() == ""
+    assert dialog.prefix_edit.placeholderText() == "SPK1_"
+    assert dialog.prefix_note.text() == "Saved in the folder as data series SPK1_"
+    assert "prefix" not in dialog.kwargs()
+    dialog.prefix_edit.setText("SPK_")
+    assert dialog.prefix_note.text() == (
+        "⚠ SPK_ holds other spike waveforms: turn Overwrite on")
+    dialog.accept()
+    assert dialog.error_label.text() == (
+        "Prefix: SPK_ holds other spike waveforms: turn Overwrite on")
+    assert dialog.result() == 0  # not accepted
+    dialog.prefix_edit.setText(" Snip_ ")
+    assert dialog.prefix_note.text() == "Saved in the folder as data series Snip_"
+    assert dialog.kwargs()["prefix"] == "Snip_"
+    assert "prefix" not in dialog.settings()
+    # Without a check (e.g. tests): no note
+    plain = WaveformsDialog("S", np.array([9.5, 69.5]), "ms")
+    qtbot.addWidget(plain)
+    assert plain.prefix_edit.placeholderText() == "SPK_" and plain.prefix_note.text() == ""
+
+
+def test_waveforms_prefix_checks_without_changing(app):
+    tool = app.manager.spike
+    tool.overwrite = False
+    _run_all(app)
+    first = tool.toolfolder
+    assert tool.waveforms_prefix(first) == "SPK_"
+    tool.extract_spike_waveforms(2.0, 3.0, toolfolder=first)
+    _run_all(app)
+    second = tool.toolfolder
+    folder = first._parent
+    names = list(folder.data.keys())
+    assert tool.waveforms_prefix(second) == "SPK1_"
+    assert tool.waveforms_prefix() == "SPK1_"  # the last run's
+    assert tool.waveforms_prefix(first) == "SPK_"  # its own
+    with pytest.raises(ValueError, match="turn Overwrite on"):
+        tool.waveforms_prefix(second, "SPK_")
+    with pytest.raises(ValueError):
+        tool.waveforms_prefix(second, "1_")
+    assert list(folder.data.keys()) == names

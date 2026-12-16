@@ -16,16 +16,20 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
+import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.spike2_dialogs import ISIDialog, PSTDialog, WaveformsDialog
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+from pyneuromatic.tools.nm_tool_spike import (
+    WAVEFORMS_PREFIX, waveform_data, waveform_prefix)
 
 # The arrays with a row per epoch, as the Table shows them
 SPIKE_ROW_ARRAYS = ("SP_count", "SP_rate", "SP_first", "SP_isi")
 
 # The spike waveforms' data series (Waveforms..., #530), listed as one array
-WAVEFORMS = "SPK_"
+# by its prefix: SPK_, or SPK1_... (in the folder, #617)
+WAVEFORMS = WAVEFORMS_PREFIX
 
 
 # The Spike2 tables (*key*): the row arrays, the raster or the waveforms
@@ -38,8 +42,17 @@ def row_arrays(toolfolder: NMToolFolder) -> list[str]:
 
 
 def waveform_arrays(toolfolder: NMToolFolder) -> list[str]:
-    """The subfolder's waveforms (SPK_ arrays), in order."""
-    return [name for name in toolfolder.data.keys() if name.startswith(WAVEFORMS)]
+    """The subfolder's waveforms (e.g. SPK_A0, SPK_A1...), in its folder
+    (#617), in order."""
+    return [data.name for data in waveform_data(toolfolder)]
+
+
+def waveforms_entry(toolfolder: NMToolFolder | None) -> str | None:
+    """The subfolder's waveforms as the Array list shows them, by their
+    prefix (e.g. "SPK1_"); None if it has none."""
+    if toolfolder is None or not waveform_data(toolfolder):
+        return None
+    return waveform_prefix(toolfolder)
 
 
 class SpikeTables(ResultsTables):
@@ -64,7 +77,8 @@ class SpikeTables(ResultsTables):
         if key == TABLE_RASTER:
             return f"{toolfolder.name}  raster (a row per spike)"
         if key == TABLE_WAVEFORMS:
-            return f"{toolfolder.name}  {WAVEFORMS} waveforms (a column each)"
+            return (f"{toolfolder.name}  {waveform_prefix(toolfolder)} waveforms "
+                    "(a column each)")
         return toolfolder.name
 
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
@@ -91,20 +105,32 @@ class SpikeTables(ResultsTables):
         names = waveform_arrays(toolfolder)
         if not names:
             return []
-        first = toolfolder.data.get(names[0])
+        first = cls._waveform(toolfolder, names[0])
         if first.xarray is not None or first.nparray is None:
             return []
         n, start, delta = len(first.nparray), first.xscale.start, first.xscale.delta
         for name in names[1:]:
-            data = toolfolder.data.get(name)
+            data = cls._waveform(toolfolder, name)
             if (data.xarray is not None or data.nparray is None or len(data.nparray) != n
                     or data.xscale.start != start or data.xscale.delta != delta):
                 return []
         return [cls._value_text(start + i * delta) for i in range(n)]
 
+    @staticmethod
+    def _waveform(toolfolder: NMToolFolder, name: str):
+        """Waveform *name*, in the subfolder's folder (#617)."""
+        folder = getattr(toolfolder, "_parent", None)
+        data = getattr(folder, "data", None)
+        return data.get(name) if data is not None else None
+
+    def _column_data(self, toolfolder: NMToolFolder, name: str):
+        data = toolfolder.data.get(name)
+        return data if data is not None else self._waveform(toolfolder, name)
+
     def _header(self, name: str, key) -> str:
-        if name.startswith(WAVEFORMS):
-            return name[len(WAVEFORMS):]  # SPK_A0: A0
+        if key == TABLE_WAVEFORMS:
+            parsed = nmu.parse_data_name(name)  # SPK_A0: A0
+            return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
         return name[len("SP_"):]
 
     def _cell_value(self, name: str, value):
@@ -183,8 +209,9 @@ class Spike2Panel(ResultsPanel):
         self.analysis_actions["isi"].setToolTip(
             "A histogram of the interspike intervals; saved as H_SP_ISI")
         self.analysis_actions["waveforms"].setToolTip(
-            "Each spike's waveform, from its recording; saved as SPK_ arrays "
-            "(the SPK_ data series) and plotted on top of each other")
+            "Each spike's waveform, from its recording; saved in the folder as "
+            "a data series (SPK_, or SPK1_... to keep others') and plotted on "
+            "top of each other")
 
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         group = QtWidgets.QGroupBox(self)  # untitled, as Stats2's
@@ -208,13 +235,16 @@ class Spike2Panel(ResultsPanel):
             self.tables.show_results(None, message=message)
         self._refresh_array_combo()
 
-    @staticmethod
-    def table_key(name: str | None) -> str:
+    def is_waveforms(self, name: str | None) -> bool:
+        """*name* is the Array list's waveforms entry (e.g. "SPK_")."""
+        return name is not None and name == waveforms_entry(self.toolfolder())
+
+    def table_key(self, name: str | None) -> str:
         """The table for array *name*: the raster's, the waveforms' or the
         row arrays' (#530)."""
         if name in ("SP_RX", "SP_RY"):
             return TABLE_RASTER
-        if name == WAVEFORMS:
+        if self.is_waveforms(name):
             return TABLE_WAVEFORMS
         return TABLE_ROWS
 
@@ -245,8 +275,9 @@ class Spike2Panel(ResultsPanel):
         # Histograms (H_SP_PST, H_SP_ISI...), not their bin edges
         names += [name for name in toolfolder.data.keys()
                   if name.startswith("H_SP_") and not name.endswith("_edges")]
-        if WAVEFORMS in toolfolder.dataseries:  # the waveforms, as one
-            names.append(WAVEFORMS)
+        entry = waveforms_entry(toolfolder)  # the waveforms, as one (#617)
+        if entry is not None:
+            names.append(entry)
         return names
 
     def default_array(self) -> str | None:
@@ -287,12 +318,13 @@ class Spike2Panel(ResultsPanel):
         name, toolfolder = self.selected_array(), self.toolfolder()
         if name is None or toolfolder is None:
             return None
-        if name in ("SP_RX", "SP_RY", WAVEFORMS) or self.is_histogram(name):
+        waveforms = self.is_waveforms(name)
+        if name in ("SP_RX", "SP_RY") or waveforms or self.is_histogram(name):
             # x: spike times, bin edges or the waveforms' times
             self._enable_plot_x(False)
             if self.is_histogram(name):
                 return self.histogram_plot(toolfolder, name)
-            if name == WAVEFORMS:
+            if waveforms:
                 return self.waveforms_plot(toolfolder)
             return self.raster_plot()
         y, x, xlabel, vs = self.x_values(toolfolder, toolfolder.data.get(name).nparray)
@@ -323,12 +355,11 @@ class Spike2Panel(ResultsPanel):
 
     @staticmethod
     def _waveforms(toolfolder: NMToolFolder) -> list:
-        """The subfolder's waveforms: its SPK_ arrays, in order."""
-        return [toolfolder.data.get(name) for name in toolfolder.data.keys()
-                if name.startswith(WAVEFORMS)]
+        """The subfolder's waveforms, in its folder (#617), in order."""
+        return waveform_data(toolfolder)
 
     def waveforms_plot(self, toolfolder: NMToolFolder) -> tuple | None:
-        """The waveforms (SPK_, #530) as :attr:`plot_requested` values: y and
+        """The waveforms (SPK_..., #530) as :attr:`plot_requested` values: y and
         x lists, a waveform each, plotted on top of each other."""
         waveforms = self._waveforms(toolfolder)
         if not waveforms:
@@ -348,7 +379,7 @@ class Spike2Panel(ResultsPanel):
         ylabel = first.yscale.label or ""
         if yunits:
             ylabel = f"{ylabel} ({yunits})".strip()
-        return (f"{toolfolder.name}: {WAVEFORMS} ({len(ys)} waveforms)",
+        return (f"{toolfolder.name}: {waveform_prefix(toolfolder)} ({len(ys)} waveforms)",
                 ys, xs, xlabel, ylabel, "waveforms")
 
     # --- PST..., ISI... and Waveforms... (#530) ---------------------------------
@@ -366,6 +397,10 @@ class Spike2Panel(ResultsPanel):
             valid = [np.asarray(iv, dtype=float) for iv in intervals if len(iv)]
             isis = np.concatenate(valid) if valid else np.array([])
             dialog = ISIDialog(toolfolder.name, times, isis, units, previous, self)
+        elif kind == "waveforms":  # its Prefix checked as it's typed (#617)
+            dialog = WaveformsDialog(
+                toolfolder.name, times, units, previous, self,
+                prefix_check=lambda prefix: self._tool.waveforms_prefix(toolfolder, prefix))
         else:
             dialog = self.ANALYSIS_DIALOGS[kind](toolfolder.name, times, units, previous, self)
         if not dialog.exec():
@@ -408,10 +443,15 @@ class Spike2Panel(ResultsPanel):
             return
         self._show_message()  # an earlier "No ..." gone
         self._table_shown = None  # e.g. the waveforms' table: new ones
-        name = WAVEFORMS if kind == "waveforms" else result.name
+        name = waveforms_entry(toolfolder) if kind == "waveforms" else result.name
+        if self._folder_actions is not None:  # e.g. the strip's Data Series (#617)
+            self._folder_actions.content_changed.emit()
         self._refresh_array_combo()
         self.select_array(name)
         self.plot_selected()
+        if kind == "waveforms":  # not in the subfolder: say where (#617)
+            self._say(f"Saved {len(result)} waveforms in {toolfolder._parent.name} "
+                      f"as data series {name} ({result[0].name}...)")
 
     def _say(self, text: str) -> None:
         self.message_label.setText(text)
@@ -439,12 +479,12 @@ class Spike2Panel(ResultsPanel):
     def array_details(self, toolfolder: NMToolFolder, name: str) -> str:
         """Array *name*'s units, the run's note and a summary (mean, std, N...,
         NaNs left out), e.g. for SP_count "SP_count  (spikes per epoch)"."""
-        if name == WAVEFORMS:  # a data series, not an array
+        if name == waveforms_entry(toolfolder):  # a data series, not an array
             waveforms = self._waveforms(toolfolder)
             names = [data.name for data in waveforms]
             span = f", {names[0]} to {names[-1]}" if len(names) > 1 else ""
-            lines = [f"{WAVEFORMS}  {len(names)} spike waveforms{span} "
-                     f"(the {WAVEFORMS} data series)"]
+            lines = [f"{name}  {len(names)} spike waveforms{span} "
+                     f"(the folder's {name} data series)"]
             return "\n".join(lines + [str(note["note"]) for note in toolfolder.notes])
         data = toolfolder.data.get(name)
         if data is None:

@@ -76,15 +76,20 @@ def _records_analysis(func):
     """Record a Spike analysis (pst, isi, extract_spike_waveforms) as one
     command once it's done, e.g. ``nm.spike.pst(bins=50,
     toolfolder=nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'])``
-    (#530); its required arguments first, then those not at their defaults."""
+    (#530); its required arguments first, then those not at their defaults.
+    An argument the analysis resolved (``self._resolved``, e.g. the waveforms'
+    prefix, #617) is recorded as resolved, so the command makes the same."""
     signature = inspect.signature(func)
 
     @functools.wraps(func)
     @nmch.records_command
     def wrapper(self, *args, **kwargs):
+        self._resolved = {}
         result = func(self, *args, **kwargs)
         values = dict(signature.bind(self, *args, **kwargs).arguments)
         values.pop("self")
+        values.update(self._resolved)
+        values = {name: values[name] for name in signature.parameters if name in values}
         required = [name for name, p in signature.parameters.items()
                     if name != "self" and p.default is inspect.Parameter.empty]
         written = [repr(values.pop(name)) for name in required if name in values]
@@ -95,6 +100,52 @@ def _records_analysis(func):
         return result
 
     return wrapper
+
+# The spike waveforms (#530) are saved in the folder as a data series (#617):
+# SPK_A0, SPK_A1... (SPK1_, SPK2_... for other subfolders' with Overwrite
+# off); the Spike subfolder's note names its prefix ("Waveforms: SPK1_")
+WAVEFORMS_PREFIX = "SPK_"
+WAVEFORMS_NOTE = "Waveforms: "
+_WAVEFORM_NOTE = "NMSpike.extract_spike_waveforms("
+
+
+def waveform_prefix(toolfolder) -> str | None:
+    """The prefix of *toolfolder*'s waveforms in its folder (its last
+    "Waveforms: SPK1_" note), e.g. "SPK1_"; None if it has none (or they
+    were replaced, "Waveforms: none")."""
+    notes = getattr(toolfolder, "notes", None)
+    for note in reversed(list(notes or [])):
+        text = str(note.get("note", ""))
+        if text.startswith(WAVEFORMS_NOTE):
+            prefix = text[len(WAVEFORMS_NOTE):].split()
+            return None if not prefix or prefix[0] == "none" else prefix[0]
+    return None
+
+
+def prefix_arrays(folder, prefix: str) -> list[str]:
+    """*folder*'s arrays of data series *prefix* (any case), e.g. SPK_A0,
+    SPK_A1..., in the order made."""
+    found = []
+    for name in folder.data.keys():
+        parsed = nmu.parse_data_name(name)
+        if parsed is not None and parsed[0].lower() == prefix.lower():
+            found.append(name)
+    return found
+
+
+def made_by_spike(data) -> bool:
+    """*data* is a spike waveform (its note says so)."""
+    return any(str(note.get("note", "")).startswith(_WAVEFORM_NOTE)
+               for note in getattr(data, "notes", None) or [])
+
+
+def waveform_data(toolfolder) -> list[NMData]:
+    """*toolfolder*'s waveforms, in its folder (#617), in order; [] if none."""
+    prefix, folder = waveform_prefix(toolfolder), getattr(toolfolder, "_parent", None)
+    if prefix is None or not isinstance(folder, NMFolder):
+        return []
+    return [folder.data.get(name) for name in prefix_arrays(folder, prefix)]
+
 
 _VALID_FUNC_NAMES: frozenset[str] = frozenset({"level", "level+", "level-"})
 
@@ -894,6 +945,7 @@ class NMToolSpike(NMTool):
         align: str = "zero",
         spikes: tuple[int, int | None] | None = None,
         group_by_epoch: bool = False,
+        prefix: str | None = None,
         toolfolder: NMToolFolder | None = None,
     ) -> list[NMData]:
         """Extract fixed-width waveform snippets around each detected spike.
@@ -901,13 +953,15 @@ class NMToolSpike(NMTool):
         For each spike detected during the most recent :meth:`run_all` call,
         extracts a ``[−pre, +post]`` window of samples from the source epoch
         array and writes the snippet as a new NMData array (``SPK_{ch}{n}``)
-        in the run's Spike subfolder, replacing earlier waveforms there (its
-        SP_ arrays are kept).
+        in the folder, as data series ``SPK_`` (#617). The run's Spike
+        subfolder's note names the prefix ("Waveforms: SPK_"); extracting
+        again for it replaces its waveforms. Nothing is changed if no
+        spike's window fits its recording.
 
         Pass *toolfolder* to instead reconstruct spike times from a previous
         run's ``SP_*`` arrays.  Source recordings are looked up by epoch name
-        from ``self.folder.data``; epochs whose source array cannot be found
-        are silently skipped.  Snippets are written back into *toolfolder*.
+        from the subfolder's folder; epochs whose source array cannot be found
+        are silently skipped.
 
         Args:
             pre:               Time before spike in source x-units. Must be > 0.
@@ -948,10 +1002,15 @@ class NMToolSpike(NMTool):
             group_by_epoch:    If True, each waveform's epoch of the SPK_ data
                 series goes in the Group of the epoch its spike was found in:
                 E0's spikes in G0, E5's in G5... (#530). Default False.
+            prefix:            The waveforms' data series (#617), e.g. "SPK_".
+                Default None: the subfolder's own if it has waveforms, else
+                "SPK_" with Overwrite on (replacing its waveforms) or the next
+                free one with it off ("SPK_", "SPK1_", "SPK2_"...). The
+                command records the prefix used.
             toolfolder:        Optional Spike toolfolder from a previous run.
-                When provided, spike times are read from its ``SP_*`` arrays,
-                source recordings are looked up from ``self.folder.data`` by
-                epoch name, and snippets are written into *toolfolder*.
+                When provided, spike times are read from its ``SP_*`` arrays
+                and source recordings are looked up from its folder by epoch
+                name.
 
         Returns:
             List of newly created NMData arrays, one per non-skipped spike
@@ -979,6 +1038,9 @@ class NMToolSpike(NMTool):
                           wrong types.
             ValueError:   If *spikes* isn't ``(first, last)`` with
                           0 <= first <= last (or last None).
+            ValueError:   If *prefix* isn't a data series prefix (e.g.
+                          "SPK_"), holds arrays Spike didn't make, or (with
+                          Overwrite off) another subfolder's waveforms.
         """
         _VALID_EDGES = ("skip", "pad")
         edge = edge.lower()
@@ -1038,15 +1100,17 @@ class NMToolSpike(NMTool):
             epoch_names_list = self._epoch_names
             source_data_list = self._source_data
             out_folder = self._toolfolder  # the run's subfolder, as pst() and isi()
-        if out_folder is not None:
-            self._clear_waveforms(out_folder)
+            folder = self.folder
+        if not isinstance(folder, NMFolder):
+            raise RuntimeError(
+                "NMToolSpike.extract_spike_waveforms: no folder to save the waveforms in")
+        prefix = self._waveforms_prefix(folder, out_folder, prefix)
 
-        output: list[NMData] = []
+        # Made first, written once all are (nothing changed if none fits)
+        pending: list[tuple[str, dict, str]] = []  # (name, arrays, note)
         ch_char = self.channel.name if self.channel is not None else "A"
         if toolfolder is not None:  # the recordings' channel, not the last run's
             ch_char = self._channel_of(toolfolder._parent, source_data_list) or ch_char
-        spike_counter: int = 0
-        matches: dict[tuple[str, int], NMData] = {}
 
         spike_number = 0  # the spikes in order over all epochs (*spikes*)
         # Each row's epoch number (group_by_epoch), and each waveform's
@@ -1166,20 +1230,9 @@ class NMToolSpike(NMTool):
                     "label": source.yscale.label,
                     "units": source.yscale.units,
                 }
-                if out_folder is None:  # no SP_ arrays saved: a subfolder for these
-                    out_folder = self._make_toolfolder("Spike", overwrite=self._overwrite)
-                    self._toolfolder = out_folder
-                array_name = "SPK_%s%d" % (ch_char, spike_counter)
-                d = out_folder.data.new(
-                    array_name,
-                    nparray=snippet,
-                    xarray=x_snippet,
-                    xscale=out_xscale,
-                    yscale=out_yscale,
-                )
-                matches[ch_char, spike_counter] = d
-                waveform_groups.append(row_number)
-                spike_counter += 1
+                array_name = "%s%s%d" % (prefix, ch_char, len(pending))
+                arrays = {"nparray": snippet, "xarray": x_snippet,
+                          "xscale": out_xscale, "yscale": out_yscale}
                 note = (
                     "NMSpike.extract_spike_waveforms(source=%s, spike_x=%.6g, "
                     "pre=%g, post=%g, clip_to_next_spike=%s, edge=%r, align=%s"
@@ -1190,14 +1243,27 @@ class NMToolSpike(NMTool):
                     note += ", n_padded=%d" % n_padded
                 if n_nan_clipped:
                     note += ", n_nan_clipped=%d" % n_nan_clipped
-                note += ")"
-                self._add_note(d, note)
-                output.append(d)
+                pending.append((array_name, arrays, note))
+                waveform_groups.append(row_number)
 
-        if out_folder is not None:
-            series = out_folder.build_dataseries("SPK_", matches)
-            if group_by_epoch and series is not None:
-                self._group_waveforms(series, waveform_groups)
+        self._resolved = {"prefix": prefix}  # recorded, to make the same again
+        if not pending:
+            return []
+        if out_folder is None:  # no SP_ arrays saved: a subfolder for these
+            out_folder = self._make_toolfolder("Spike", overwrite=self._overwrite)
+            self._toolfolder = out_folder
+        self._clear_waveforms(folder, prefix, out_folder)
+        output: list[NMData] = []
+        matches: dict[tuple[str, int], NMData] = {}
+        for number, (array_name, arrays, note) in enumerate(pending):
+            d = folder.data.new(array_name, **arrays)
+            self._add_note(d, "%s, subfolder=%s)" % (note, out_folder.name))
+            matches[ch_char, number] = d
+            output.append(d)
+        out_folder.notes.add(WAVEFORMS_NOTE + prefix, readonly=True)
+        series = folder.build_dataseries(prefix, matches, by_number=True)
+        if group_by_epoch and series is not None:
+            self._group_waveforms(series, waveform_groups)
         return output
 
     def _waveform_epoch_numbers(self, epoch_names: list[str],
@@ -1261,15 +1327,96 @@ class NMToolSpike(NMTool):
                     return channel.name
         return None
 
+    def waveforms_prefix(self, toolfolder: NMToolFolder | None = None,
+                         prefix: str | None = None) -> str:
+        """The prefix :meth:`extract_spike_waveforms` would save
+        *toolfolder*'s waveforms with (the last run's subfolder if None), as
+        Overwrite is now: *prefix* if usable, else (None) the one it'd
+        choose; ValueError / TypeError for a prefix it can't use. Nothing is
+        changed (e.g. for Spike2's Waveforms... dialog, #617)."""
+        if toolfolder is not None:
+            folder = toolfolder._parent
+            if not isinstance(folder, NMFolder):
+                folder = self.folder
+        else:
+            toolfolder, folder = self._toolfolder, self.folder
+        if not isinstance(folder, NMFolder):
+            raise ValueError("no folder to save the waveforms in")
+        return self._waveforms_prefix(folder, toolfolder, prefix)
+
+    def _waveforms_prefix(self, folder: NMFolder, subfolder: NMToolFolder | None,
+                          prefix: str | None) -> str:
+        """The waveforms' prefix in *folder* (#617): *prefix* if given (and
+        usable, else ValueError); else *subfolder*'s own, if it has one; else
+        with Overwrite on the first of SPK_, SPK1_... free or holding Spike's
+        waveforms (replaced), with it off the first free."""
+        own = waveform_prefix(subfolder) if subfolder is not None else None
+        if prefix is not None:
+            if not isinstance(prefix, str):
+                raise TypeError(nmu.type_error_str(prefix, "prefix", "string"))
+            parsed = nmu.parse_data_name(prefix + "A0")
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prefix)
+                    or parsed is None or parsed[0] != prefix):
+                raise ValueError(
+                    "prefix: %r isn't a data series prefix, e.g. 'SPK_'" % prefix)
+            self._check_waveforms_prefix(folder, prefix, own)
+            return prefix
+        if own is not None:
+            try:
+                self._check_waveforms_prefix(folder, own, own)
+                return own
+            except ValueError:  # e.g. its arrays deleted, others made there
+                pass
+        n = 0
+        while True:
+            candidate = WAVEFORMS_PREFIX if n == 0 else "SPK%d_" % n
+            try:
+                self._check_waveforms_prefix(folder, candidate, own)
+                return candidate
+            except ValueError:
+                n += 1
+
+    def _check_waveforms_prefix(self, folder: NMFolder, prefix: str,
+                                own: str | None) -> None:
+        """ValueError if waveforms can't be saved as *prefix* in *folder*: it
+        holds arrays Spike didn't make (never replaced, even with Overwrite
+        on), or, with Overwrite off, another subfolder's waveforms (*own*
+        the subfolder's prefix)."""
+        names = prefix_arrays(folder, prefix)
+        for name in names:
+            if not made_by_spike(folder.data.get(name)):
+                raise ValueError(
+                    "%s wasn't made by Spike's Waveforms: use another prefix" % name)
+        ours = set(names)
+        for key in folder.dataseries.keys():
+            if key.lower() != prefix.lower():
+                continue
+            series = folder.dataseries.get(key)
+            for channel in series.channels.values():
+                for data in channel.data:
+                    if data is not None and data.name not in ours:
+                        raise ValueError(
+                            "data series %s holds %s: use another prefix"
+                            % (key, data.name))
+        if names and not self._overwrite and (own is None or own.lower() != prefix.lower()):
+            raise ValueError(
+                "%s holds other spike waveforms: turn Overwrite on to replace "
+                "them, or use another prefix" % prefix)
+
     @staticmethod
-    def _clear_waveforms(folder: NMToolFolder) -> None:
-        """Remove *folder*'s earlier waveforms (its SPK_ arrays and SPK_ data
-        series), so extracting again replaces them; its SP_ arrays and
-        histograms are kept."""
-        if "SPK_" in folder.dataseries:
-            folder.dataseries.pop("SPK_", quiet=True)
-        for name in [n for n in folder.data.keys() if n.startswith("SPK_")]:
+    def _clear_waveforms(folder: NMFolder, prefix: str, subfolder: NMToolFolder) -> None:
+        """Remove *folder*'s waveforms of *prefix* (its arrays and data
+        series), so extracting replaces them; another Spike subfolder whose
+        they were is noted as having none ("Waveforms: none")."""
+        for key in [k for k in folder.dataseries.keys() if k.lower() == prefix.lower()]:
+            folder.dataseries.pop(key, quiet=True)
+        for name in prefix_arrays(folder, prefix):
             folder.data.pop(name, quiet=True)
+        for other in folder.toolfolders.values():
+            theirs = waveform_prefix(other)
+            if other is not subfolder and theirs is not None and theirs.lower() == prefix.lower():
+                other.notes.add("%snone (%s replaced by %s)"
+                                % (WAVEFORMS_NOTE, theirs, subfolder.name), readonly=True)
 
     # ------------------------------------------------------------------
     # Histogram methods (called after run_all)

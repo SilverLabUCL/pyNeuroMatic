@@ -120,6 +120,11 @@ class ResultsTables(QtWidgets.QWidget):
         """A column's header text for array *name* (its name)."""
         return name
 
+    def _column_data(self, toolfolder: NMToolFolder, name: str):
+        """Column *name*'s array: *toolfolder*'s (e.g. Spike's waveforms are
+        its folder's, #617)."""
+        return toolfolder.data.get(name)
+
     def _cell_value(self, name: str, value):
         """A value of array *name* as its cell shows it (as it is)."""
         return value
@@ -129,7 +134,7 @@ class ResultsTables(QtWidgets.QWidget):
 
     def _summary(self, toolfolder: NMToolFolder, name: str) -> dict:
         """Array *name*'s summary (mean, std, sem, N...), NaNs left out."""
-        data = toolfolder.data.get(name)
+        data = self._column_data(toolfolder, name)
         values = getattr(data, "nparray", None)
         if not isinstance(values, np.ndarray):
             return {}
@@ -204,7 +209,8 @@ class ResultsTables(QtWidgets.QWidget):
 
         self._columns = self._column_names(toolfolder, key, **options)
         rows = self._rows(toolfolder, key)
-        lengths = [len(toolfolder.data.get(name).nparray) for name in self._columns]
+        lengths = [len(self._column_data(toolfolder, name).nparray)
+                   for name in self._columns]
         count = max([len(rows)] + lengths)
         rows = rows + [str(i) for i in range(len(rows), count)]
         self.arrays_table.setColumnCount(len(self._columns))
@@ -217,7 +223,7 @@ class ResultsTables(QtWidgets.QWidget):
         )
 
         for column, name in enumerate(self._columns):
-            data = toolfolder.data.get(name)
+            data = self._column_data(toolfolder, name)
             units = data.yscale.units
             for table in (self.arrays_table, self.summary_table):
                 header = QtWidgets.QTableWidgetItem(self._header(name, key))
