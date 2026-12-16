@@ -1144,6 +1144,24 @@ class MainToolTab(SelectionRunTab):
         except ValueError:  # e.g. an x range's begin after its end
             return None
 
+    def _run_refused(self) -> str | None:
+        return getattr(self, "_refused", None)
+
+    def refresh_run_info(self) -> None:
+        super().refresh_run_info()
+        self._update_output_prefix()  # e.g. a set now of one epoch (#630)
+
+    def _run_keys(self, targets: list[dict], selection: dict) -> dict:
+        """The run keys :meth:`run_selection` would make of *selection*
+        (its Data Set, Epoch Set or Group), or {}."""
+        source, args = self._run_selection_args(targets, selection)
+        try:
+            return self._tool._run_selection_targets(
+                source, args.get("channel"), args.get("epochs"), args.get("group"),
+                args.get("group_operator"), args.get("data"))[1]
+        except (KeyError, ValueError, TypeError, RuntimeError):
+            return {}
+
     def typed_output_prefix(self) -> str | None:
         """The output prefix typed in Main1, or None (the one suggested)."""
         return self.output_prefix_edit.text().strip() or None
@@ -1157,7 +1175,9 @@ class MainToolTab(SelectionRunTab):
         name = self.entry()
         shown = name in FUNCTIONS and FUNCTIONS[name][1].WRITES_OUTPUTS
         self.output_row.setVisible(bool(shown))
+        self._refused = None  # e.g. an Average of one array (#630): Run greyed
         if not shown:
+            self._lock_run()
             return
         note, warn, suggested, enabled = "", False, "", True
         op = self._output_function()
@@ -1168,14 +1188,13 @@ class MainToolTab(SelectionRunTab):
             planned, targets = None, []
         if planned is not None:  # All Sets / All Groups: each its own
             enabled, suggested = False, "one per set or group, suggested"
+            for label, batch, selection in (planned[0] if op is not None else []):
+                refused = self._tool.too_few(batch, op, self._run_keys(batch, selection))
+                if refused is not None:
+                    self._refused = f"{label}: {refused}"
+                    break
         elif op is not None and targets:
-            source, args = self._run_selection_args(targets, self.selection)
-            try:
-                _targets, keys = self._tool._run_selection_targets(
-                    source, args.get("channel"), args.get("epochs"), args.get("group"),
-                    args.get("group_operator"), args.get("data"))
-            except (KeyError, ValueError, TypeError, RuntimeError):
-                keys = {}
+            keys = self._run_keys(targets, self.selection)
             suggested = self._tool.suggested_prefix(targets, keys, op) or ""
             try:
                 plan = self._tool.output_plan(targets, keys, self.typed_output_prefix(), op)
@@ -1184,6 +1203,10 @@ class MainToolTab(SelectionRunTab):
             else:
                 names = plan["names"]
                 note = "Saves " + ", ".join(names[:2]) + (" …" if len(names) > 2 else "")
+            self._refused = self._tool.too_few(targets, op, keys)
+        if self._refused is not None:  # said instead of what it'd save
+            note, warn = self._refused, True
+        self._lock_run()
         self.output_prefix_edit.setEnabled(enabled)
         self.output_prefix_edit.setPlaceholderText(suggested)
         self.output_note.setText(("⚠ " if warn else "") + note)

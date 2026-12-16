@@ -1306,7 +1306,7 @@ def test_a_typed_prefix_is_used_and_recorded(app):
 def test_all_sets_each_its_own_prefix(app):
     from pyneuromatic.gui.selection_model import ALL_SETS
     tab = app.main
-    app.series.epochs.sets.add("Set2", [app.series.epochs["E0"]])
+    app.series.epochs.sets.add("Set2", [app.series.epochs["E0"], app.series.epochs["E1"]])
     _select(app, channel=app.series.channels["A"], epoch_set=ALL_SETS)
     tab.function_combo.setCurrentText("Average")
     assert not tab.output_prefix_edit.isEnabled()
@@ -1484,3 +1484,60 @@ def test_data_averages_are_combined_outputs(qtbot):
     qtbot.addWidget(window)
     main2 = window.tool_tabs["Main"].main2
     assert main2._array_label("Avg_Data_A0") == "Avg_Data_A0 (run 0)"
+
+
+def test_one_array_greys_run(app):
+    """Average of one array (the current epoch; Data without a Data Set):
+    Run greyed, the note and its tip say why; a set of two: Run again;
+    Histogram of one: Run (#630)."""
+    tab = app.main
+    _select(app, channel=app.series.channels["A"], epoch_set=None)  # the current epoch
+    tab.function_combo.setCurrentText("Average")
+    reason = ("Average needs 2 or more arrays; the selection has 1 (RecordA0): "
+              "choose a Data Set or an Epoch Set")
+    assert not tab.run_button.isEnabled()
+    assert tab.run_button.toolTip() == reason
+    assert tab.output_note.text() == "⚠ " + reason
+    tab._on_run_clicked()  # (greyed: as if clicked)
+    assert "Avg_Record_E0_" not in app.folder.dataseries
+    assert tab.status_label.text() == reason
+    _select(app, channel=app.series.channels["A"], epoch_set="Set1")
+    assert tab.run_button.isEnabled() and tab.run_button.toolTip() == tab.RUN_TIP
+    assert tab.output_note.text().startswith("Saves Avg_Record_S1_A0")
+    _select(app, channel=app.series.channels["A"], epoch_set=None)
+    tab.function_combo.setCurrentText("SumSqr")
+    assert not tab.run_button.isEnabled()
+    tab.function_combo.setCurrentText("Histogram")
+    assert tab.run_button.isEnabled()
+    tab.function_combo.setCurrentText("Max")
+    app.selection_model.update({"folder": app.folder, "source": "data",
+                                "data": app.folder.data["RecordA1"], "data_set": None})
+    assert not tab.run_button.isEnabled()
+    assert "the selection has 1 (RecordA1)" in tab.run_button.toolTip()
+
+
+def test_a_set_of_one_greys_run(app):
+    """All Sets with a set of one epoch: Run greyed, naming the set; a set
+    changed to one epoch (Run's count refreshed): greyed then too."""
+    from pyneuromatic.gui.selection_model import ALL_SETS
+    tab = app.main
+    app.series.epochs.sets.add("Set2", [app.series.epochs["E0"]])
+    _select(app, channel=app.series.channels["A"], epoch_set=ALL_SETS)
+    tab.function_combo.setCurrentText("Average")
+    assert not tab.run_button.isEnabled()
+    assert tab.run_button.toolTip() == (
+        "Set2: Average needs 2 or more arrays; the selection has 1 (RecordA0): "
+        "add epochs to Set2, or choose another Epoch Set")
+    _select(app, channel=app.series.channels["A"], epoch_set="Set1")
+    assert tab.run_button.isEnabled()
+    app.series.epochs.sets.remove("Set1", [app.series.epochs["E2"]])  # now E1 alone
+    tab.refresh_run_info()
+    assert not tab.run_button.isEnabled()
+    assert tab.output_note.text() == (
+        "⚠ Average needs 2 or more arrays; the selection has 1 (RecordA1): "
+        "add epochs to Set1, or choose another Epoch Set")
+    # A Data Set of one
+    app.folder.data.sets.add("DSet", ["RecordA1"])
+    app.selection_model.update({"folder": app.folder, "source": "data",
+                                "data": app.folder.data["RecordA1"], "data_set": "DSet"})
+    assert tab.run_button.toolTip().endswith(": add arrays to DSet, or choose another Data Set")

@@ -1875,7 +1875,8 @@ class TestNMToolMain(unittest.TestCase):
     # --- run_meta populated ---
 
     def test_run_meta_populated_after_run(self):
-        _, targets = _make_folder_with_data({"RecordA0": [1.0]})
+        # Two: an Average of one is refused (#630)
+        _, targets = _make_folder_with_data({"RecordA0": [1.0], "RecordA1": [2.0]})
         self.tool.run_all(targets)
         meta = self.tool.run_meta
         self.assertIn("date", meta)

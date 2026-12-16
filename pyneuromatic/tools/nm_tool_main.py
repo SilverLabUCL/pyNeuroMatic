@@ -254,6 +254,7 @@ class NMToolMain(NMTool):
                 raise RuntimeError(
                     "%s is locked: unlock it, or copy it and run on the copy"
                     % series.name)
+        self._refuse(targets, run_keys)  # e.g. an Average of one array (#630)
         prefix, self._output_prefix = self._output_prefix, None  # for this run
         self._plan = None
         if self._op.WRITES_OUTPUTS:  # their names, or refused (#616)
@@ -435,6 +436,66 @@ class NMToolMain(NMTool):
 
     # ------------------------------------------------------------------
     # A function's outputs: data series of the folder (#616)
+
+    def _refuse(self, targets: list[dict], run_keys: dict | None = None) -> None:
+        refused = self.too_few(targets, run_keys=run_keys)  # e.g. an Average of one array (#630)
+        if refused is not None:
+            raise ValueError(refused)
+
+    def too_few(self, targets: list[dict], op: NMMainOp | None = None,
+                run_keys: dict | None = None) -> str | None:
+        """Why *op* (the current function's, if None) can't run on *targets*:
+        one combining arrays (Average, Sum, SumSqr, Min, Max, Concatenate)
+        needs 2 or more per channel (#630; of one, a copy), e.g. "Average
+        needs 2 or more arrays; the selection has 1 (RecordA1): choose a Data
+        Set or an Epoch Set". *run_keys* (the run's Data Set, Epoch Set or
+        Group, as :meth:`run_selection` makes them) tailor the advice, e.g.
+        "add arrays to Set1, or choose another Data Set". None if it can (or
+        there are none)."""
+        op = self._op if op is None else op
+        need = getattr(op, "MIN_ARRAYS", 1)
+        if need < 2:
+            return None
+        by_channel: dict[str, list[str]] = {}
+        for target in targets:
+            data = self._target_data(target)[0]
+            if data is not None:
+                by_channel.setdefault(self._channel_key(target, data), []).append(data.name)
+        short = {c: names for c, names in by_channel.items() if len(names) < need}
+        if not short:
+            return None
+        counts = {len(names) for names in short.values()}
+        if len(by_channel) == 1:
+            has = "the selection has"
+        elif len(short) == len(by_channel) and len(counts) == 1:
+            has = "each channel has"
+        else:
+            channel = next(iter(short))
+            short, has = {channel: short[channel]}, "channel %s has" % channel
+        names = [name for listed in short.values() for name in listed]
+        text = "%s needs %d or more arrays; %s %d (%s)" % (
+            op_title(op), need, has, len(next(iter(short.values()))), ", ".join(names))
+        advice = self._too_few_advice(targets, run_keys or {})
+        return text + (": " + advice if advice else "")
+
+    @staticmethod
+    def _too_few_advice(targets: list[dict], run_keys: dict) -> str | None:
+        """What to do about too few arrays, by what was chosen: a Data Set,
+        an Epoch Set or a Group (add to it, or choose another), nothing (choose
+        a set), or all of a data series' epochs (nothing to choose: None)."""
+        data_set = run_keys.get("data")
+        if isinstance(data_set, str):
+            return "add arrays to %s, or choose another Data Set" % data_set
+        if run_keys.get("group") is not None:
+            return "choose another Group or Epoch Set"
+        epoch = run_keys.get("epoch")
+        if isinstance(epoch, str) and epoch.lower() == "all":
+            return None
+        series = next((t.get("dataseries") for t in targets
+                       if t.get("dataseries") is not None), None)
+        if series is not None and epoch in series.epochs.sets:
+            return "add epochs to %s, or choose another Epoch Set" % epoch
+        return "choose a Data Set or an Epoch Set"
 
     @staticmethod
     def combines(op: NMMainOp) -> bool:
@@ -703,12 +764,17 @@ class NMToolMain(NMTool):
                              "; " + extras if extras else "")
 
 
+def op_title(op: NMMainOp) -> str:
+    """*op*'s name as Main1 lists it, e.g. "Average", "SumSqr"."""
+    return type(op).__name__.replace("NMMainOp", "")
+
+
 def _key_params(op: NMMainOp) -> str:
     """*op* and the settings that make its outputs what they are, e.g.
     "Average(ignore_nans=True)": not Average's Stdv_, Var_ and SEM_, which
     are outputs beside them (#571)."""
     params = re.sub(r",?\s*compute_\w+=(True|False)", "", op._op_params_str() or "")
-    return "%s(%s)" % (type(op).__name__.replace("NMMainOp", ""), params.strip(", "))
+    return "%s(%s)" % (op_title(op), params.strip(", "))
 
 
 def _key_text(key: str | None) -> str:

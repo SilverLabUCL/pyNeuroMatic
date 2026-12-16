@@ -183,6 +183,9 @@ class NMMainOp:
 
     name: str = ""
     _overwrite: bool = True  # class-level default; overridden per-instance
+    # The fewest arrays per channel it runs on: 2 for a function combining
+    # them point by point (Average, Sum...: of one array, a copy, #630)
+    MIN_ARRAYS: int = 1
     # Its parameters, described for a form (#555): a control each
     PARAMS: tuple[NMParam, ...] = ()
     # It changes the arrays themselves (an operation); a function or display
@@ -3586,6 +3589,7 @@ class NMMainOpAverage(NMMainOpAccumulate):
     """
 
     name = "average"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "Avg_"
     PARAMS = (
         X_RANGE,
@@ -3707,6 +3711,7 @@ class NMMainOpSum(NMMainOpAccumulate):
     """
 
     name = "sum"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "Sum_"
 
     def _reduce(self, stack: np.ndarray) -> np.ndarray:
@@ -3725,6 +3730,7 @@ class NMMainOpSumSqr(NMMainOpAccumulate):
     """
 
     name = "sum_sqr"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "SumSqr_"
 
     def _reduce(self, stack: np.ndarray) -> np.ndarray:
@@ -3743,6 +3749,7 @@ class NMMainOpMin(NMMainOpAccumulate):
     """
 
     name = "min"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "Min_"
 
     def _reduce(self, stack: np.ndarray) -> np.ndarray:
@@ -3760,6 +3767,7 @@ class NMMainOpMax(NMMainOpAccumulate):
     """
 
     name = "max"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "Max_"
 
     def _reduce(self, stack: np.ndarray) -> np.ndarray:
@@ -3789,6 +3797,7 @@ class NMMainOpConcatenate(NMMainOpAccumulate):
     """
 
     name = "concatenate"
+    MIN_ARRAYS = 2  # of one array: a copy (#630)
     _output_prefix = "Cat_"
     _VALID_MODES: frozenset[str] = frozenset({"1d", "2d"})
 
