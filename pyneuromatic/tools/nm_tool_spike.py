@@ -290,6 +290,7 @@ class NMToolSpike(NMTool):
         self._xend = self._config.xend
 
         self.__ylevel: float = 0.0
+        self._ylevel_given = False  # set by a script, typed or suggested (#623)
         self.__func_name: str = "level+"
 
         # Internal run state — reset by run_init()
@@ -331,7 +332,60 @@ class NMToolSpike(NMTool):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError(nmu.type_error_str(value, "ylevel", "float"))
         self.__ylevel = float(value)
+        self._ylevel_given = True
         nmch.add_nm_command("%s.ylevel = %r" % (self._name, self.__ylevel))
+
+    @property
+    def ylevel_given(self) -> bool:
+        """A threshold has been set (by a script, typed or suggested), not
+        the default 0 (#623): Spike1 suggests one from the trace if not."""
+        return self._ylevel_given
+
+    # How far from the baseline a suggested threshold is at least: this many
+    # times the noise (the median absolute deviation / 0.6745)
+    SUGGEST_NOISE_FACTOR = 5.0
+
+    def suggest_ylevel(self, data: NMData, func_name: str | None = None,
+                       xbgn: float | None = None,
+                       xend: float | None = None) -> float | None:
+        """A threshold for *data*'s spikes (#623), not set: whichever is
+        further from the baseline (the median), halfway to the peak or
+        baseline + 5 × noise (noise: the median absolute deviation / 0.6745);
+        below the baseline toward the trough for a falling crossing (for
+        "level", either: the side reaching further). Within *xbgn* to *xend*
+        (default: the tool's), rounded to 3 significant figures of its
+        distance from the baseline. None if *data* is flat (or has no
+        values)."""
+        func_name = self.__func_name if func_name is None else func_name
+        if func_name not in _VALID_FUNC_NAMES:
+            raise ValueError("func_name: %r" % func_name)
+        y = getattr(data, "nparray", None)
+        if y is None or not isinstance(y, np.ndarray) or y.size == 0:
+            return None
+        y = np.asarray(y, dtype=float)
+        lo = self._xbgn if xbgn is None else xbgn
+        hi = self._xend if xend is None else xend
+        if lo > -math.inf or hi < math.inf:
+            if data.xarray is not None:
+                x = np.asarray(data.xarray, dtype=float)[:y.size]
+            else:
+                x = data.xscale.start + data.xscale.delta * np.arange(y.size)
+            y = y[:x.size][(x >= min(lo, hi)) & (x <= max(lo, hi))]
+        y = y[np.isfinite(y)]
+        if y.size == 0:
+            return None
+        baseline = float(np.median(y))
+        noise = float(np.median(np.abs(y - baseline))) / 0.6745
+        above, below = float(y.max()) - baseline, baseline - float(y.min())
+        if func_name == "level":
+            func_name = "level+" if above >= below else "level-"
+        reach = above if func_name == "level+" else below
+        distance = max(reach / 2, self.SUGGEST_NOISE_FACTOR * noise)
+        if not distance > 0:
+            return None  # flat: no spikes nor noise
+        level = baseline + distance if func_name == "level+" else baseline - distance
+        digits = 2 - int(math.floor(math.log10(distance)))
+        return float(round(level, digits))
 
     @property
     def func_name(self) -> str:

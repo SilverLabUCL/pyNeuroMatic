@@ -90,6 +90,15 @@ class SpikeToolTab(SelectionRunTab):
         self.ylevel_edit.setToolTip("The Y level a spike crosses (or drag its line on the Plot)")
         fit_number_edit(self.ylevel_edit)  # a value, not the row (#539)
         level_row.addWidget(self.ylevel_edit)
+        # A threshold from the trace shown (#623), as Spike1 starts with
+        self.suggest_button = QtWidgets.QPushButton("Suggest", self)
+        self.suggest_button.setObjectName("spikeSuggestThreshold")
+        self.suggest_button.setToolTip(
+            "A threshold from the trace shown: halfway from its baseline (the "
+            "median) to its peak (trough, falling), or further out to clear "
+            "its noise (5 × noise)")
+        self.suggest_button.setAutoDefault(False)
+        level_row.addWidget(self.suggest_button)
         level_row.addWidget(QtWidgets.QLabel("Crossing", self))
         self.crossing_combo = QtWidgets.QComboBox(self)
         for shown, func_name in SPIKE_CROSSINGS:
@@ -133,6 +142,7 @@ class SpikeToolTab(SelectionRunTab):
         self.results_group.hide()
 
         self.ylevel_edit.editingFinished.connect(self._save_controls)
+        self.suggest_button.clicked.connect(lambda _checked=False: self.suggest_threshold())
         self.crossing_combo.currentIndexChanged.connect(self._save_controls)
         self.xbgn_edit.editingFinished.connect(self._save_controls)
         self.xend_edit.editingFinished.connect(self._save_controls)
@@ -215,7 +225,8 @@ class SpikeToolTab(SelectionRunTab):
             return False
         tool = self._tool
         for key, value in zip(("ylevel", "func_name", "xbgn", "xend"), values):
-            if getattr(tool, key) != value:
+            # A threshold typed is kept, even the default's 0 (#623)
+            if getattr(tool, key) != value or (key == "ylevel" and not tool.ylevel_given):
                 setattr(tool, key, value)
         self._emit_changed()
         return True
@@ -342,8 +353,46 @@ class SpikeToolTab(SelectionRunTab):
         if data is None or self._trace is None or data.name != self._trace.name:
             self._selected = set()  # another trace: nothing selected
         self._trace = data
+        self._suggest_first_threshold()
         self._show_details()
         self._update_edit_buttons()
+        self.suggest_button.setEnabled(self._has_trace())
+
+    def _has_trace(self) -> bool:
+        data = self._trace
+        return data is not None and data.nparray is not None and data.nparray.size > 0
+
+    def tool_shown(self) -> None:
+        self._suggest_first_threshold()
+
+    def _suggest_first_threshold(self) -> None:
+        """No threshold yet (none set, typed or dragged): the one suggested
+        from the trace shown (#623), once Spike is the tool shown; then kept,
+        not suggested per trace."""
+        if self._tool.ylevel_given or not self._has_trace():
+            return
+        if not self.isVisibleTo(self.window()):  # another tool's (no command)
+            return
+        self.suggest_threshold(quiet=True)
+
+    def suggest_threshold(self, quiet: bool = False) -> float | None:
+        """Suggest: a threshold from the trace shown (#623), set (one command,
+        nm.spike.ylevel = ...); None (with a warning, unless *quiet*) if the
+        trace is flat or there's none."""
+        if not self._has_trace():
+            return None
+        try:
+            _ylevel, func_name, xbgn, xend = self._read_controls()
+        except ValueError:  # e.g. a bound being typed: the tool's
+            func_name, xbgn, xend = self._tool.func_name, self._tool.xbgn, self._tool.xend
+        level = self._tool.suggest_ylevel(self._trace, func_name, xbgn, xend)
+        if level is None:
+            if not quiet:
+                self.show_warning(f"No threshold to suggest: {self._trace.name} is flat")
+            return None
+        self._tool.ylevel = level
+        self._load_controls()
+        return level
 
     def details_text(self) -> str:
         """The spikes of the trace shown, e.g. "RecordA0  rising 0 (x in ms)",

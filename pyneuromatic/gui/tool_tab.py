@@ -382,6 +382,10 @@ class ToolTabWidget(QtWidgets.QWidget):
         """The trace the Plot shows (as plotted; None for none), e.g. to
         describe its measurement (Stats' Results, #471)."""
 
+    def tool_shown(self) -> None:
+        """The tool was chosen (its tab shown), e.g. for Spike1 to suggest a
+        threshold from the trace shown (#623)."""
+
     def set_folder_actions(self, actions) -> None:
         """The app's folder actions, e.g. for a menu of the tool's subfolders
         (Stats2's Folder ⋯, #494)."""
