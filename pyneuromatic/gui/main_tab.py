@@ -27,6 +27,7 @@ import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.gui.context_views import (
     RAINBOW_COLORS, ChannelTableModel, ChannelTable, rainbow_color, spread_of)
 from pyneuromatic.core.nm_params import BOOLEAN, CHOICE, COLOR, NUMBER, NMParam, keywords
+from pyneuromatic.gui import list_order
 from pyneuromatic.gui.param_form import ParamForm, XScale
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_ranges import PlotRange
@@ -691,6 +692,11 @@ class Main2Panel(ResultsPanel):
         names = main_output_series(self._folder)
         self._combined = combined_groups(self._folder, names)
         return list(self._combined) + names  # comparisons first
+
+    def _list_order(self, names: list[str]) -> list[str]:
+        combined = [n for n in names if n in self._combined]  # still first
+        return (list_order.ordered(combined)
+                + list_order.ordered([n for n in names if n not in self._combined]))
 
     def members(self) -> list[NMDataSeries]:
         """The data series chosen: one, or (… (all selections)) several."""

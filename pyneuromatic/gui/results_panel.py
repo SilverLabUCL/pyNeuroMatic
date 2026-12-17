@@ -20,6 +20,7 @@ from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core.nm_relation import (  # noqa: F401 (Plot x's, here before)
     epoch_array, pair_by_epoch, pairing_text, repeated_epoch)
 import pyneuromatic.core.nm_utilities as nmu
+from pyneuromatic.gui import list_order
 from pyneuromatic.gui.relation_dialog import RelationDialog
 from pyneuromatic.gui.notes_view import NotesChoices, NotesDialog, notes_owner
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
@@ -387,6 +388,8 @@ class ResultsPanel(QtWidgets.QWidget):
         previous = select or previous
         self._folder = folder
         names = self._listed_names()
+        newest = names[-1] if names else None  # (listed in the order added)
+        names = self._list_order(names)  # as the setting says (#619)
         self.folder_combo.blockSignals(True)
         self.folder_combo.clear()
         for name in names:
@@ -395,7 +398,7 @@ class ResultsPanel(QtWidgets.QWidget):
         fit_names_width(self.folder_combo, names, self.TOOLFOLDER_PREFIX)
 
         # The one before, else the newest
-        index = names.index(previous) if previous in names else len(names) - 1
+        index = names.index(previous if previous in names else newest) if names else -1
         self.folder_combo.setCurrentIndex(index)
         self.folder_combo.blockSignals(False)
         self._on_folder_changed()
@@ -408,6 +411,11 @@ class ResultsPanel(QtWidgets.QWidget):
             return []
         return [name for name in self._folder.toolfolders.keys()
                 if name.startswith(self.TOOLFOLDER_PREFIX)]
+
+    def _list_order(self, names: list[str]) -> list[str]:
+        """The Folder list's *names* (as :meth:`_listed_names`, in the order
+        added) in the list order: as added, by name, or newest first."""
+        return list_order.ordered(names)
 
     def has_results(self) -> bool:
         """True if the current folder has saved results of the tool."""

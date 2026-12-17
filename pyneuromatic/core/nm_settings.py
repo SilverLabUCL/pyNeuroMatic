@@ -37,6 +37,9 @@ TRACE_SYMBOLS = ("none", "circle", "square", "triangle", "diamond", "plus", "cro
 RUN_DISPLAYS = ("off", "each", "ask")
 # The panel pyNM opens on (#592): Home, or a tool
 START_TOOLS = ("Home", "Main", "Stats", "Spike", "Fit")
+# The order of the GUI's lists of folders, subfolders, arrays and data series
+# (#619): the order added (old to new, new to old), or by name (A to Z, Z to A)
+LIST_ORDERS = ("added", "newest", "name", "name_reverse")
 
 
 class NMSettings(NMToolConfig):
@@ -63,6 +66,12 @@ class NMSettings(NMToolConfig):
         lock_imported: Lock an imported data series, so its arrays
             cannot be changed or deleted until it's unlocked (#549); also
             asked by the import options. (The file on disk is never changed.)
+        list_order: The order of the GUI's lists of folders, subfolders,
+            arrays and data series (#619): ``"added"`` (the default; the
+            order they were added, old to new), ``"newest"`` (the order
+            added, new to old), ``"name"`` (A to Z; case-insensitive,
+            numbers in order) or ``"name_reverse"`` (Z to A). Display
+            only: a folder's own order doesn't change.
         notes_as_commands: Adding, editing and deleting a note is a command
             (replayed, and in an exported command history), not a history
             message (#510).
@@ -95,6 +104,7 @@ class NMSettings(NMToolConfig):
         "ask_import_options": {"type": bool, "default": True},
         "lock_imported": {"type": bool, "default": True},  # #549
         "notes_as_commands": {"type": bool, "default": False},  # #510
+        "list_order": {"type": str, "default": "added", "choices": list(LIST_ORDERS)},  # #619
         # The Plot's traces (#465)
         "plot_trace_color": {"type": str, "default": "#000000"},
         "plot_trace_width": {"type": float, "default": 2.0, "min": 0.5, "max": 10.0},

@@ -5,6 +5,7 @@ from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
 
+from pyneuromatic.gui import list_order
 from pyneuromatic.gui.transform_dialog import MARK, MARK_STYLE, steps_tooltip
 from pyneuromatic.gui.selection_model import (
     ALL_CHANNELS,
@@ -410,21 +411,25 @@ class SelectionStrip(QtWidgets.QWidget):
     def _options_for_selection(self, selection: dict) -> dict[str, list[tuple[str, object]]]:
         manager = self._selection_model.manager
         options: dict[str, list[tuple[str, object]]] = {
-            "folder": [(name, name) for name in manager.folders.keys()],
+            "folder": [(name, name) for name in list_order.ordered(manager.folders.keys())],
         }
         folder = selection.get("folder")
         if folder is None:
             return options
-        options["toolfolder"] = [(name, name) for name in folder.toolfolders.keys()]
+        # In the list order (#619): as added, by name, or newest first
+        options["toolfolder"] = [(name, name)
+                                 for name in list_order.ordered(folder.toolfolders.keys())]
         context = selection.get("toolfolder") or folder
         # Numeric arrays only: text arrays (e.g. ST_w0_data) can't be analysed
-        options["data"] = [(name, name) for name, data in context.data.items()
+        options["data"] = [(name, name) for name, data in list_order.ordered(
+                           context.data.items(), lambda item: item[0])
                            if not is_text_array(data)]
         options["data_set"] = [(name, name) for name in context.data.sets.keys()]
         # A lock marks series whose arrays cannot be changed
         options["dataseries"] = [
             (f"🔒 {name}" if series.locked else name, name)
-            for name, series in context.dataseries.items()
+            for name, series in list_order.ordered(context.dataseries.items(),
+                                                   lambda item: item[0])
         ]
 
         dataseries = selection.get("dataseries")
