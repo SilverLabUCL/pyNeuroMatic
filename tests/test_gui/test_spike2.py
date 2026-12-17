@@ -582,14 +582,23 @@ def test_delete_with_or_without_its_waveforms(app, monkeypatch):
 
     panel._folder_actions._choose = choose
     panel.folder_combo.setCurrentIndex(panel.folder_combo.findData(second.name))
+    history = app.manager.command_history  # its buffer: a copy each time
+    count = len(history.buffer)
     panel.delete_folder_action.trigger()  # the box not ticked: kept
+    assert [e["command"] for e in history.buffer][count:] == [  # one command, as before
+        f"nm.folders['Demo'].toolfolders.pop('{second.name}')"]
     assert second.name not in folder.toolfolders
     assert "spike waveforms are in the folder (data series SPK1_)" in asked[-1][0]
     assert asked[-1][1] and "SPK1_A0" in folder.data and "SPK1_" in folder.dataseries
     ticked = True
     panel.folder_combo.setCurrentIndex(panel.folder_combo.findData(first.name))
+    count = len(history.buffer)
     panel.delete_folder_action.trigger()
     assert first.name not in folder.toolfolders
+    # Two commands (#639): the waveforms, then the subfolder; none per array
+    assert [e["command"] for e in history.buffer][count:] == [
+        f"nm.spike.delete_waveforms(nm.folders['Demo'].toolfolders['{first.name}'])",
+        f"nm.folders['Demo'].toolfolders.pop('{first.name}')"]
     assert not [n for n in folder.data.keys() if n.startswith("SPK_")]
     assert "SPK_" not in folder.dataseries
     assert "SPK1_A0" in folder.data  # another subfolder's: kept

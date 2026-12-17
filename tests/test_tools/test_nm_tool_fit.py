@@ -2043,6 +2043,30 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
             self.fit.clear_fit(second, "RecordA%d" % i)
         self.assertNotIn("Fit1_Record", self.folder.dataseries)
 
+    def test_delete_curves_is_one_command(self):
+        """nm.fit.delete_curves: one command, not one per curve (#639); the
+        commands, re-run on a fresh manager, give the same result."""
+        f = self._run()
+        self.nm.command_history.enabled = True
+        self.nm.command_history.clear()
+        deleted = self.fit.delete_curves(f)
+        self.folder.toolfolders.pop(f.name)
+        commands = [e["command"] for e in self.nm.command_history.buffer]
+        self.assertEqual(commands, [
+            "nm.fit.delete_curves(nm.folders['Demo'].toolfolders['%s'])" % f.name,
+            "nm.folders['Demo'].toolfolders.pop('%s')" % f.name])
+        self.assertEqual(len(deleted), 10)  # 5 curves, 5 residuals
+        other, other_folder, other_series = _nm_series()
+        other.fit.func_name = "exp"
+        other.fit.results_fit_array = other.fit.results_residuals = True
+        other.fit.run_selection(other_series, channel="A", epochs="all")
+        for command in commands:
+            exec(command, {"nm": other})
+        self.assertFalse([n for n in other_folder.data.keys()
+                          if n.startswith(("Fit_", "Res_"))])
+        self.assertNotIn("Fit_Record", other_folder.dataseries)
+        self.assertNotIn(f.name, other_folder.toolfolders)
+
     def test_stats_of_the_curves(self):
         self._run()
         self._run()  # Fit1_Record

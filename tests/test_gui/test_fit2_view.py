@@ -103,15 +103,24 @@ def test_delete_with_or_without_its_curves(app):
 
     fit2._folder_actions._choose = choose
     ticked = False  # the second run's: its curves kept
+    history = app.manager.command_history  # its buffer: a copy each time
+    count = len(history.buffer)
     fit2.delete_folder_action.trigger()
+    assert [e["command"] for e in history.buffer][count:] == [  # one command, as before
+        "nm.folders['Demo'].toolfolders.pop('Fit_Exp_Record_A_All_1')"]
     assert "Fit_Exp_Record_A_All_1" not in folder.toolfolders
     assert "Fit1_RecordA0" in folder.data and "Fit1_Record" in folder.dataseries
     message, enabled = asked[-1]
     assert "Fit1_Record, Res1_Record" in message and enabled
     ticked = True  # the first run's: its curves too, and their data series
     fit2.folder_combo.setCurrentIndex(fit2.folder_combo.findData("Fit_Exp_Record_A_All_0"))
+    count = len(history.buffer)
     fit2.delete_folder_action.trigger()
     assert "Fit_Record, Res_Record" in asked[-1][0] and asked[-1][1]
+    # Two commands (#639): the curves, then the subfolder; none per array
+    assert [e["command"] for e in history.buffer][count:] == [
+        "nm.fit.delete_curves(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'])",
+        "nm.folders['Demo'].toolfolders.pop('Fit_Exp_Record_A_All_0')"]
     assert "Fit_Exp_Record_A_All_0" not in folder.toolfolders
     assert not [n for n in folder.data.keys() if n.startswith(("Fit_", "Res_"))]
     assert "Fit_Record" not in folder.dataseries and "Res_Record" not in folder.dataseries
