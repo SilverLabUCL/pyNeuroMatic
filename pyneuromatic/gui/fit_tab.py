@@ -7,8 +7,9 @@ the trace shown (an epoch, or a Data Set's array) and saves nothing: its
 curve is drawn over the trace and its values fill the table's Fit column.
 The table's right-click menu (#580): Use Fit as guesses copies them to
 Guess; Plot guess draws, once, the curve the guesses make.
-Run saves FT_ arrays in a Fit subfolder; while stepping, each trace's
-fitted curve is drawn.
+Run saves FT_ arrays in a Fit subfolder, and the fit curves (Fit_) and
+residuals (Res_) in the folder, as data series (#622); while stepping,
+each trace's fitted curve is drawn.
 
 Fit2 (#572) shows the saved results: a Fit subfolder's FT_ arrays, fit
 curves (over their data) and residuals, in the Plot and Table panels' Fit2
@@ -70,8 +71,9 @@ class FitToolTab(SelectionRunTab):
     CURVE_COLOR = UNSAVED_COLOR
     SAVED_COLOR = SAVED_COLOR
     RUN_TIP = ("Fit the function to each selected trace and save the results "
-               "in a Fit subfolder: FT_ arrays (a row per trace) and Fit_ "
-               "curves. Esc or Progress Cancel stops the run")
+               "in a Fit subfolder (FT_ arrays, a row per trace), and the Fit_ "
+               "curves in the folder, as a data series. Esc or Progress Cancel "
+               "stops the run")
     NONLINEAR = ("exp", "exp2", "gauss", "boltzmann")  # fits that start from guesses
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
@@ -273,13 +275,13 @@ class FitToolTab(SelectionRunTab):
         try_row.addWidget(self.fit_trace_button)
         self.save_fit_button = QtWidgets.QPushButton("Save", self)
         self.save_fit_button.setToolTip(
-            "Save this trace's fit to its subfolder: fit values and "
-            "Fit_ (Res_) array")
+            "Save this trace's fit to its subfolder: fit values, and its "
+            "Fit_ (Res_) array in the folder")
         try_row.addWidget(self.save_fit_button)
         self.clear_fit_button = QtWidgets.QPushButton("Clear", self)
         self.clear_fit_button.setToolTip(
-            "Clear this trace's fit in its subfolder: NaN values, delete Fit_ "
-            "(Res_) array")
+            "Clear this trace's fit in its subfolder: NaN values, and delete "
+            "its Fit_ (Res_) array from the folder")
         try_row.addWidget(self.clear_fit_button)
         self.next_trace_button = self._step_button("next", "Next trace")
         try_row.addWidget(self.next_trace_button)

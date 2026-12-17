@@ -427,7 +427,7 @@ def test_settings_options(app):
     assert tool.results_all_epochs and tool.config.results_all_epochs
     app.selection_model.update(epoch_set="All")
     tab.run_button.click()
-    assert "Res_RecordA0" in app.folder.toolfolders["Fit_Exp_Record_A_All_0"].data
+    assert "Res_RecordA0" in app.folder.data  # in the folder (#622)
     with pytest.raises(KeyError):
         tab.set_config_option("nothing", True)
 

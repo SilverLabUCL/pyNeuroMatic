@@ -64,6 +64,61 @@ def test_a_run_shows_its_fit_curves_in_fit2(app):
     assert plot.curves_plot.shown.groups[0].background == []
 
 
+def test_a_second_run_shows_its_own_curves(app):
+    """The curves are in the folder (#622): a second run's are Fit1_, and
+    Fit2 shows each subfolder's own."""
+    tab, fit2 = app.fit, app.fit2
+    tab.run_button.click()  # Overwrite off: Fit_Exp_Record_A_All_1, Fit1_
+    assert fit2.toolfolder().name == "Fit_Exp_Record_A_All_1"
+    shown = tab.plot_view.curves_plot.shown
+    assert shown.title == "Fit_Exp_Record_A_All_1: Fit1_ (3 fit curves)"
+    group = shown.groups[0]
+    assert [d.name for d in group.arrays] == ["Fit1_RecordA0", "Fit1_RecordA1",
+                                              "Fit1_RecordA2"]
+    assert [d.name for d in group.background] == ["RecordA0", "RecordA1", "RecordA2"]
+    assert "Fit1_Record" in app.folder.dataseries
+    combo = fit2.array_combo  # listed by its own prefixes; the keys as before
+    labels = {combo.itemData(i): combo.itemText(i) for i in range(combo.count())}
+    assert (labels[CURVES], labels["Res_"]) == ("Fit1_", "Res1_")
+    fit2.folder_combo.setCurrentIndex(fit2.folder_combo.findData("Fit_Exp_Record_A_All_0"))
+    labels = {combo.itemData(i): combo.itemText(i) for i in range(combo.count())}
+    assert (labels[CURVES], labels["Res_"]) == ("Fit_", "Res_")
+    fit2.select_array(CURVES)
+    fit2.plot_selected()
+    assert [d.name for d in tab.plot_view.curves_plot.shown.groups[0].arrays] == [
+        "Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+
+
+def test_delete_with_or_without_its_curves(app):
+    """Folder ⋯ › Delete…: the subfolder; its fit curves and residuals, in
+    the folder (#622), kept unless the box is ticked."""
+    tab, fit2, folder = app.fit, app.fit2, app.folder
+    tab.run_button.click()  # a second run: Fit1_, Res1_
+    asked = []
+
+    def choose(title, **options):
+        check = options["extras"][0][1]  # as the prompt shows them, while open
+        asked.append((options["message"](options["current"]), check.enabled(options["current"])))
+        return (options["current"], None, ticked)
+
+    fit2._folder_actions._choose = choose
+    ticked = False  # the second run's: its curves kept
+    fit2.delete_folder_action.trigger()
+    assert "Fit_Exp_Record_A_All_1" not in folder.toolfolders
+    assert "Fit1_RecordA0" in folder.data and "Fit1_Record" in folder.dataseries
+    message, enabled = asked[-1]
+    assert "Fit1_Record, Res1_Record" in message and enabled
+    ticked = True  # the first run's: its curves too, and their data series
+    fit2.folder_combo.setCurrentIndex(fit2.folder_combo.findData("Fit_Exp_Record_A_All_0"))
+    fit2.delete_folder_action.trigger()
+    assert "Fit_Record, Res_Record" in asked[-1][0] and asked[-1][1]
+    assert "Fit_Exp_Record_A_All_0" not in folder.toolfolders
+    assert not [n for n in folder.data.keys() if n.startswith(("Fit_", "Res_"))]
+    assert "Fit_Record" not in folder.dataseries and "Res_Record" not in folder.dataseries
+    assert "Fit1_RecordA0" in folder.data  # another subfolder's: kept
+    assert "RecordA0" in folder.data  # the data fitted, of course
+
+
 def test_only_fit_subfolders_are_listed(app):
     app.folder.toolfolders.new("Stats_Record_A_All_0")  # another tool's
     fit2 = app.fit2

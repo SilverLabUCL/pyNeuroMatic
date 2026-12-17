@@ -185,6 +185,23 @@ def test_deleting_the_subfolder_keeps_them():
     assert "SPK_" in folder.dataseries
 
 
+def test_delete_waveforms():
+    """A subfolder's waveforms deleted, and their data series (Spike2's
+    Delete… with its box ticked); another's kept."""
+    from pyneuromatic.tools.nm_tool_spike import delete_waveforms
+    nm, folder, series = _demo()
+    first = _run(nm, series)
+    _waveforms(nm)  # SPK_
+    second = _run(nm, series)
+    _waveforms(nm)  # SPK1_
+    deleted = delete_waveforms(first)
+    assert deleted and all(n.startswith("SPK_") for n in deleted)
+    assert not _names(folder, "SPK_") and "SPK_" not in folder.dataseries
+    assert waveform_prefix(first) is None  # noted: none
+    assert delete_waveforms(first) == []
+    assert waveform_prefix(second) == "SPK1_" and _names(folder, "SPK1_")
+
+
 def test_stats_on_spk_and_spk1():
     nm, folder, series = _demo()
     nm.spike.overwrite = False

@@ -2,7 +2,8 @@
 
 Choose a Fit subfolder (Folder) and an array in it (Array): an FT_ array
 (a parameter, its error, R², χ², Converged: a row per trace fitted), the
-fit curves (Fit_, listed as one) or the residuals (Res_, as one). Array ⋯ ›
+fit curves (Fit_, listed as one) or the residuals (Res_, as one): the
+subfolder's, saved in the folder (#622). Array ⋯ ›
 Plot plots an FT_ array against its epochs (Plot x: epoch) and the fit
 curves over the data they fit; Table shows the chosen array's table: the
 FT_ arrays side by side (a row per trace), or the fit curves or residuals
@@ -12,12 +13,14 @@ array's summary, or every trace's fit (All epochs), as Stats2's.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_data import NMData
+from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.context_views import ValuesPlot
 from pyneuromatic.gui.main_tab import ChannelArrays, PlotOptions, Selected, SelectionPlot
@@ -25,6 +28,7 @@ from pyneuromatic.gui.plot_marks import SAVED_COLOR
 from pyneuromatic.gui.results_panel import (
     FIT_WINDOW_ARRAYS, ResultsPanel, note_fields, runs_text)
 from pyneuromatic.gui.results_tables import ResultsTables
+from pyneuromatic.tools.nm_tool_fit import curve_arrays, curve_prefixes, curve_source
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
 # The fit curves and residuals, an array per trace, listed as one each
@@ -50,11 +54,10 @@ def ft_arrays(toolfolder: NMToolFolder, window: bool = False) -> list[str]:
 
 
 def per_trace(toolfolder: NMToolFolder, prefix: str) -> list[NMData]:
-    """The subfolder's arrays named *prefix* + a trace's name (Fit_RecordA0...),
-    in the order of the rows (a refitted trace's is made last, #578)."""
-    arrays = [d for name, d in toolfolder.data.items() if name.startswith(prefix)]
-    order = {path.rsplit(".", 1)[-1]: i for i, path in enumerate(data_paths(toolfolder))}
-    return sorted(arrays, key=lambda d: order.get(d.name[len(prefix):], len(order)))
+    """The subfolder's fit curves (*prefix* "Fit_") or residuals ("Res_"),
+    an array per trace in the folder (#622; e.g. Fit_RecordA0, or Fit1_
+    with a run number), in the order of the rows."""
+    return curve_arrays(toolfolder, prefix)
 
 
 def data_paths(toolfolder: NMToolFolder) -> list[str]:
@@ -126,6 +129,15 @@ class FitTables(ResultsTables):
         super().__init__(parent)
         self.title_label.setStyleSheet("")  # plain, as the Plot's title (Fit2Panel.title)
 
+    def _column_data(self, toolfolder: NMToolFolder, name: str):
+        """Column *name*'s array: an FT_ array, or a fit curve or residuals,
+        in the subfolder's folder (#622)."""
+        data = toolfolder.data.get(name)
+        if data is not None:
+            return data
+        folder = getattr(toolfolder, "_parent", None)
+        return folder.data.get(name) if isinstance(folder, NMFolder) else None
+
     def _column_names(self, toolfolder: NMToolFolder, key, **_options) -> list[str]:
         if key in (CURVES, RESIDUALS):
             return [d.name for d in per_trace(toolfolder, key)]
@@ -155,14 +167,15 @@ class FitTables(ResultsTables):
 
     def _header(self, name: str, key) -> str:
         if key in (CURVES, RESIDUALS):
-            return name[len(key):]  # Fit_RecordA0: RecordA0
+            return re.sub(r"^(Fit|Res)\d*_", "", name)  # Fit1_RecordA0: RecordA0
         return name[len("FT_"):]  # FT_Tau: Tau
 
     def _title(self, toolfolder: NMToolFolder, key) -> str:
+        prefix = curve_prefixes(toolfolder).get(key, key)  # e.g. Fit1_ (#622)
         if key == CURVES:
-            return f"{toolfolder.name}  {CURVES} fit curves (a column each)"
+            return f"{toolfolder.name}  {prefix} fit curves (a column each)"
         if key == RESIDUALS:
-            return f"{toolfolder.name}  {RESIDUALS} residuals (a column each)"
+            return f"{toolfolder.name}  {prefix} residuals (a column each)"
         return toolfolder.name
 
 
@@ -381,6 +394,14 @@ class Fit2Panel(ResultsPanel):
                 names.append(prefix)
         return names
 
+    def _array_label(self, name: str) -> str:
+        """The fit curves and residuals by the subfolder's own prefix (#622),
+        e.g. "Fit1_" for a second run's; an FT_ array by its name."""
+        toolfolder = self.toolfolder()
+        if name in (CURVES, RESIDUALS) and toolfolder is not None:
+            return curve_prefixes(toolfolder).get(name, name)
+        return name
+
     def default_array(self) -> str | None:
         """The fit curves, if saved (e.g. after a run), else the first FT_ array."""
         names = self._array_names()
@@ -421,7 +442,8 @@ class Fit2Panel(ResultsPanel):
         if name in (CURVES, RESIDUALS):
             n = len(per_trace(toolfolder, name))
             noun = "fit curves" if name == CURVES else "residuals"
-            return f"{toolfolder.name}: {name} ({n} {noun})"
+            prefix = curve_prefixes(toolfolder).get(name, name)  # e.g. Fit1_ (#622)
+            return f"{toolfolder.name}: {prefix} ({n} {noun})"
         data = toolfolder.data.get(name)
         n = len(data.nparray) if data is not None and data.nparray is not None else 0
         return f"{toolfolder.name}: {name} ({n} {'trace' if n == 1 else 'traces'})"
@@ -448,7 +470,7 @@ class Fit2Panel(ResultsPanel):
             return None
         background = []
         if name == CURVES and self.data_action.isChecked():
-            background = [d for d in (self.fitted_data(c.name[len(CURVES):])
+            background = [d for d in (self.fitted_data(curve_source(c))
                                       for c in curves) if d is not None]
         selected = Selected(self.title(name),
                             [ChannelArrays(name, curves, background=background)])
