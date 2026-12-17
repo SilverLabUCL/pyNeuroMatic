@@ -1,7 +1,8 @@
 """Home (#592): the tool rail's first panel, shown when pyNM starts.
 
-The pyNeuroMatic logo (icons/logo.png), its version, how to get started (tied to the
-window's layout: the File menu, the selection strip, the Plot's < >, the
+The pyNeuroMatic logo (icons/logo.png, or logo-dark.png on a dark
+background, #635), its version, how to get started (tied to the window's
+layout: the File menu, the selection strip, the Plot's < >, the
 tool rail), and buttons to open data or the demo data (#598) and to visit
 the project's page. Not a tool: no Run, Progress or results tab; the Plot,
 Table and Browser on the right are as they are, so data opened from here
@@ -49,7 +50,7 @@ class HomePanel(QtWidgets.QWidget):
     """Home: the logo, version, getting started, Open / Import…, Open Demo
     Data and GitHub."""
 
-    LOGO_HEIGHT = 100  # pixels (the logo is about 3 times as wide)
+    LOGO_HEIGHT = 100  # pixels (the logo is about 3.4 times as wide)
 
     # Open / Import…: the File menu's (the app connects it)
     open_requested = QtCore.pyqtSignal()
@@ -66,7 +67,7 @@ class HomePanel(QtWidgets.QWidget):
 
         # The logo (its trace's two spikes the M), with the version below
         self.logo_label = QtWidgets.QLabel(self)
-        self.logo_label.setPixmap(self._pixmap("logo.png", height=self.LOGO_HEIGHT))
+        self._show_logo()
         self.logo_label.setAccessibleName("pyNeuroMatic")
         center = QtCore.Qt.AlignmentFlag.AlignHCenter
         layout.addWidget(self.logo_label, alignment=center)  # centred in the panel
@@ -105,6 +106,21 @@ class HomePanel(QtWidgets.QWidget):
         buttons.addStretch(1)
         layout.addLayout(buttons)
         layout.addStretch(1)
+
+    def logo_name(self) -> str:
+        """The logo for the panel's background: dark text on a light one,
+        light text on a dark one (#635)."""
+        dark = self.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+        return "logo-dark.png" if dark else "logo.png"
+
+    def _show_logo(self) -> None:
+        self.logo_label.setPixmap(self._pixmap(self.logo_name(), height=self.LOGO_HEIGHT))
+
+    def changeEvent(self, event: QtCore.QEvent) -> None:
+        """A light or dark appearance chosen while open: the logo to match."""
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._show_logo()
 
     @staticmethod
     def _pixmap(name: str, height: int) -> QtGui.QPixmap:
