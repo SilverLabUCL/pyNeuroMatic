@@ -177,7 +177,7 @@ def delete_curves(toolfolder) -> list[str]:
     try:
         for kind in CURVE_KINDS:
             for data in curve_arrays(toolfolder, kind):
-                folder.data.pop(data.name)
+                folder.data.pop(data.name, quiet=True)  # one command (#639)
                 deleted.append(data.name)
     finally:
         NMToolFit.curve_series(folder, prefixes.values())
@@ -1259,6 +1259,24 @@ class NMToolFit(NMTool):
         saved = [prefixes[k] + n for k in kinds for n in names]
         return {"prefixes": prefixes, "suggested": suggested, "names": saved,
                 "skipped": skipped}
+
+    @nmch.records_command
+    def delete_curves(self, toolfolder: NMToolFolder) -> list[str]:
+        """Delete *toolfolder*'s fit curves and residuals from its folder, and
+        their data series (#622), as one command (#639), e.g.::
+
+            nm.fit.delete_curves(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'])
+
+        Returns:
+            The names deleted.
+
+        Raises:
+            RuntimeError: A curve is in a locked data series, or other
+                arrays take their x values from it.
+        """
+        deleted = delete_curves(toolfolder)  # the module's
+        nmch.add_nm_command("%s.delete_curves(%s)" % (self._name, nm_ref(toolfolder)))
+        return deleted
 
     def choose_curve_prefixes(self, folder: NMFolder, kinds, names) -> dict[str, str]:
         """The prefixes a subfolder's curves of *kinds* ("Fit_", "Res_") of

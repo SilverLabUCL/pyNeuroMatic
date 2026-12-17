@@ -238,3 +238,27 @@ def test_recorded_commands_run_again():
         assert np.array_equal(folder.data[name].nparray, other_folder.data[name].nparray)
     for name, sub in folder.toolfolders.items():
         assert waveform_prefix(other_folder.toolfolders[name]) == waveform_prefix(sub)
+
+
+def test_delete_waveforms_is_one_command():
+    """nm.spike.delete_waveforms: one command, not one per waveform (#639);
+    the commands, re-run on a fresh manager, give the same result."""
+    nm, folder, series = _demo(command_history=True)
+    sub = _run(nm, series)
+    made = _waveforms(nm)
+    assert len(made) > 2
+    nm.command_history.clear()
+    deleted = nm.spike.delete_waveforms(sub)
+    folder.toolfolders.pop(sub.name)
+    commands = [e["command"] for e in nm.command_history.buffer]
+    assert commands == [
+        "nm.spike.delete_waveforms(nm.folders['Demo'].toolfolders['%s'])" % sub.name,
+        "nm.folders['Demo'].toolfolders.pop('%s')" % sub.name]
+    assert sorted(deleted) == sorted(d.name for d in made)
+    other, other_folder, other_series = _demo()
+    _run(other, other_series)
+    _waveforms(other)
+    for command in commands:
+        exec(command, {"nm": other})
+    assert not _names(other_folder, "SPK_") and "SPK_" not in other_folder.dataseries
+    assert sub.name not in other_folder.toolfolders

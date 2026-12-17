@@ -163,7 +163,7 @@ def delete_waveforms(toolfolder) -> list[str]:
     deleted = []
     for data in waveform_data(toolfolder):
         if data is not None and made_by_spike(data):
-            folder.data.pop(data.name)
+            folder.data.pop(data.name, quiet=True)  # one command (#639)
             deleted.append(data.name)
     for key in [k for k in folder.dataseries.keys() if k.lower() == prefix.lower()]:
         series = folder.dataseries.get(key)
@@ -1407,6 +1407,24 @@ class NMToolSpike(NMTool):
                 if any(data is source for data in channel.data):
                     return channel.name
         return None
+
+    @nmch.records_command
+    def delete_waveforms(self, toolfolder: NMToolFolder) -> list[str]:
+        """Delete *toolfolder*'s waveforms from its folder, and their data
+        series (#617), as one command (#639), e.g.::
+
+            nm.spike.delete_waveforms(nm.folders['Demo'].toolfolders['Spike_Record_A_All_0'])
+
+        Returns:
+            The names deleted.
+
+        Raises:
+            RuntimeError: A waveform is in a locked data series, or other
+                arrays take their x values from it.
+        """
+        deleted = delete_waveforms(toolfolder)  # the module's
+        nmch.add_nm_command("%s.delete_waveforms(%s)" % (self._name, nm_ref(toolfolder)))
+        return deleted
 
     def waveforms_prefix(self, toolfolder: NMToolFolder | None = None,
                          prefix: str | None = None) -> str:

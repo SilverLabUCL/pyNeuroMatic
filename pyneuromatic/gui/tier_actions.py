@@ -1545,12 +1545,23 @@ class FolderActions(TierActions):
         """Delete subfolder *name*'s arrays in *folder* (a Fit subfolder's
         curves, a Spike subfolder's waveforms) and their data series; one
         that can't be (e.g. a locked data series) is kept, and said."""
-        from pyneuromatic.tools.nm_tool_fit import delete_curves
-        from pyneuromatic.tools.nm_tool_spike import delete_waveforms
+        from pyneuromatic.tools.nm_tool_fit import curve_prefixes, delete_curves
+        from pyneuromatic.tools.nm_tool_spike import delete_waveforms, waveform_prefix
 
         toolfolder = folder.toolfolders[name]
+        manager = self._selection.manager
+        fit, spike = getattr(manager, "fit", None), getattr(manager, "spike", None)
+        deleted: list[str] = []
         try:
-            return delete_curves(toolfolder) + delete_waveforms(toolfolder)
+            # One command each (#639), e.g. nm.spike.delete_waveforms(...),
+            # not one per array
+            if curve_prefixes(toolfolder):
+                deleted += (fit.delete_curves(toolfolder) if fit is not None
+                            else delete_curves(toolfolder))
+            if waveform_prefix(toolfolder) is not None:
+                deleted += (spike.delete_waveforms(toolfolder) if spike is not None
+                            else delete_waveforms(toolfolder))
+            return deleted
         except RuntimeError as error:
             self._show_message("Delete Subfolder", "Some arrays were kept: %s" % error,
                                warning=True)
