@@ -1946,7 +1946,8 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
         self.assertFalse([n for n in f.data.keys() if n.startswith(("Fit_", "Res_"))])
         self.assertEqual(list(f.dataseries.keys()), [])  # none in the subfolder
         self.assertEqual(curve_prefixes(f), {"Fit_": "Fit_", "Res_": "Res_"})
-        self.assertIn("Curves: Fit_, Res_", [str(n["note"]) for n in f.notes])
+        self.assertIn("Curves: Fit_ (fit curves), Res_ (residuals)",
+                      [str(n["note"]) for n in f.notes])
         curve = self.folder.data["Fit_RecordA2"]
         self.assertTrue(made_by_fit(curve))
         self.assertIn("NMFitCurve(source=RecordA2, func_name='exp', "
@@ -2085,6 +2086,128 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
         self.assertNotIn("Fit_RecordA1", theirs)
         np.testing.assert_allclose(other_folder.data["Fit1_RecordA3"].nparray,
                                    self.folder.data["Fit1_RecordA3"].nparray)
+
+
+class TestNMToolFitOutputPrefix(unittest.TestCase):
+    """A run's own prefix for its curves (#638), as Main's output_prefix:
+    the residuals' derived from it; suggested otherwise, saying why a prefix
+    was skipped."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.fit.results_fit_array = self.fit.results_residuals = True
+        self.names = ["RecordA%d" % i for i in range(5)]
+
+    def _run(self):
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        return self.fit.toolfolder
+
+    def test_residuals_prefix(self):
+        from pyneuromatic.tools.nm_tool_fit import residuals_prefix
+        self.assertEqual(residuals_prefix("Fit1_"), "Res1_")
+        self.assertEqual(residuals_prefix("FitExp_"), "ResExp_")
+        self.assertEqual(residuals_prefix("Exp_"), "Res_Exp_")
+
+    def test_suggested_and_why_skipped(self):
+        plan = self.fit.curves_plan(self.folder, self.names)
+        self.assertEqual(plan["suggested"], "Fit_")
+        self.assertEqual(plan["prefixes"], {"Fit_": "Fit_", "Res_": "Res_"})
+        self.assertEqual(plan["names"][:2], ["Fit_RecordA0", "Fit_RecordA1"])
+        self.assertEqual(plan["skipped"], [])
+        self._run()  # after an earlier fit: Fit1_, nothing to explain
+        plan = self.fit.curves_plan(self.folder, self.names)
+        self.assertEqual((plan["suggested"], plan["skipped"]), ("Fit1_", []))
+        # Arrays Fit didn't make: skipped, and said why
+        nm, folder, _series = _nm_series()
+        folder.data.new("Fit_RecordA0", nparray=np.zeros(3))
+        plan = nm.fit.curves_plan(folder, self.names)
+        self.assertEqual(plan["suggested"], "Fit1_")
+        self.assertEqual(plan["skipped"], [("Fit_", "Fit_RecordA0")])
+
+    def test_a_runs_own_prefix(self):
+        self.fit.output_prefix = "FitExp_"
+        f = self._run()
+        self.assertIsNone(self.fit.output_prefix)  # one run's
+        self.assertEqual(curve_prefixes(f), {"Fit_": "FitExp_", "Res_": "ResExp_"})
+        self.assertIn("Curves: FitExp_ (fit curves), ResExp_ (residuals)",
+                      [str(n["note"]) for n in f.notes])
+        self.assertIn("FitExp_RecordA0", self.folder.data)
+        self.assertIn("ResExp_RecordA4", self.folder.data)
+        self.assertIn("FitExp_Record", self.folder.dataseries)
+        self._run()  # the next: suggested again (Fit_ is free)
+        self.assertEqual(curve_prefixes(self.fit.toolfolder)["Fit_"], "Fit_")
+
+    def test_refused_before_anything_is_fitted(self):
+        mine = self.folder.data.new("Mine_RecordA0", nparray=np.zeros(3))
+        self.fit.overwrite = True  # never over arrays Fit didn't make
+        self.fit.output_prefix = "Mine_"
+        with self.assertRaises(ValueError):
+            self._run()
+        self.assertEqual(list(self.folder.toolfolders.keys()), [])
+        np.testing.assert_array_equal(mine.nparray, np.zeros(3))
+        self.fit.overwrite = False
+        self._run()  # Fit_
+        self.fit.output_prefix = "Fit_"  # another fit's, Overwrite off
+        with self.assertRaisesRegex(ValueError, "turn on Overwrite"):
+            self._run()
+        self.assertEqual(len(self.folder.toolfolders), 1)
+        self.fit.overwrite = True  # replaced
+        self.fit.output_prefix = "Fit_"
+        self._run()
+        self.assertEqual(curve_prefixes(self.fit.toolfolder)["Fit_"], "Fit_")
+
+    def test_not_a_prefix(self):
+        for bad in ("", "1Fit_", "Fit-1_", "Fit 1"):
+            with self.assertRaises(ValueError):
+                self.fit.output_prefix = bad
+        with self.assertRaises(TypeError):
+            self.fit.output_prefix = 3
+
+    def test_a_prefix_not_starting_with_fit(self):
+        self.fit.output_prefix = "Exp_"
+        f = self._run()
+        self.assertEqual(curve_prefixes(f), {"Fit_": "Exp_", "Res_": "Res_Exp_"})
+
+    def test_the_older_note(self):
+        """A subfolder noted as #622 wrote it ("Curves: Fit1_, Res1_")."""
+        f = self._run()
+        f.notes.add("Curves: Fit1_, Res1_")
+        self.assertEqual(curve_prefixes(f), {"Fit_": "Fit1_", "Res_": "Res1_"})
+
+    def test_residuals_only(self):
+        self.fit.results_fit_array = False
+        self.fit.output_prefix = "Exp_"
+        f = self._run()
+        self.assertEqual(curve_prefixes(f), {"Res_": "Res_Exp_"})
+        self.assertIn("Res_Exp_RecordA0", self.folder.data)
+        self.assertNotIn("Exp_RecordA0", self.folder.data)
+
+    def test_by_hand_as_before(self):
+        """A subfolder made by hand is named at its first save, as before: an
+        output prefix is left for the next run."""
+        self.fit.output_prefix = "FitExp_"
+        manual = self.fit.new_results(self.series, channel="A", epochs="all")
+        self.assertEqual(self.fit.output_prefix, "FitExp_")
+        self.fit.save_fit(manual, self.series.channels["A"].data[0])
+        self.assertEqual(curve_prefixes(manual)["Fit_"], "Fit_")
+        self.assertEqual(curve_prefixes(self._run())["Fit_"], "FitExp_")
+
+    def test_recorded_commands_run_again(self):
+        self.nm.command_history.enabled = True
+        self.nm.command_history.clear()
+        self.fit.output_prefix = "FitExp_"
+        self._run()
+        commands = [e["command"] for e in self.nm.command_history.buffer]
+        self.assertEqual(commands[0], "nm.fit.output_prefix = 'FitExp_'")
+        other, other_folder, _series = _nm_series()
+        other.fit.func_name = "exp"
+        other.fit.results_fit_array = other.fit.results_residuals = True
+        for command in commands:
+            exec(command, {"nm": other})
+        self.assertIn("FitExp_RecordA0", other_folder.data)
+        self.assertIn("ResExp_RecordA0", other_folder.data)
 
 
 class TestNMToolFitWindow(unittest.TestCase):

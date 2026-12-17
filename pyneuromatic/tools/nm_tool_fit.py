@@ -40,27 +40,50 @@ from pyneuromatic.core import nm_math
 # The fit curves (Fit_) and residuals (Res_) are saved in the folder, as data
 # series, named as Main's per-array outputs (#622): Fit_RecordA0 (data series
 # Fit_Record), or with the next run number, Fit1_RecordA0, as Spike's SPK1_.
-# The Fit subfolder's note names its prefixes ("Curves: Fit1_, Res1_"), and
-# each curve's note its source, function and subfolder.
+# The Fit subfolder's note names its prefixes ("Curves: Fit1_ (fit curves),
+# Res1_ (residuals)"), and each curve's note its source, function and
+# subfolder. A run can be given its own prefix (#638), e.g. ExpFit_.
 CURVE_KINDS = ("Fit_", "Res_")
 CURVES_NOTE = "Curves: "
 CURVE_NOTE = "NMFitCurve("
+_KIND_WORDS = {"Fit_": "fit curves", "Res_": "residuals"}
+
+
+def curves_note(prefixes: dict[str, str]) -> str:
+    """The subfolder's note of its curves' *prefixes*, e.g. "Curves: ExpFit_
+    (fit curves), ResExp_ (residuals)"."""
+    return CURVES_NOTE + ", ".join("%s (%s)" % (prefix, _KIND_WORDS[kind])
+                                   for kind, prefix in prefixes.items())
 
 
 def curve_prefixes(toolfolder) -> dict[str, str]:
-    """*toolfolder*'s curves' prefixes (its last "Curves: Fit1_, Res1_"
-    note), e.g. {"Fit_": "Fit1_", "Res_": "Res1_"}; {} if it has none."""
+    """*toolfolder*'s curves' prefixes (its last "Curves: ..." note), e.g.
+    {"Fit_": "Fit1_", "Res_": "Res1_"}; {} if it has none ("Curves: none")."""
+    words = {word: kind for kind, word in _KIND_WORDS.items()}
     for note in reversed(list(getattr(toolfolder, "notes", None) or [])):
         text = str(note.get("note", ""))
-        if text.startswith(CURVES_NOTE):
-            found = {}
-            for prefix in text[len(CURVES_NOTE):].split(","):
-                prefix = prefix.strip()
-                for kind in CURVE_KINDS:
-                    if re.fullmatch(re.escape(kind[:-1]) + r"\d*_", prefix):
-                        found[kind] = prefix
-            return found
+        if not text.startswith(CURVES_NOTE):
+            continue
+        found = {}
+        for part in text[len(CURVES_NOTE):].split(","):
+            named = re.fullmatch(r"\s*([A-Za-z][A-Za-z0-9_]*) \(([a-z ]+)\)\s*", part)
+            if named and named.group(2) in words:  # e.g. "ExpFit_ (fit curves)"
+                found[words[named.group(2)]] = named.group(1)
+                continue
+            for kind in CURVE_KINDS:  # as #622 wrote it: "Fit1_, Res1_"
+                if re.fullmatch(re.escape(kind[:-1]) + r"\d*_", part.strip()):
+                    found[kind] = part.strip()
+        return found
     return {}
+
+
+def residuals_prefix(prefix: str) -> str:
+    """The residuals' prefix for curves' *prefix* (#638): "Fit" replaced by
+    "Res" (Fit1_: Res1_, FitExp_: ResExp_), else "Res_" before it (Exp_:
+    Res_Exp_)."""
+    if prefix[:3].lower() == "fit":
+        return "Res" + prefix[3:]
+    return "Res_" + prefix
 
 
 def made_by_fit(data) -> bool:
@@ -431,6 +454,9 @@ class NMToolFit(NMTool):
         # Internal run state — reset by run_init(). A row per array fitted
         # (#570): its fit (None: failed), path, and epoch number
         self._fit_results: list[dict | None] = []
+        # A run's own prefix for its curves (#638), and the prefixes it uses
+        self._output_prefix: str | None = None
+        self._run_prefixes: dict[str, str] | None = None
         self._epoch_names: list[str] = []
         self._fit_data: list[NMData] = []  # each as fitted (for its curve)
         self._data_paths: list[str] = []
@@ -1160,6 +1186,80 @@ class NMToolFit(NMTool):
                                                       key=lambda kv: (kv[0][1], kv[0][0]))),
                                     quiet=True)
 
+    @property
+    def output_prefix(self) -> str | None:
+        """The next run's own prefix for its fit curves (#638), e.g.
+        "ExpFit_" (its residuals': :func:`residuals_prefix`, "ResExp_"),
+        instead of the one suggested (:meth:`curves_plan`); used by one run,
+        then None again, as Main's."""
+        return self._output_prefix
+
+    @output_prefix.setter
+    @nmch.records_command
+    def output_prefix(self, value: str | None) -> None:
+        if value is not None:
+            self._check_prefix(value)
+        self._output_prefix = value
+        if value is not None:
+            nmch.add_nm_command("%s.output_prefix = %r" % (self._name, value))
+
+    @staticmethod
+    def _check_prefix(prefix) -> None:
+        """TypeError / ValueError if *prefix* can't start a data series'
+        names (prefix + channel + epoch, e.g. Fit1_RecordA0)."""
+        if not isinstance(prefix, str):
+            raise TypeError(nmu.type_error_str(prefix, "output_prefix", "string"))
+        parsed = nmu.parse_data_name(prefix + "RecordA0")
+        if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prefix) or parsed is None
+                or parsed[0] != prefix + "Record"):
+            raise ValueError("output prefix %r: a letter, then letters, numbers and _ "
+                             "(e.g. 'ExpFit_')" % prefix)
+
+    def curve_kinds(self) -> list[str]:
+        """What a run saves, as Fit Preferences say: "Fit_" (curves), "Res_"."""
+        return [k for k, on in (("Fit_", self.__results_fit_array),
+                                ("Res_", self.__results_residuals)) if on]
+
+    def curves_plan(self, folder: NMFolder, names, prefix: str | None = None) -> dict:
+        """How a run of arrays *names* would save its curves in *folder*
+        (#622, #638): "prefixes" ({"Fit_": "Fit1_", "Res_": "Res1_"}, as Fit
+        Preferences save them), "suggested" (the curves' prefix it would
+        choose, e.g. "Fit1_"), "names" (the arrays it would save) and
+        "skipped" ([(prefix, array)]: prefixes passed over for arrays Fit
+        didn't make, e.g. ("Fit_", "Fit_RecordA0")). *prefix*: the run's
+        own (its residuals': :func:`residuals_prefix`). Nothing is changed.
+
+        Raises:
+            ValueError: *prefix* can't be used: not a prefix, arrays Fit
+                didn't make, or (Overwrite off) another fit's curves.
+        """
+        from pyneuromatic.tools.nm_tool_main import numbered_prefix
+
+        kinds = self.curve_kinds()
+        names = [n for n in dict.fromkeys(names) if n]
+        skipped: list[tuple[str, str]] = []
+        number = 0
+        while True:
+            prefixes = {kind: numbered_prefix(kind, number) for kind in kinds}
+            reasons = [self._curves_clash(folder, p, names) for p in prefixes.values()]
+            if not any(reasons):
+                break
+            skipped += [(numbered_prefix("Fit_", number), r[1]) for r in reasons
+                        if r is not None and r[0] == "not_fit"][:1]
+            number += 1
+        suggested = numbered_prefix("Fit_", number)
+        if prefix is not None:
+            self._check_prefix(prefix)
+            own = {"Fit_": prefix, "Res_": residuals_prefix(prefix)}
+            prefixes = {kind: own[kind] for kind in kinds}
+            for p in prefixes.values():
+                reason = self._curves_clash(folder, p, names)
+                if reason is not None:
+                    raise ValueError(reason[2])
+        saved = [prefixes[k] + n for k in kinds for n in names]
+        return {"prefixes": prefixes, "suggested": suggested, "names": saved,
+                "skipped": skipped}
+
     def choose_curve_prefixes(self, folder: NMFolder, kinds, names) -> dict[str, str]:
         """The prefixes a subfolder's curves of *kinds* ("Fit_", "Res_") of
         arrays *names* would be saved with in *folder* (#622): Fit_ and
@@ -1179,13 +1279,21 @@ class NMToolFit(NMTool):
                 return prefixes
             number += 1
 
-    def _curves_clash(self, folder: NMFolder, prefix: str, names: list[str]) -> bool:
-        """Curves *prefix* + *names* can't be saved in *folder*."""
+    def _curves_clash(self, folder: NMFolder, prefix: str,
+                      names: list[str]) -> tuple[str, str, str] | None:
+        """Why curves *prefix* + *names* can't be saved in *folder*, as
+        (kind, array, message): kind "not_fit" (an array Fit didn't make) or
+        "taken" (Overwrite off: another fit's); None if they can."""
         stems = set()
         for name in names:
             existing = folder.data.get(prefix + name)
-            if existing is not None and (not made_by_fit(existing) or not self._overwrite):
-                return True
+            if existing is not None and not made_by_fit(existing):
+                return ("not_fit", existing.name, "%s exists and wasn't made by Fit: "
+                        "type another prefix" % existing.name)
+            if existing is not None and not self._overwrite:
+                return ("taken", existing.name, "%s holds another fit's curves "
+                        "(%s): turn on Overwrite to replace them, or type another "
+                        "prefix" % (prefix, existing.name))
             parsed = nmu.parse_data_name(prefix + name)
             if parsed is not None:
                 stems.add(parsed[0].lower())
@@ -1193,9 +1301,14 @@ class NMToolFit(NMTool):
             parsed = nmu.parse_data_name(name)
             if parsed is None or parsed[0].lower() not in stems:
                 continue
-            if not made_by_fit(folder.data.get(name)) or not self._overwrite:
-                return True  # Overwrite off: another fit's
-        return False
+            if not made_by_fit(folder.data.get(name)):
+                return ("not_fit", name, "%s exists and wasn't made by Fit: type "
+                        "another prefix" % name)
+            if not self._overwrite:
+                return ("taken", name, "%s holds another fit's curves (%s): turn on "
+                        "Overwrite to replace them, or type another prefix"
+                        % (prefix, name))
+        return None
 
     def _check_curve(self, folder: NMFolder, name: str) -> None:
         """ValueError if *name* is an array Fit didn't make (never written over)."""
@@ -1383,8 +1496,7 @@ class NMToolFit(NMTool):
             if prefixes is None:
                 prefixes = curve_prefixes(toolfolder)
             elif prefixes:
-                toolfolder.notes.add(CURVES_NOTE + ", ".join(prefixes.values()),
-                                     readonly=True)
+                toolfolder.notes.add(curves_note(prefixes), readonly=True)
             for kind, (x, y) in (
                     ("Fit_", self.fit_curve(fitted, result)),
                     ("Res_", (result["x"], result["residuals"]))):
@@ -1454,6 +1566,41 @@ class NMToolFit(NMTool):
 
     # ------------------------------------------------------------------
     # Lifecycle
+
+    @staticmethod
+    def target_names(targets: list[dict]) -> list[str]:
+        """The names of the arrays *targets* would fit."""
+        names = []
+        for target in targets:
+            series, channel, epoch = (target.get("dataseries"), target.get("channel"),
+                                      target.get("epoch"))
+            if series is not None and channel is not None and epoch is not None:
+                data = series.get_data(channel.name, epoch.name)
+            else:
+                data = target.get("data")
+            if data is not None:
+                names.append(data.name)
+        return names
+
+    def run_all(self, targets: list[dict], run_keys: dict | None = None) -> bool:
+        """As :meth:`NMTool.run_all`; first, the prefixes its curves will be
+        saved with (#622, #638): its :attr:`output_prefix` (used by this run,
+        then None), else the one suggested. A prefix that can't be used is
+        refused before anything is fitted.
+
+        Raises:
+            ValueError: The output prefix can't be used (:meth:`curves_plan`).
+        """
+        self._run_prefixes = None
+        if self._manual:  # new_results: named at its first save_fit
+            return super().run_all(targets, run_keys=run_keys)
+        prefix, self._output_prefix = self._output_prefix, None  # for this run
+        folder = next((t.get("folder") for t in targets if t.get("folder") is not None),
+                      None)
+        if self.curve_kinds() and isinstance(folder, NMFolder):
+            self._run_prefixes = self.curves_plan(
+                folder, self.target_names(targets), prefix)["prefixes"]
+        return super().run_all(targets, run_keys=run_keys)
 
     def run_init(self) -> bool:
         """Reset internal state before the run loop; a hold that doesn't fit
@@ -1755,12 +1902,13 @@ class NMToolFit(NMTool):
 
         # The fit curves and residuals, in the folder as data series (#622),
         # in the data's units, to plot with it (#572); their prefixes noted
-        kinds = [k for k, on in (("Fit_", self.__results_fit_array),
-                                 ("Res_", self.__results_residuals)) if on]
+        kinds = self.curve_kinds()
         if kinds and not self._manual:  # by hand: chosen at its first save_fit
             folder = self.folder
-            prefixes = self.choose_curve_prefixes(folder, kinds, self._epoch_names)
-            f.notes.add(CURVES_NOTE + ", ".join(prefixes.values()), readonly=True)
+            prefixes = self._run_prefixes  # chosen as the run started (#638)
+            if not prefixes or set(prefixes) != set(kinds):
+                prefixes = self.choose_curve_prefixes(folder, kinds, self._epoch_names)
+            f.notes.add(curves_note(prefixes), readonly=True)
             scales = {"xscale": {"units": self._xunits} if self._xunits else None,
                       "yscale": {"units": self._yunits} if self._yunits else None}
             for name, data, result in zip(self._epoch_names, self._fit_data,

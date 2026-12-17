@@ -110,6 +110,7 @@ class FitToolTab(SelectionRunTab):
         self.mode_tabs.addTab(self.fit2, "Fit2")
         layout = QtWidgets.QVBoxLayout(self.fit1_page)
         layout.setContentsMargins(6, 8, 6, 8)  # as Stats1's (#537)
+        layout.setSpacing(3)  # compact: the parameter table gets the height
 
         # The function, and its equation under it
         function_row = QtWidgets.QHBoxLayout()
@@ -134,6 +135,7 @@ class FitToolTab(SelectionRunTab):
         self.reset_button.setToolTip(
             "Reset function parameters X begin/end, Guess, Hold, X0")
         self.reset_button.clicked.connect(self.reset_function)
+        function_row.addSpacing(8)  # apart from the function (as Weights)
         function_row.addWidget(self.reset_button)
         # Weighting: each array's standard deviations, by a prefix
         function_row.addSpacing(8)
@@ -158,7 +160,7 @@ class FitToolTab(SelectionRunTab):
         self.equation_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.equation_label)
-        layout.addSpacing(6)  # midway between Function and X begin
+        layout.addSpacing(3)  # a little apart from X begin
 
         # The X range fitted, as Spike1's (drag its edges on the Plot)
         x_row = QtWidgets.QHBoxLayout()
@@ -170,6 +172,7 @@ class FitToolTab(SelectionRunTab):
         self.xend_edit = QtWidgets.QLineEdit(self)
         self.xend_edit.setPlaceholderText("inf")
         fit_number_edit(self.xend_edit)
+        x_row.addSpacing(8)  # apart from X begin
         x_row.addWidget(QtWidgets.QLabel("X end", self))
         x_row.addWidget(self.xend_edit)
         # Settings › Fit's "Plot residuals above the trace", here too (#589)
@@ -178,6 +181,7 @@ class FitToolTab(SelectionRunTab):
             "Plot the fit's residuals (data − fit) in a pane above the trace")
         self.residuals_box.toggled.connect(
             lambda on: self.set_config_option("plot_residuals", bool(on)))
+        x_row.addSpacing(8)  # apart from X end
         x_row.addWidget(self.residuals_box)
         x_row.addStretch(1)
         layout.addLayout(x_row)
@@ -203,6 +207,10 @@ class FitToolTab(SelectionRunTab):
         self.param_table.setObjectName("fitParameters")
         self.param_table.setHorizontalHeaderLabels(["Coef", "Guess", "Hold", "Fit", "±"])
         self.param_table.verticalHeader().hide()
+        # Rows as short as their Hold checkboxes allow: more of them shown
+        rows = self.param_table.verticalHeader()
+        rows.setMinimumSectionSize(1)
+        rows.setDefaultSectionSize(self.param_table.fontMetrics().height() + 10)
         header = self.param_table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.FIT, QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -292,10 +300,37 @@ class FitToolTab(SelectionRunTab):
         self.fit_info_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.fit_info_label)
+        self.fit_info_label.hide()  # until there's a fit to describe
         # The parameter table last, taking the rest of the height (#604): the
         # settings and Edit's controls where Spike1 has them, and the buttons
         # don't move as a function's parameters change the table's height
         layout.addWidget(self.param_table, stretch=1)
+        # The fit curves' and residuals' prefix (#638), as Main1's Output
+        # prefix: suggested (shown greyed), or typed; what a run saves, or
+        # why it can't; shown while Fit Preferences save them
+        # One line (the table keeps its height): a narrow field, and beside
+        # it a note only when there's something to say (a prefix refused, or
+        # skipped); what a run saves is in the field's tooltip
+        self.output_row = QtWidgets.QWidget(self.fit1_page)
+        output_layout = QtWidgets.QHBoxLayout(self.output_row)
+        output_layout.setContentsMargins(0, 0, 0, 0)
+        prefix_label = QtWidgets.QLabel("Output prefix", self.output_row)
+        prefix_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum,
+                                   QtWidgets.QSizePolicy.Policy.Preferred)
+        output_layout.addWidget(prefix_label)
+        self.output_prefix_edit = QtWidgets.QLineEdit(self.output_row)
+        self.output_prefix_edit.setObjectName("fitOutputPrefix")
+        self.output_prefix_edit.setClearButtonEnabled(True)
+        self.output_prefix_edit.setFixedWidth(
+            self.output_prefix_edit.fontMetrics().horizontalAdvance("FitExp12_") + 36)
+        self.output_prefix_edit.textChanged.connect(self._update_output_prefix)
+        output_layout.addWidget(self.output_prefix_edit)
+        self.output_note = QtWidgets.QLabel("", self.output_row)
+        self.output_note.setWordWrap(True)
+        output_layout.addWidget(self.output_note, stretch=1)
+        output_layout.addStretch()  # no note: the field stays by its label
+        layout.addWidget(self.output_row)
+        self._prefix_refused: str | None = None
 
         self.results_group.hide()  # its values are in the table
 
@@ -545,6 +580,103 @@ class FitToolTab(SelectionRunTab):
         self._load_controls()  # e.g. set by a command
         self.fit2.refresh()
         self._refresh_review_combo()
+        self._update_output_prefix()  # e.g. arrays added or deleted
+
+    # --- the Output prefix (#638) ---------------------------------------------
+
+    def _on_selection_changed(self, selection: dict[str, Any]) -> None:
+        super()._on_selection_changed(selection)
+        self._update_output_prefix()
+
+    def _set_fit_info(self, text: str) -> None:
+        """The trace's fit, e.g. "RecordA3: R² = 0.998, 200 points (saved)";
+        hidden while there's none, the table taking its line."""
+        self.fit_info_label.setText(text)
+        self.fit_info_label.setVisible(bool(text))
+
+    def typed_output_prefix(self) -> str | None:
+        """The output prefix typed in Fit1, or None (the one suggested)."""
+        edit = getattr(self, "output_prefix_edit", None)
+        return (edit.text().strip() or None) if edit is not None else None
+
+    def _run_refused(self) -> str | None:
+        return getattr(self, "_prefix_refused", None)
+
+    @staticmethod
+    def _saves_text(prefixes: dict[str, str], names: list[str]) -> str:
+        """e.g. "Saves Fit1_RecordA0 … and Res1_RecordA0 …" (short: the
+        parameter table keeps its height)."""
+        more = " …" if len(names) > 1 else ""
+        parts = [prefix + names[0] + more for prefix in prefixes.values() if names]
+        return "Saves " + " and ".join(parts) if parts else ""
+
+    def _update_output_prefix(self, *_args) -> None:
+        """The Output prefix row, while Fit Preferences save fit curves or
+        residuals: the suggested prefix (greyed), what the run would save,
+        or why it can't (Run greyed); and why a prefix was skipped (arrays
+        Fit didn't make)."""
+        if not hasattr(self, "output_row"):
+            return
+        shown = bool(self._tool.curve_kinds())
+        self.output_row.setVisible(shown)
+        self._prefix_refused = None
+        if not shown:
+            self._lock_run()
+            return
+        note, warn, suggested, enabled = "", False, "", True
+        try:
+            planned = self._run_batches()
+            targets = self._selected_targets() if planned is None else []
+        except RuntimeError:
+            planned, targets = None, []
+        saves = ""
+        if planned is not None:  # All Sets / All Groups: each its own
+            enabled, suggested = False, "suggested"
+            saves = "All Sets / All Groups: each run's prefix is suggested"
+        elif targets and (folder := next(
+                (t.get("folder") for t in targets if t.get("folder") is not None),
+                self.selection.get("folder"))) is not None:
+            names = self._tool.target_names(targets)
+            plan = self._tool.curves_plan(folder, names)  # the one suggested
+            suggested = plan["suggested"]
+            typed = self.typed_output_prefix()
+            try:
+                if typed is not None:
+                    plan = self._tool.curves_plan(folder, names, typed)
+            except (TypeError, ValueError) as error:
+                note, warn = str(error), True
+                self._prefix_refused = note
+            else:
+                saves = self._saves_text(plan["prefixes"], names)
+                if typed is None and plan["skipped"]:  # why not Fit_ (#638)
+                    skipped, array = plan["skipped"][0]
+                    note = "%s holds arrays Fit didn't make (%s): %s suggested" % (
+                        skipped, array, suggested)
+        self._lock_run()
+        self.output_prefix_edit.setEnabled(enabled)
+        self.output_prefix_edit.setPlaceholderText(suggested)
+        self.output_prefix_edit.setToolTip(
+            (saves + "\n\n" if saves else "")
+            + "The fit curves' names start with this (their data series in the "
+            "folder). The residuals' start with Res in place of Fit (Fit1_: "
+            "Res1_), or Res_ before it (Exp_: Res_Exp_). Empty: the one "
+            "suggested; or type your own")
+        self.output_note.setText(("⚠ " if warn else "") + note)
+        self.output_note.setVisible(bool(note))
+        self.output_note.setStyleSheet("color: #b45309;" if warn else "")
+
+    def _on_run_clicked(self) -> None:
+        """Run: the typed Output prefix for this run (nm.fit.output_prefix
+        = ..., #638), unless it's All Sets / All Groups (each suggested)."""
+        if not self._running and not self._editing() and self._run_refused() is None:
+            typed = self.typed_output_prefix()
+            if typed is not None and self._tool.curve_kinds() and self._run_batches() is None:
+                try:
+                    self._tool.output_prefix = typed
+                except (TypeError, ValueError) as error:
+                    self.show_warning(str(error))
+                    return
+        super()._on_run_clicked()
 
     # --- the fits shown: Fit this trace, the last run's, or Auto fit ----------
 
@@ -716,17 +848,17 @@ class FitToolTab(SelectionRunTab):
         self.plot_guess_action.setEnabled(
             data is not None and data.nparray is not None and self.func_name() in self.NONLINEAR)
         if self._guess_for(data) is not None:
-            self.fit_info_label.setText(f"{data.name}: Guess (not fitted)")
+            self._set_fit_info(f"{data.name}: Guess (not fitted)")
         elif fit is not None and data is not None:
             points = fit.get("n")
             saved = ("" if self.reviewed() is None  # Edit off: nothing to save
                      else " (saved)" if fit.get("saved") else " (not saved)")
-            self.fit_info_label.setText(
+            self._set_fit_info(
                 f"{data.name}: R² = {fit['r2']:.6g}"
                 + (f", {points} points" if points is not None else "") + saved)
         elif data is not None and self.reviewed() is not None:
             status = self._review_status(data)
-            self.fit_info_label.setText({
+            self._set_fit_info({
                 "failed": f"{data.name}: the fit failed (NaN)",
                 "cleared": f"{data.name}: cleared",
                 "absent": f"{data.name}: not fitted in this run",
@@ -735,10 +867,10 @@ class FitToolTab(SelectionRunTab):
                 "omitted": f"{data.name}: omitted from this run",
             }.get(status, ""))
         elif data is not None and data.name in self._failed:
-            self.fit_info_label.setText(
+            self._set_fit_info(
                 f"{data.name}: the fit failed ({self._failed[data.name]})")
         else:
-            self.fit_info_label.setText("")
+            self._set_fit_info("")
 
     def _cell_text(self, row: int, column: int) -> str:
         item = self.param_table.item(row, column)
@@ -1375,6 +1507,8 @@ class FitToolTab(SelectionRunTab):
         self._preview.clear()
 
     def _on_run_finished(self, succeeded: bool) -> None:
+        self._tool.output_prefix = None  # one run's (if it didn't start)
+        self._update_output_prefix()  # e.g. the next run number
         # Reviewing: the new run's subfolder
         new = self._tool.toolfolder if succeeded else None
         self._refresh_review_combo(select=new.name if new is not None else None)
@@ -1518,6 +1652,8 @@ class FitToolTab(SelectionRunTab):
         if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
             self.marks_changed.emit()
             self._show_fit_values()
+        if key in ("results_fit_array", "results_residuals", "overwrite"):
+            self._update_output_prefix()  # shown, and what it'd save (#638)
 
 
 __all__ = ["FIT_FUNCTIONS", "FitToolTab", "equation"]

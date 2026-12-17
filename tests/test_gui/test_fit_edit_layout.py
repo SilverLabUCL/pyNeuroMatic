@@ -54,12 +54,13 @@ def _colors(tab):
 
 def test_the_table_is_at_the_bottom(app):
     """As Spike1's Results box: below Edit's rows and the info line,
-    taking the rest of the height."""
+    taking the rest of the height; only the Output prefix row (#638),
+    as Main1's above Run, below it."""
     tab = app.fit
     layout = tab.fit1_page.layout()
     widgets = [layout.itemAt(i).widget() for i in range(layout.count())]
-    assert widgets[-1] is tab.param_table
-    assert layout.stretch(layout.count() - 1) == 1
+    assert widgets[-2:] == [tab.param_table, tab.output_row]
+    assert layout.stretch(layout.count() - 2) == 1
     order = [i for i, w in enumerate(widgets) if w is tab.fit_info_label]
     assert order and order[0] < len(widgets) - 1  # the info line above it
 
@@ -120,3 +121,17 @@ def test_run_greyed_out_while_editing(app):
     assert tab.run_button.isEnabled() and tab.run_button.toolTip() == tab.RUN_TIP
     tab.run_button.click()
     assert len(app.folder.toolfolders) == n + 1
+
+
+def test_compact_so_the_table_shows_more_rows(app):
+    """Fit1's rows close together, and the trace's info line hidden while
+    there's no fit to describe: the parameter table gets the height."""
+    tab = app.fit
+    page = tab.fit1_page
+    assert page.layout().spacing() == 3
+    rows = tab.param_table.verticalHeader()
+    assert rows.defaultSectionSize() < 30  # was the style's 30
+    tab._set_fit_info("")
+    assert not tab.fit_info_label.isVisibleTo(page)
+    tab._set_fit_info("RecordA0: R² = 1, 200 points")
+    assert tab.fit_info_label.isVisibleTo(page)
