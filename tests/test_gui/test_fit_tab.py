@@ -492,3 +492,47 @@ def test_ask_then_omit_leaves_epochs_out_of_the_run(app):
     runs = [e["command"] for e in app.manager.command_history.buffer
             if "run_selection" in e["command"]]
     assert runs[-1].endswith("epochs='all', omit=['E1'])")
+
+
+def test_output_prefix(app):
+    """Fit1's Output prefix (#638), as Main1's: the curves' prefix suggested
+    (greyed) with what a run saves; typed for one run; refused (Run greyed)
+    for arrays Fit didn't make, or another fit's with Overwrite off."""
+    tab, folder = app.fit, app.folder
+    app.selection_model.update(epoch_set="All")
+    edit, note = tab.output_prefix_edit, tab.output_note
+    assert tab.output_row.isVisibleTo(tab)
+    assert edit.placeholderText() == "Fit_" and edit.text() == ""
+    assert note.text() == "" and not note.isVisibleTo(tab.output_row)  # nothing to say
+    assert edit.toolTip().startswith("Saves Fit_RecordA0 …\n")  # curves only
+    tab.set_config_option("results_residuals", True)
+    assert edit.toolTip().startswith("Saves Fit_RecordA0 … and Res_RecordA0 …\n")
+    # Typed: this run's
+    edit.setText("FitExp_")
+    assert edit.toolTip().startswith("Saves FitExp_RecordA0 … and ResExp_RecordA0 …")
+    assert note.text() == ""
+    tab.run_button.click()
+    assert "FitExp_RecordA2" in folder.data and "ResExp_RecordA2" in folder.data
+    assert app.manager.fit.output_prefix is None  # one run's
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert "nm.fit.output_prefix = 'FitExp_'" in commands
+    # Typed again, Overwrite off: another fit's, refused
+    assert note.text().startswith("⚠ FitExp_ holds another fit's curves")
+    assert not tab.run_button.isEnabled() and "turn on Overwrite" in tab.run_button.toolTip()
+    edit.setText("")  # suggested: Fit_ (FitExp_ is another prefix)
+    assert tab.run_button.isEnabled() and edit.toolTip().startswith("Saves Fit_RecordA0")
+    # Arrays Fit didn't make: skipped, and said why; typed: refused
+    folder.data.new("Fit_RecordA0", nparray=np.zeros(3))
+    tab.refresh()
+    assert edit.placeholderText() == "Fit1_"
+    assert note.text() == "Fit_ holds arrays Fit didn't make (Fit_RecordA0): Fit1_ suggested"
+    assert note.isVisibleTo(tab.output_row) and edit.toolTip().startswith("Saves Fit1_RecordA0")
+    edit.setText("Fit_")
+    assert note.text().startswith("⚠ Fit_RecordA0 exists and wasn't made by Fit")
+    assert not tab.run_button.isEnabled()
+    edit.setText("1bad")
+    assert note.text().startswith("⚠ output prefix '1bad'") and not tab.run_button.isEnabled()
+    # Not saving curves or residuals: no row
+    tab.set_config_option("results_fit_array", False)
+    tab.set_config_option("results_residuals", False)
+    assert not tab.output_row.isVisibleTo(tab) and tab.run_button.isEnabled()
