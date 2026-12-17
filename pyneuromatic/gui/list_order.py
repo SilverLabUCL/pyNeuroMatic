@@ -39,10 +39,16 @@ def order() -> str:
 
 def name_key(name: str) -> tuple:
     """Sorts *name* case-insensitively with its numbers in order, e.g.
-    RecordA2 before RecordA10."""
-    parts = _DIGITS.split(str(name).casefold())
-    return tuple((0, int(part), part) if i % 2 else (1, 0, part)
-                 for i, part in enumerate(parts))
+    RecordA2 before RecordA10; where one name has a number and the other
+    doesn't, the one without first: a first run's Fit_ before Fit1_, Fit2_
+    (#622), as Record before Record1."""
+    key = []
+    for i, part in enumerate(_DIGITS.split(str(name).casefold())):
+        if i % 2:
+            key.append((1, int(part), part))  # a number
+        else:  # each character: a number after any at the same point
+            key.extend((0, 0, char) for char in part)
+    return tuple(key)
 
 
 def ordered(items: Iterable[T], name: Callable[[T], str] | None = None,

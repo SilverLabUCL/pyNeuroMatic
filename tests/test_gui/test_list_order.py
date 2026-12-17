@@ -35,6 +35,12 @@ def test_ordered():
     assert [p[1] for p in list_order.ordered(pairs, lambda p: p[0], how="name")] == [
         1, 3, 4, 2, 0]
     assert list_order.name_key("Set2_x") < list_order.name_key("set10")
+    # A first run (no number) before the next runs' (#622): Fit_, Fit1_, Fit2_...
+    runs = ["Fit10_RecordA0", "Fit1_RecordA0", "Fit_RecordA1", "Fit2_RecordA0",
+            "Fit_RecordA0", "SPK1_A0", "SPK_A0", "Record1", "Record"]
+    assert list_order.ordered(runs, how="name") == [
+        "Fit_RecordA0", "Fit_RecordA1", "Fit1_RecordA0", "Fit2_RecordA0",
+        "Fit10_RecordA0", "Record", "Record1", "SPK_A0", "SPK1_A0"]
     with pytest.raises(ValueError):
         list_order.set_order("random")
 

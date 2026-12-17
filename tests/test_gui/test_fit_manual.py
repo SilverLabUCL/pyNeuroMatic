@@ -104,7 +104,8 @@ def test_step_fit_save_and_clear(app):
     result = tab.save_this_fit()
     assert result["A"] == pytest.approx(11.0, rel=1e-3)
     assert float(folder.data["FT_A"].nparray[1]) == pytest.approx(result["A"])
-    assert "Fit_RecordA1" in folder.data
+    assert "Fit_RecordA1" in folder._parent.data  # in the folder (#622)
+    assert "Fit_RecordA1" not in folder.data
     assert _commands(app)[count:][-1] == (
         "nm.fit.save_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
         "nm.folders['Demo'].data['RecordA1'])")

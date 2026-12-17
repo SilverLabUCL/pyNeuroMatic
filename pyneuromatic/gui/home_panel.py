@@ -30,7 +30,7 @@ GETTING_STARTED = (
     "<li><b>Choose what to analyse</b> in the strip above: Folder, Data "
     "Series, Channel, Epoch Set.</li>"
     "<li><b>Step through traces</b> with &lt; &gt; above the Plot.</li>"
-    "<li><b>Pick a tool</b> on the left (Main, Stats, Spike, Fit), "
+    "<li><b>Pick a tool</b> on the left (Main, Stats, Fit, Spike), "
     "adjust tool parameters on the tool's tab #1, then "
     "<b>Run</b>.</li>"
     "</ol>"

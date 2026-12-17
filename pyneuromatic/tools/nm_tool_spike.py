@@ -147,6 +147,33 @@ def waveform_data(toolfolder) -> list[NMData]:
     return [folder.data.get(name) for name in prefix_arrays(folder, prefix)]
 
 
+def delete_waveforms(toolfolder) -> list[str]:
+    """Delete *toolfolder*'s waveforms from its folder, and their data
+    series (e.g. with the subfolder, Spike2's Delete…); the subfolder is
+    noted as having none ("Waveforms: none (SPK1_ deleted)"). Returns the
+    names deleted.
+
+    Raises:
+        RuntimeError: A waveform is in a locked data series, or other
+            arrays take their x values from it (those before it are deleted).
+    """
+    prefix, folder = waveform_prefix(toolfolder), getattr(toolfolder, "_parent", None)
+    if prefix is None or not isinstance(folder, NMFolder):
+        return []
+    deleted = []
+    for data in waveform_data(toolfolder):
+        if data is not None and made_by_spike(data):
+            folder.data.pop(data.name)
+            deleted.append(data.name)
+    for key in [k for k in folder.dataseries.keys() if k.lower() == prefix.lower()]:
+        series = folder.dataseries.get(key)
+        if not any(d is not None for ch in series.channels.values() for d in ch.data):
+            folder.dataseries.pop(key, quiet=True)  # none left
+    if deleted:
+        toolfolder.notes.add("%snone (%s deleted)" % (WAVEFORMS_NOTE, prefix), readonly=True)
+    return deleted
+
+
 _VALID_FUNC_NAMES: frozenset[str] = frozenset({"level", "level+", "level-"})
 
 # How a run's spike times are saved (#526): two raster arrays, SP_RX (the

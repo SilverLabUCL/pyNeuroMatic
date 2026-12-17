@@ -559,6 +559,42 @@ def test_each_subfolders_waveforms(app, monkeypatch):
     assert "SPK_" not in _items(panel.array_combo)
 
 
+def test_delete_with_or_without_its_waveforms(app, monkeypatch):
+    """Folder ⋯ › Delete…: the subfolder; its waveforms, in the folder
+    (#617), kept unless the box is ticked (as Fit2's curves, #622)."""
+    tool, panel = app.manager.spike, app.spike.spike2
+    folder = app.manager.folders["Demo"]
+    tool.overwrite = False
+    _run_all(app)
+    first = tool.toolfolder
+    _answer(monkeypatch, panel, {"pre": 2.0, "post": 3.0, "align": "spike"})
+    panel.analysis_actions["waveforms"].trigger()  # SPK_
+    _run_all(app)
+    second = tool.toolfolder
+    panel.analysis_actions["waveforms"].trigger()  # SPK1_
+    asked = []
+    ticked = False
+
+    def choose(title, **options):
+        check = options["extras"][0][1]  # as the prompt shows them, while open
+        asked.append((options["message"](options["current"]), check.enabled(options["current"])))
+        return (options["current"], None, ticked)
+
+    panel._folder_actions._choose = choose
+    panel.folder_combo.setCurrentIndex(panel.folder_combo.findData(second.name))
+    panel.delete_folder_action.trigger()  # the box not ticked: kept
+    assert second.name not in folder.toolfolders
+    assert "spike waveforms are in the folder (data series SPK1_)" in asked[-1][0]
+    assert asked[-1][1] and "SPK1_A0" in folder.data and "SPK1_" in folder.dataseries
+    ticked = True
+    panel.folder_combo.setCurrentIndex(panel.folder_combo.findData(first.name))
+    panel.delete_folder_action.trigger()
+    assert first.name not in folder.toolfolders
+    assert not [n for n in folder.data.keys() if n.startswith("SPK_")]
+    assert "SPK_" not in folder.dataseries
+    assert "SPK1_A0" in folder.data  # another subfolder's: kept
+
+
 def _strip_series(app):
     from PyQt6 import QtWidgets
     combo = app.findChild(QtWidgets.QComboBox, "select_dataseries")

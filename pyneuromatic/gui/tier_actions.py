@@ -1507,19 +1507,54 @@ class FolderActions(TierActions):
         return answer[1]
 
     def delete_subfolder(self, subfolder=None) -> None:
+        """Delete a subfolder; its arrays in the folder too if asked: a Fit
+        subfolder's fit curves and residuals (#622), a Spike subfolder's
+        waveforms (#617)."""
         folder, current = self._subfolder_target(subfolder)
         if folder is None or len(folder.toolfolders) == 0:
             return
+
+        def arrays(item) -> tuple[str, list[str]]:
+            toolfolder = folder.toolfolders.get(item) if item else None
+            return folder_arrays(toolfolder) if toolfolder is not None else ("", [])
+
+        def message(item, *_extras) -> str:
+            text = "The subfolder and all its data will be deleted."
+            noun, series = arrays(item)
+            if series:
+                text += (" Its %s are in the folder (data series %s): they're kept "
+                         "unless you tick the box." % (noun, ", ".join(series)))
+            return text
+
         answer = self._choose(
             "Delete Subfolder",
             item_label="Subfolder",
             items=list(folder.toolfolders.keys()),
             current=current,
-            message="The subfolder and all its data will be deleted.",
+            extras=[("", Check("Also delete its arrays in the folder",
+                               enabled=lambda item, *_extras: bool(arrays(item)[1])))],
+            message=message,
         )
         if answer is None:
             return
+        if len(answer) > 2 and answer[2]:  # the box ticked
+            self.delete_folder_arrays(folder, answer[0])
         self.delete_subfolders(folder, [answer[0]])
+
+    def delete_folder_arrays(self, folder, name: str) -> list[str]:
+        """Delete subfolder *name*'s arrays in *folder* (a Fit subfolder's
+        curves, a Spike subfolder's waveforms) and their data series; one
+        that can't be (e.g. a locked data series) is kept, and said."""
+        from pyneuromatic.tools.nm_tool_fit import delete_curves
+        from pyneuromatic.tools.nm_tool_spike import delete_waveforms
+
+        toolfolder = folder.toolfolders[name]
+        try:
+            return delete_curves(toolfolder) + delete_waveforms(toolfolder)
+        except RuntimeError as error:
+            self._show_message("Delete Subfolder", "Some arrays were kept: %s" % error,
+                               warning=True)
+            return []
 
     def delete_subfolders(self, folder, names: list[str]) -> None:
         """Delete *folder*'s subfolders *names* (no questions asked)."""
@@ -1528,6 +1563,22 @@ class FolderActions(TierActions):
         for name in names:
             folder.toolfolders.pop(name)
         self._changed()
+
+
+def folder_arrays(toolfolder) -> tuple[str, list[str]]:
+    """What *toolfolder* saved in its folder, as (what they are, their data
+    series): a Fit subfolder's ("fit curves and residuals", ["Fit1_Record",
+    "Res1_Record"], #622), a Spike subfolder's ("spike waveforms", ["SPK1_"],
+    #617); ("", []) if none."""
+    from pyneuromatic.tools.nm_tool_fit import curve_series_names
+    from pyneuromatic.tools.nm_tool_spike import waveform_data, waveform_prefix
+
+    series = curve_series_names(toolfolder)
+    if series:
+        return "fit curves and residuals", series
+    if [d for d in waveform_data(toolfolder) if d is not None]:
+        return "spike waveforms", [waveform_prefix(toolfolder)]
+    return "", []
 
 
 def _owner_text(owner) -> str:
