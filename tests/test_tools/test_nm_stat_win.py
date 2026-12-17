@@ -23,9 +23,11 @@ import pyneuromatic.core.nm_utilities as nmu
 NM = NMManager(quiet=True)
 
 
-def _make_data(n=100, name="recordA0", with_nans=False, units=True):
-    """Create a test NMData with optional NaNs."""
-    ydata = np.random.normal(loc=0, scale=1, size=n)
+def _make_data(n=100, name="recordA0", with_nans=False, units=True, seed=641):
+    """Create a test NMData with optional NaNs. Seeded (#641): every test
+    gets the same data whether run alone or with others, so a failure can
+    be found again."""
+    ydata = np.random.default_rng(seed).normal(loc=0, scale=1, size=n)
     if with_nans:
         ydata[3] = math.nan
         ydata[66] = math.nan

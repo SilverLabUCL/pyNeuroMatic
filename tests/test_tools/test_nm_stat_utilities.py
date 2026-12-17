@@ -181,6 +181,20 @@ class TestLinearRegression(unittest.TestCase):
         self.assertAlmostEqual(m, 2.0)
         self.assertAlmostEqual(b, 1.0)
 
+    def test_a_slope_with_nans_in_its_window(self):
+        """#641: a slope measure whose window has a NaN (ignore NaNs off),
+        or nothing left once NaNs are removed (on): NaN, not an error."""
+        ydata = np.arange(10.0)
+        ydata[3] = math.nan
+        data = NMData(NM, name="recordA0", nparray=ydata,
+                      xscale={"start": 0, "delta": 1})
+        for xbgn, xend, ignore_nans in ((3, 3, False), (3, 3, True), (2, 4, False)):
+            r = nsmm.stat(data, {"name": "slope"}, xbgn=xbgn, xend=xend,
+                          ignore_nans=ignore_nans)
+            self.assertTrue(math.isnan(r["s"]) and math.isnan(r["b"]))
+        r = nsmm.stat(data, {"name": "slope"}, xbgn=2, xend=4, ignore_nans=True)
+        self.assertAlmostEqual(r["s"], 1.0)  # the NaN left out: fitted
+
 
 # =========================================================================
 # stat()
