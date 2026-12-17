@@ -50,6 +50,30 @@ def test_its_logo_version_and_steps(app):
         assert words in steps
 
 
+
+def test_the_logo_for_a_dark_background(qtbot):
+    """Light text on a dark background, dark on a light one; changed while
+    open (#635)."""
+    from PyQt6 import QtGui
+
+    from pyneuromatic.gui.home_panel import HomePanel
+
+    home = HomePanel()
+    qtbot.addWidget(home)
+    light = QtGui.QPalette()
+    light.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor("#ECECEC"))
+    home.setPalette(light)
+    assert home.logo_name() == "logo.png"
+    light_logo = home.logo_label.pixmap().toImage()
+    dark = QtGui.QPalette()
+    dark.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor("#1E1F24"))
+    home.setPalette(dark)
+    assert home.logo_name() == "logo-dark.png"
+    assert home.logo_label.pixmap().toImage() != light_logo
+    assert home.logo_label.pixmap().height() / home.logo_label.pixmap().devicePixelRatio() \
+        == pytest.approx(home.LOGO_HEIGHT, abs=1)
+
+
 def test_its_buttons(app, monkeypatch):
     home = app.home_panel
     opened = []

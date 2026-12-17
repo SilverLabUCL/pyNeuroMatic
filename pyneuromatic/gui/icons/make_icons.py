@@ -5,8 +5,9 @@ its red. Run from the repository to remake every file in this folder:
 
     .venv/bin/python pyneuromatic/gui/icons/make_icons.py
 
-Needs PyQt6 (to render PNGs and outline the wordmark's text) and Pillow (for
-the .ico); the macOS .icns is made with macOS's iconutil, when there.
+Needs PyQt6 (to render PNGs and outline the wordmark's text), NumPy (the
+wordmark's trace) and Pillow (for the .ico); the macOS .icns is made with
+macOS's iconutil, when there.
 
 Files:
     icon.svg              the icon, filling its square (favicon, window, .ico)
@@ -17,6 +18,8 @@ Files:
     pyneuromatic.ico      Windows icon and website favicon (16, 32, 48, 64 px)
     wordmark.svg          "pyNeuroMatic" for light backgrounds, text as outlines
     wordmark-dark.svg     the same for dark backgrounds
+    logo.png              wordmark.svg, 1200 px wide: Home's logo (#635)
+    logo-dark.png         wordmark-dark.svg, the same: Home's logo when dark
 """
 from __future__ import annotations
 
@@ -131,29 +134,88 @@ def _advance(text: str) -> float:
     return QtGui.QFontMetricsF(font).horizontalAdvance(text)
 
 
+# The wordmark's trace (#635), in the wordmark's units (40 = the font size)
+TRACE_BASE = 62.0  # the baseline, below the text's (52)
+M_TOPS = (4.5, 17.0)  # the two events' peaks: the first above the capitals,
+# the second about level with them
+M_ONSETS = (3.41, 10.91)  # after "Neuro"'s advance: the M evenly between "o" and "a"
+ATIC_AFTER_M = 19.41  # "atic", after "Neuro"'s advance
+TRACE_NOISE = 0.95  # the baseline noise's SD
+QUIET = 0.35  # the noise across the events (to 8 after the second), so each
+# decays smoothly
+
+
+def recording_path(x0, x1, step, base, events, noise, quiet_from, quiet_to,
+                   seed=7) -> str:
+    """SVG path data of a noisy recording from *x0* to *x1*: a baseline at
+    *base*, correlated noise (SD *noise*; less from *quiet_from* to
+    *quiet_to*), and *events* [(onset, peak)], each a fast rise and an
+    exponential decay."""
+    import numpy as np
+
+    x = np.arange(x0, x1 + 1e-9, step)
+    rng = np.random.default_rng(seed)
+    e = rng.normal(0, 1, len(x))
+    n = np.zeros(len(x))
+    for i in range(1, len(x)):
+        n[i] = 0.55 * n[i - 1] + e[i]
+    n *= noise / n.std()
+    quiet = (x >= quiet_from) & (x <= quiet_to)
+    y = base + n * np.where(quiet, QUIET, 1.0)
+
+    def shape(t):
+        return np.where(t > 0, (1 - np.exp(-t / 0.35)) * np.exp(-t / 2.4), 0.0)
+
+    top = shape(np.linspace(0, 10, 2001)).max()
+    for onset, peak in events:
+        y -= (base - peak) * shape(x - onset) / top
+    return "M" + " L".join(f"{px:.2f},{py:.2f}" for px, py in zip(x, y))
+
+
 def wordmark_svg(dark: bool = False) -> str:
-    """ "pyNeuroMatic": "py" in grey, the two events making the "M" and
-    running on as the baseline beneath, as on the NeuroMatic website."""
+    """ "pyNeuroMatic": "py" in grey, then the two events of a recording
+    making the "M"; the recording starts under "N" (#635)."""
     py_fill = GREY_ON_DARK if dark else GREY
     text_fill = TEXT_ON_DARK if dark else TEXT
     red = RED_ON_DARK if dark else RED
-    baseline_text, baseline_trace = 52, 62
+    baseline_text = 52
     x_py = 4.0
     x_neuro = x_py + _advance("py")
     x_m = x_neuro + _advance("Neuro")
-    peaks = [(x_m + 3.5, 56), (x_m + 10.5, 45)]  # the M
-    x_atic = x_m + 17
-    right = x_atic + _advance("atic") + 6
-    trace = trace_path(0, right, 0.5, baseline_trace, peaks, 0.6, 1.6, 0.45, seed=11)
+    onsets = [x_m + dx for dx in M_ONSETS]
+    x_atic = x_m + ATIC_AFTER_M
+    right = x_atic + _advance("atic") + 3.5
+    trace = recording_path(x_neuro + 0.3, right, 0.5, TRACE_BASE,
+                           list(zip(onsets, M_TOPS)), TRACE_NOISE,
+                           onsets[0], onsets[1] + 8)
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {right:.0f} 70" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {right:.1f} 70" '
         f'width="{right * 4:.0f}" height="280" role="img" aria-label="pyNeuroMatic">'
         f'<path d="{_text_path("py", x_py, baseline_text)}" fill="{py_fill}"/>'
         f'<path d="{_text_path("Neuro", x_neuro, baseline_text)}" fill="{text_fill}"/>'
         f'<path d="{_text_path("atic", x_atic, baseline_text)}" fill="{text_fill}"/>'
         f'<path d="{trace}" fill="none" stroke="{red}" stroke-width="1.1" '
-        f'stroke-linejoin="round"/></svg>\n'
+        f'stroke-linejoin="round" stroke-linecap="round"/></svg>\n'
     )
+
+
+LOGO_WIDTH = 1200  # logo.png, Home's logo (pixels)
+
+
+def _render_logo(svg_path: Path, out: Path, width: int = LOGO_WIDTH) -> None:
+    """The wordmark as a PNG *width* pixels wide, on a transparent background."""
+    from PyQt6 import QtCore, QtGui, QtSvg
+
+    renderer = QtSvg.QSvgRenderer(str(svg_path))
+    box = renderer.viewBoxF()
+    height = round(width * box.height() / box.width())
+    image = QtGui.QImage(width, height, QtGui.QImage.Format.Format_ARGB32)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    renderer.render(painter, QtCore.QRectF(0, 0, width, height))
+    painter.end()
+    image.save(str(out))
 
 
 # --- files -----------------------------------------------------------------
@@ -207,7 +269,9 @@ def main() -> int:
     made_icns = _make_icns(HERE / "pyneuromatic.icns")
     (HERE / "wordmark.svg").write_text(wordmark_svg())
     (HERE / "wordmark-dark.svg").write_text(wordmark_svg(dark=True))
-    print("made the icons and wordmark in", HERE)
+    _render_logo(HERE / "wordmark.svg", HERE / "logo.png")
+    _render_logo(HERE / "wordmark-dark.svg", HERE / "logo-dark.png")
+    print("made the icons, wordmark and logo in", HERE)
     if not made_icns:
         print("no iconutil (macOS only): pyneuromatic.icns not remade")
     return 0
