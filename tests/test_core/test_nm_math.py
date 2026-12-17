@@ -640,6 +640,37 @@ class TestLinearRegression:
         with pytest.raises(TypeError):
             linear_regression([1.0, 2.0, 3.0])
 
+    @pytest.mark.parametrize("y, x, ignore_nans", [
+        # np.polyfit raises LinAlgError ("SVD did not converge") for these
+        ([float("nan")], [0.0], False),  # one point, NaN
+        ([float("inf")], [0.0], False),
+        ([1.0, 2.0, 3.0], [float("nan"), 1.0, 2.0], False),  # a NaN x
+        ([1.0, 2.0, 3.0], [float("inf"), 1.0, 2.0], True),  # an inf x
+        # ... or TypeError: no points left once NaNs are removed
+        ([float("nan"), float("nan")], [0.0, 1.0], True),
+        # no line: one point, or every point at the same x
+        ([1.0], [0.0], False),
+        ([1.0, 2.0, 3.0], [5.0, 5.0, 5.0], False),
+        # a NaN or inf left in the data
+        ([1.0, float("nan"), 3.0], [0.0, 1.0, 2.0], False),
+        ([1.0, float("inf"), 3.0], [0.0, 1.0, 2.0], True),
+    ])
+    def test_no_line_is_nan_never_an_error(self, y, x, ignore_nans):
+        """#641: NaN slope and intercept, not an error (a Stats slope
+        measure's row is then NaN, and the run carries on)."""
+        m, b = linear_regression(np.array(y), xarray=np.array(x), ignore_nans=ignore_nans)
+        assert math.isnan(m) and math.isnan(b)
+
+    def test_ignore_nans_drops_a_nan_x_too(self):
+        y = np.array([1.0, 2.0, 3.0, 4.0])
+        x = np.array([float("nan"), 1.0, 2.0, 3.0])
+        m, b = linear_regression(y, xarray=x, ignore_nans=True)
+        assert m == pytest.approx(1.0) and b == pytest.approx(1.0)
+
+    def test_two_points(self):
+        m, b = linear_regression(np.array([1.0, 3.0]), xarray=np.array([0.0, 1.0]))
+        assert m == pytest.approx(2.0) and b == pytest.approx(1.0)
+
 
 # ---------------------------------------------------------------------------
 # TestApplyDFOF

@@ -1166,10 +1166,15 @@ def linear_regression(
         xdelta:      X-scale sample interval; used to build a uniform
                      x-array when *xarray* is None.
         ignore_nans: If True (default), NaN samples are removed from both
-                     arrays before fitting.
+                     arrays before fitting (a NaN x too).
 
     Returns:
-        Tuple ``(m, b)`` where *m* is the slope and *b* is the y-intercept.
+        Tuple ``(m, b)`` where *m* is the slope and *b* is the y-intercept;
+        ``(nan, nan)`` if no line can be fitted (#641): fewer than two
+        points, a NaN or inf left in the data (e.g. *ignore_nans* False),
+        or every point at the same x. (``numpy.polyfit`` raises for some of
+        these, e.g. a one-point window whose value is NaN, depending on the
+        data.)
 
     Raises:
         TypeError:  If *yarray* or *xarray* is not a numpy ndarray, or
@@ -1216,13 +1221,21 @@ def linear_regression(
         xarray = np.linspace(xbgn, xend, yarray.size)
 
     if ignore_nans:
-        mask = ~np.isnan(yarray)
+        mask = ~np.isnan(yarray) & ~np.isnan(xarray)
         xarray = xarray[mask]
         yarray = yarray[mask]
 
-    m, b = np.polyfit(xarray, yarray, deg=1)
+    # No line: NaN, never an error (#641)
+    nan = (math.nan, math.nan)
+    if (yarray.size < 2 or not np.all(np.isfinite(yarray))
+            or not np.all(np.isfinite(xarray)) or np.ptp(xarray) == 0):
+        return nan
+    try:
+        m, b = np.polyfit(xarray, yarray, deg=1)
+    except (np.linalg.LinAlgError, ValueError, TypeError):
+        return nan
 
-    return (m, b)
+    return (float(m), float(b))
 
 
 # =========================================================================
