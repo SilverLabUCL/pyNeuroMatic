@@ -13,7 +13,7 @@ from pyneuromatic.gui.app_window import NMAppWindow  # noqa: E402
 
 pytestmark = pytest.mark.gui
 
-TOOLS = ["Main", "Stats", "Spike", "Fit"]
+TOOLS = ["Main", "Stats", "Fit", "Spike"]
 
 
 def _window(qtbot, series=True):

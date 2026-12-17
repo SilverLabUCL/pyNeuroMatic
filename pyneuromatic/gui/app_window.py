@@ -90,8 +90,8 @@ APP_NAME = "pyNeuroMatic"
 # of the right-hand panel, Plot | Table | Browser, #537). The app
 # window registers each the same way: see ToolTabWidget and _register_tool_tab.
 HOME = "Home"  # the rail's first panel, not a tool (#592)
-TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Spike": SpikeToolTab,
-             "Fit": FitToolTab}
+TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Fit": FitToolTab,
+             "Spike": SpikeToolTab}
 
 
 ICONS = Path(__file__).resolve().parent / "icons"

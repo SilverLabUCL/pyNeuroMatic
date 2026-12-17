@@ -36,7 +36,7 @@ TRACE_SYMBOLS = ("none", "circle", "square", "triangle", "diamond", "plus", "cro
 # While a tool runs, show each epoch: no/off, yes+wait, or yes+ask (#468)
 RUN_DISPLAYS = ("off", "each", "ask")
 # The panel pyNM opens on (#592): Home, or a tool
-START_TOOLS = ("Home", "Main", "Stats", "Spike", "Fit")
+START_TOOLS = ("Home", "Main", "Stats", "Fit", "Spike")  # as the tool rail
 # The order of the GUI's lists of folders, subfolders, arrays and data series
 # (#619): the order added (old to new, new to old), or by name (A to Z, Z to A)
 LIST_ORDERS = ("added", "newest", "name", "name_reverse")
