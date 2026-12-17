@@ -32,6 +32,12 @@ from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 from pyneuromatic.gui.transform_dialog import MARK_COLOR, steps_tooltip
 from pyneuromatic.core.nm_group import group_name
+from pyneuromatic.gui import list_order
+
+
+# Lists in the list order (Settings › General, #619); the others (channels,
+# epochs) keep their own
+ORDERED_KINDS = ("folders", "toolfolders", "data", "dataseries")
 
 
 class _GroupNode:
@@ -64,7 +70,9 @@ class _GroupNode:
         container = getattr(self.owner, self.kind, None)
         if container is None:
             return []
-        return list(container.values())
+        if self.kind in ORDERED_KINDS:  # in the list order (#619)
+            return list_order.ordered(container.values())
+        return list(container.values())  # channels, epochs: their own order
 
 
 class _SetsNode:

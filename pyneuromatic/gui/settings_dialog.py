@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from pyneuromatic.gui import list_order
 from pyneuromatic.core.nm_settings import (
+    LIST_ORDERS,
     NMSettings,
     TABLE_NAN_BLANK,
     TABLE_NAN_GREY,
@@ -96,6 +98,23 @@ class SettingsDialog(QtWidgets.QDialog):
         start_row.addWidget(self.start_tool_combo)
         start_row.addStretch(1)
         general_layout.addLayout(start_row)
+        # The order of the lists of folders, subfolders, arrays, data series (#619)
+        order_row = QtWidgets.QHBoxLayout()
+        order_row.addWidget(QtWidgets.QLabel("List order", general))
+        self.list_order_combo = QtWidgets.QComboBox(general)
+        for key in LIST_ORDERS:
+            self.list_order_combo.addItem(list_order.LABELS[key], key)
+        self.list_order_combo.setCurrentIndex(
+            max(self.list_order_combo.findData(settings.list_order), 0))
+        self.list_order_combo.setToolTip(
+            "How lists of folders, arrays and data series are "
+            "ordered throughout: by order "
+            "added (creation date) or alphabetically")
+        self.list_order_combo.currentIndexChanged.connect(
+            lambda _index: self._set("list_order", self.list_order_combo.currentData()))
+        order_row.addWidget(self.list_order_combo)
+        order_row.addStretch(1)
+        general_layout.addLayout(order_row)
         self.tooltips_checkbox = QtWidgets.QCheckBox("Show tooltips", general)  # #594
         self.tooltips_checkbox.setToolTip(
             "Hover tips like this one. Off: only tips holding what isn't shown "

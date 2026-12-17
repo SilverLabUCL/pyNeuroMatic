@@ -40,7 +40,8 @@ from pyneuromatic.gui.context_views import (
     no_view_label as _no_view_label,
     show_tool_page as _show_tool_page,
 )
-from pyneuromatic.gui import table_format, tooltips
+from pyneuromatic.gui import list_order, table_format, tooltips
+from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.folder_browser import FolderBrowserWidget
 from pyneuromatic.gui.history_panel import HistoryPanel
 from pyneuromatic.gui.plot_marks import MarkOverlay
@@ -1614,6 +1615,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         # Tables show NaN as the general settings say
         table_format.set_nan_mode(self._manager.settings.table_nan)
         tooltips.set_shown(self._manager.settings.show_tooltips)  # #594
+        list_order.set_order(self._manager.settings.list_order)  # #619
         # Notes as commands, or messages, as the settings say (#510)
         from pyneuromatic.gui.notes_view import NotesEditor
         NotesEditor.settings = self._manager.settings
@@ -2192,10 +2194,22 @@ class NMAppWindow(QtWidgets.QMainWindow):
         """Show the general settings, e.g. redraw tables after the NaN one."""
         table_format.set_nan_mode(self._manager.settings.table_nan)
         tooltips.set_shown(self._manager.settings.show_tooltips)  # #594
+        if list_order.order() != self._manager.settings.list_order:  # #619
+            list_order.set_order(self._manager.settings.list_order)
+            self._show_list_order()
         self.plot_widget.set_trace_style(self._manager.settings)
         self.table_panel.channel_table.model.refresh()
         for tab in self.tool_tabs.values():
             tab.apply_settings()
+
+    def _show_list_order(self) -> None:
+        """The lists in the new list order (#619): the strip's, the
+        Browser's, and the results panels' Folder lists."""
+        self.selection_strip.refresh_options()
+        if isinstance(self.browser_widget, FolderBrowserWidget):
+            self.browser_widget.refresh()
+        for panel in self.findChildren(ResultsPanel):
+            panel.refresh()
 
     def _edit_scales_of(self, obj) -> None:
         """The browser's Edit Scales...: a data array's, a channel's or a
