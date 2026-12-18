@@ -134,3 +134,22 @@ def test_a_results_subfolder_opens_on_its_first_result():
     assert sub.data.selected_name == "Values"
     sub.data.new("More", nparray=np.arange(3.0))
     assert sub.data.selected_name == "Values"  # a result chosen: kept
+
+
+def test_fit_window_arrays_with_fits_preference():
+    """A Fit subfolder's window and count arrays (FT_xbgn, FT_xend, FT_n,
+    FT_nans) are in All while Fit's "Show window and count FT_ arrays" is
+    on (the default), as Fit2 lists them."""
+    nm, folder = _demo()
+    nm.fit.func_name = "exp"
+    nm.fit.run_selection(folder, data="All")
+    fit = folder.toolfolders["Fit_Exp_Data_All_0"]
+    window = ["FT_xbgn", "FT_xend", "FT_n", "FT_nans"]
+    assert nm.fit.show_window_arrays is True
+    assert set(window) <= set(fit.data.all_names())
+    assert "FT_A" in fit.data.all_names()
+    nm.fit.show_window_arrays = False
+    names = fit.data.all_names()
+    assert not set(window) & set(names) and "FT_A" in names
+    assert set(window) <= set(fit.data.all_names(fit_window=True))
+    nm.fit.show_window_arrays = True

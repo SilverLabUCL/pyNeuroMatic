@@ -127,3 +127,24 @@ def test_choosing_a_stats_subfolder_shows_its_first_result(app):
     assert combo.currentData() == "ST_w0_max_y"  # not ST_data_names
     listed = [combo.itemData(i) for i in range(combo.count()) if combo.itemData(i)]
     assert "ST_data_names" not in listed
+
+
+def test_fit_window_arrays_with_fits_preference(app):
+    """The Data list and All follow Fit's "Show window and count FT_
+    arrays", as Fit2 does."""
+    app.manager.fit.func_name = "exp"
+    app.manager.fit.run_selection(app.folder, data="Set0")
+    fit = app.folder.toolfolders["Fit_Exp_Data_S0_0"]
+    app.selection_model.update(toolfolder=fit, source="data", data_set="All")
+    combo = app.selection_strip.combo("data")
+
+    def listed():
+        return [combo.itemData(i) for i in range(combo.count()) if combo.itemData(i)]
+
+    assert "FT_nans" in listed()  # on by default
+    with_window = app.selection_strip.data_count_label.text()
+    app.tool_tabs["Fit"].set_config_option("show_window_arrays", False)
+    assert "FT_nans" not in listed() and "FT_xbgn" not in listed()
+    assert app.selection_strip.data_count_label.text() != with_window  # the count follows
+    app.tool_tabs["Fit"].set_config_option("show_window_arrays", True)
+    assert app.selection_strip.data_count_label.text() == with_window

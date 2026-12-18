@@ -671,6 +671,18 @@ def is_stats_detail(name: str) -> bool:
     return name.startswith("ST_") and name.rsplit("_", 1)[-1] in STATS_DETAIL_SUFFIXES
 
 
+# A Fit subfolder's window and point-count arrays: in "All" only with Fit's
+# "Show window and count FT_ arrays" (nm.fit.show_window_arrays, on by
+# default), as Fit2 lists them
+FIT_WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+
+
+def window_or_count_array(name: str) -> bool:
+    """*name* is a Stats or Fit window or count array (e.g. ST_w0_max_i0,
+    FT_nans), listed only with its tool's preference."""
+    return is_stats_detail(name) or name in FIT_WINDOW_ARRAYS
+
+
 def is_all_data(name) -> bool:
     """*name* is Data Set "All" (any case)."""
     return isinstance(name, str) and name.lower() == ALL_DATA.lower()
@@ -706,26 +718,35 @@ class NMDataContainer(NMObjectContainer):
 
     # --- Data Set "All" (#644) -------------------------------------------------
 
-    def all_names(self, stats_detail: bool | None = None) -> list[str]:
+    def all_names(self, stats_detail: bool | None = None,
+                  fit_window: bool | None = None) -> list[str]:
         """The arrays of Data Set "All" (#644), in order: every array of
         numbers, leaving out text arrays (e.g. a Stats subfolder's
         ST_data_names, which no tool can analyse), a results subfolder's
-        row bookkeeping (:data:`ROW_ARRAYS`, e.g. ST_epoch_num) and, unless
+        row bookkeeping (:data:`ROW_ARRAYS`, e.g. ST_epoch_num), and window
+        and count arrays unless their tool's preference lists them:
         *stats_detail* (None: Settings › Stats' "Show window and count ST_
-        arrays", stats_detail_arrays), Stats' index and point-count arrays
-        (:func:`is_stats_detail`, e.g. ST_w0_max_n)."""
+        arrays", off by default) for Stats' (e.g. ST_w0_max_n), *fit_window*
+        (None: Fit's "Show window and count FT_ arrays", on by default) for
+        Fit's (:data:`FIT_WINDOW_ARRAYS`, e.g. FT_nans)."""
+        manager = self._manager()
         if stats_detail is None:
-            stats_detail = bool(getattr(self._settings(), "stats_detail_arrays", False))
+            settings = getattr(manager, "settings", None)
+            stats_detail = bool(getattr(settings, "stats_detail_arrays", False))
+        if fit_window is None:
+            fit_window = bool(getattr(getattr(manager, "fit", None),
+                                      "show_window_arrays", True))
         return [name for name, data in self.items()
                 if name not in ROW_ARRAYS and not is_text_array(data)
-                and (stats_detail or not is_stats_detail(name))]
+                and (stats_detail or not is_stats_detail(name))
+                and (fit_window or name not in FIT_WINDOW_ARRAYS)]
 
     @staticmethod
     def _a_result(data) -> bool:
         """*data* is one to choose by default: not text, row bookkeeping or
-        a Stats index or count array (e.g. not ST_data_names)."""
+        a window or count array (e.g. not ST_data_names)."""
         return (data is not None and data.name not in ROW_ARRAYS
-                and not is_text_array(data) and not is_stats_detail(data.name))
+                and not is_text_array(data) and not window_or_count_array(data.name))
 
     # override
     def _add(self, nmobject, select: bool = False, quiet: bool = nmc.QUIET) -> bool:
@@ -739,16 +760,16 @@ class NMDataContainer(NMObjectContainer):
             self._selected_name_set(nmobject.name, quiet=True)
         return added
 
-    def _settings(self):
-        """The manager's settings (NMSettings), through the folder; None if
-        it has none (e.g. a folder made on its own)."""
+    def _manager(self):
+        """The manager (its settings and tools), through the folder; None if
+        there's none (e.g. a folder made on its own)."""
         owner = self._parent
         for _ in range(4):  # the folder, or subfolder then folder, then manager
             if owner is None:
                 return None
             settings = getattr(owner, "settings", None)
             if settings is not None and not callable(settings):
-                return settings
+                return owner
             owner = getattr(owner, "_parent", None)
         return None
 

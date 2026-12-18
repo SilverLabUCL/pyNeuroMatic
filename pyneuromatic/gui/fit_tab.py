@@ -1644,6 +1644,7 @@ class FitToolTab(SelectionRunTab):
             setattr(config, key, value)
         if key == "show_window_arrays":
             self.fit2.set_window_arrays(value)
+            self.results_changed.emit()  # Data Set All and the Data list follow it (#644)
         if key == "plot_residuals":
             self.residuals_box.blockSignals(True)  # shows it, asks nothing
             self.residuals_box.setChecked(bool(value))
