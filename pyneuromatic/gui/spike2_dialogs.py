@@ -285,10 +285,14 @@ class WaveformsDialog(_AnalysisDialog):
     def __init__(self, name: str, times: np.ndarray, units: str = "",
                  previous: dict | None = None,
                  parent: QtWidgets.QWidget | None = None,
-                 prefix_check: Callable[[str | None], str] | None = None) -> None:
+                 prefix_check: Callable[..., str] | None = None,
+                 save_to: tuple[str, bool] | None = None) -> None:
         super().__init__("Waveforms", f"Copy spike waveforms from {name}", parent)
-        # The prefix a typed one (None: blank) would save as, or ValueError
+        # The prefix a typed one (None: blank) would save as, or ValueError;
+        # with *save_to*, also given where ("subfolder" or "folder", #654)
         self._prefix_check = prefix_check
+        # Where they'd be saved, and if that's fixed (its waveforms are there)
+        self._save_to = save_to
         previous = previous or {}
         values = np.asarray(times, dtype=float)
         self._times = values[np.isfinite(values)]  # every spike's, to count them
@@ -366,6 +370,20 @@ class WaveformsDialog(_AnalysisDialog):
             "SPK_ (Overwrite on) or the next free one, SPK1_, SPK2_...")
         self.prefix_note = QtWidgets.QLabel("", self)
         self.prefix_note.setWordWrap(True)
+        self.save_to_combo: QtWidgets.QComboBox | None = None
+        if self._save_to is not None:  # Save to (#654): the subfolder or the folder
+            where, fixed = self._save_to
+            self.save_to_combo = QtWidgets.QComboBox(self)
+            self.save_to_combo.addItem("Subfolder", "subfolder")
+            self.save_to_combo.addItem("Folder", "folder")
+            self.save_to_combo.setCurrentIndex(max(0, self.save_to_combo.findData(where)))
+            self.save_to_combo.setEnabled(not fixed)
+            self.save_to_combo.setToolTip(
+                "Where its waveforms are: extracting again replaces them there" if fixed
+                else "The run's subfolder (with it), or the folder, as a data series "
+                "to analyse with its data (as Settings › Spike › Save waveforms to)")
+            self.save_to_combo.currentIndexChanged.connect(self._on_save_to_changed)
+            self.form.addRow("Save to", self.save_to_combo)
         self.form.addRow("Prefix", self.prefix_edit)
         self.form.addRow("", self.prefix_note)
         suggested = self._checked_prefix(None)
@@ -378,6 +396,8 @@ class WaveformsDialog(_AnalysisDialog):
         if self._prefix_check is None:
             return typed, ""
         try:
+            if self.save_to_combo is not None:
+                return self._prefix_check(typed, self.save_to()), ""
             return self._prefix_check(typed), ""
         except (ValueError, TypeError) as error:
             return None, str(error)
@@ -388,11 +408,23 @@ class WaveformsDialog(_AnalysisDialog):
         if error:
             text, warn = f"⚠ {error}", True
         elif prefix is not None:
-            text, warn = f"Saved in the folder as data series {prefix}", False
+            where = "subfolder" if self.save_to() == "subfolder" else "folder"
+            text, warn = f"Saved in the {where} as data series {prefix}", False
         else:
             text, warn = "", False
         self.prefix_note.setText(text)
         self.prefix_note.setStyleSheet("color: #b45309;" if warn else "")
+
+    def save_to(self) -> str | None:
+        """Where they'll be saved (#654): "subfolder" or "folder"; None
+        without the choice."""
+        combo = getattr(self, "save_to_combo", None)
+        return None if combo is None else combo.currentData()
+
+    def _on_save_to_changed(self, *_args) -> None:
+        suggested = self._checked_prefix(None)
+        self.prefix_edit.setPlaceholderText(suggested[0] or "SPK_")
+        self._update_prefix_note()
 
     def settings(self) -> dict:
         """As :meth:`kwargs` without the prefix (another subfolder's own may

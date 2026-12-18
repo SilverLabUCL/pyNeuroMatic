@@ -25,8 +25,20 @@ def _series(folder, name="Record", n_epochs=3):
 
 @pytest.fixture
 def app(qtbot):
-    """Series Record (channel A x 3 epochs) fitted with Exp by Run; Fit2 shown."""
+    """Series Record (channel A x 3 epochs) fitted with Exp by Run; Fit2 shown;
+    the curves in the run's subfolder (the default, #654)."""
+    return _app(qtbot, "subfolder")
+
+
+@pytest.fixture
+def folder_app(qtbot):
+    """As *app*, the curves saved in the folder (#622)."""
+    return _app(qtbot, "folder")
+
+
+def _app(qtbot, curves_to):
     manager = NMManager(quiet=True, command_history=True)
+    manager.fit.curves_to = curves_to
     folder = manager.folders.new("Demo", select=False)
     series = _series(folder)
     manager.select_keys = {"folder": folder.name, "dataseries": series.name,
@@ -64,7 +76,8 @@ def test_a_run_shows_its_fit_curves_in_fit2(app):
     assert plot.curves_plot.shown.groups[0].background == []
 
 
-def test_a_second_run_shows_its_own_curves(app):
+def test_a_second_run_shows_its_own_curves(folder_app):
+    app = folder_app
     """The curves are in the folder (#622): a second run's are Fit1_, and
     Fit2 shows each subfolder's own."""
     tab, fit2 = app.fit, app.fit2
@@ -89,7 +102,8 @@ def test_a_second_run_shows_its_own_curves(app):
         "Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
 
 
-def test_delete_with_or_without_its_curves(app):
+def test_delete_with_or_without_its_curves(folder_app):
+    app = folder_app
     """Folder ⋯ › Delete…: the subfolder; its fit curves and residuals, in
     the folder (#622), kept unless the box is ticked."""
     tab, fit2, folder = app.fit, app.fit2, app.folder

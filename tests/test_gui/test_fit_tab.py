@@ -392,8 +392,8 @@ def test_settings_options(app):
     keys = [option[0] for option in tab.config_options()]
     assert keys == ["ignore_nans", "overwrite", "results_errors", "results_all_epochs",
                     "show_window_arrays", "results_fit_array", "results_residuals", "results_fit_extend",
-                    "plot_residuals", "auto_fit", "auto_advance", "confirm_clear", "results_fit_npts",
-                    "maxfev"]  # as Main's, Stats' and Spike's
+                    "plot_residuals", "auto_fit", "auto_advance", "confirm_clear", "curves_to",
+                    "results_fit_npts", "maxfev"]  # as Main's, Stats' and Spike's
     labels = {option[0]: option[1] for option in tab.config_options()}
     assert labels["results_fit_extend"] == "Extrapolate fit curves to the entire x range"
     assert labels["auto_fit"] == "Auto fit when changing traces"
@@ -427,7 +427,8 @@ def test_settings_options(app):
     assert tool.results_all_epochs and tool.config.results_all_epochs
     app.selection_model.update(epoch_set="All")
     tab.run_button.click()
-    assert "Res_RecordA0" in app.folder.data  # in the folder (#622)
+    # In the run's subfolder (the default, #654)
+    assert "Res_RecordA0" in app.folder.toolfolders["Fit_Exp_Record_A_All_0"].data
     with pytest.raises(KeyError):
         tab.set_config_option("nothing", True)
 
@@ -499,6 +500,7 @@ def test_output_prefix(app):
     (greyed) with what a run saves; typed for one run; refused (Run greyed)
     for arrays Fit didn't make, or another fit's with Overwrite off."""
     tab, folder = app.fit, app.folder
+    tab.set_config_option("curves_to", "folder")  # run numbers: the folder's (#654)
     app.selection_model.update(epoch_set="All")
     edit, note = tab.output_prefix_edit, tab.output_note
     assert tab.output_row.isVisibleTo(tab)

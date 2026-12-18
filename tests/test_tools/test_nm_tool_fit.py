@@ -786,7 +786,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertNotIn("Res_recordA0", tf._parent.data)
+        self.assertNotIn("Res_recordA0", _curve_names(tf))
 
     def test_residuals_written_when_enabled(self):
         tool = NMToolFit()
@@ -794,7 +794,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertIn("Res_recordA0", tf._parent.data)
+        self.assertIn("Res_recordA0", _curve_names(tf))
 
     def test_residuals_near_zero_for_exact_line(self):
         tool = NMToolFit()
@@ -802,7 +802,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        resid = tf._parent.data["Res_recordA0"].nparray
+        resid = _curve(tf, "Res_recordA0").nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-9)
 
     def test_residuals_correct_length(self):
@@ -811,7 +811,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        resid = tf._parent.data["Res_recordA0"].nparray
+        resid = _curve(tf, "Res_recordA0").nparray
         self.assertEqual(len(resid), _N)
 
     def test_residuals_xarray_set(self):
@@ -820,7 +820,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Res_recordA0"]
+        d = _curve(tf, "Res_recordA0")
         self.assertIsNotNone(d.xarray)
         self.assertEqual(len(d.xarray), _N)
 
@@ -832,8 +832,8 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertIn("Res_recordA0", tf._parent.data)
-        self.assertIn("Res_recordA1", tf._parent.data)
+        self.assertIn("Res_recordA0", _curve_names(tf))
+        self.assertIn("Res_recordA1", _curve_names(tf))
 
     def test_residuals_windowed_length(self):
         tool = NMToolFit()
@@ -843,7 +843,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_linear_data(1.0, 0.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        resid = tf._parent.data["Res_recordA0"].nparray
+        resid = _curve(tf, "Res_recordA0").nparray
         # x range [0, 50] with xdelta=0.5 → 101 points (0.0 to 50.0 inclusive)
         self.assertEqual(len(resid), 101)
 
@@ -853,7 +853,7 @@ class TestNMToolFitResultsResiduals(unittest.TestCase):
         tool.results_residuals = True
         folder = _run(tool, [_make_exp_data(50.0, 20.0, 5.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Exp_Data_0")
-        resid = tf._parent.data["Res_recordA0"].nparray
+        resid = _curve(tf, "Res_recordA0").nparray
         np.testing.assert_allclose(resid, 0.0, atol=1e-3)
 
 
@@ -868,7 +868,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.func_name = "line"
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertIn("Fit_recordA0", tf._parent.data)
+        self.assertIn("Fit_recordA0", _curve_names(tf))
 
     def test_fit_array_not_written_when_off(self):
         tool = NMToolFit()
@@ -876,7 +876,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = False
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertNotIn("Fit_recordA0", tf._parent.data)
+        self.assertNotIn("Fit_recordA0", _curve_names(tf))
 
     def test_fit_array_written_when_enabled(self):
         tool = NMToolFit()
@@ -884,7 +884,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         folder = _run(tool, [_make_linear_data(2.0, 1.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertIn("Fit_recordA0", tf._parent.data)
+        self.assertIn("Fit_recordA0", _curve_names(tf))
 
     def test_fit_array_xarray_set(self):
         tool = NMToolFit()
@@ -893,7 +893,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_npts = 0  # the data's own x: an x array (#648)
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         self.assertIsNotNone(d.xarray)
         self.assertEqual(len(d.xarray), _N)
 
@@ -904,7 +904,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         folder = _run(tool, [_make_linear_data(slope, intercept, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         expected = slope * _curve_x(d) + intercept
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-5)
 
@@ -915,7 +915,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         folder = _run(tool, [_make_exp_data(A, B, C, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Exp_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         expected = A * np.exp(-_curve_x(d) / B) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
 
@@ -926,7 +926,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         folder = _run(tool, [_make_gauss_data(A, mu, sg, C, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Gauss_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         expected = A * np.exp(-0.5 * ((_curve_x(d) - mu) / sg) ** 2) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
 
@@ -939,7 +939,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_npts = 1000
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         self.assertEqual(len(d.nparray), 1000)
         self.assertIsNone(d.xarray)
 
@@ -950,7 +950,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_npts = 50
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         self.assertEqual(len(d.nparray), 50)
         self.assertIsNone(d.xarray)  # evenly spaced: an x scale (#648)
 
@@ -961,7 +961,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_npts = 50
         folder = _run(tool, [_make_linear_data(1.0, 0.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         # x-range should span [xstart, xstart + (N-1)*xdelta], as an x scale (#648)
         self.assertIsNone(d.xarray)
         self.assertAlmostEqual(d.xscale.start, _XSTART, places=6)
@@ -976,8 +976,8 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         d1 = _make_linear_data(2.0, 5.0, name="recordA1")
         folder = _run(tool, [d0, d1])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
-        self.assertIn("Fit_recordA0", tf._parent.data)
-        self.assertIn("Fit_recordA1", tf._parent.data)
+        self.assertIn("Fit_recordA0", _curve_names(tf))
+        self.assertIn("Fit_recordA1", _curve_names(tf))
 
     def test_fit_array_poly_values(self):
         coeffs = [1.0, -0.5, 0.02]
@@ -986,7 +986,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool.results_fit_array = True
         folder = _run(tool, [_make_poly_data(coeffs, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Poly2_Data_0")
-        d = tf._parent.data["Fit_recordA0"]
+        d = _curve(tf, "Fit_recordA0")
         x = _curve_x(d)
         expected = coeffs[0] + coeffs[1] * x + coeffs[2] * x ** 2
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
@@ -1312,6 +1312,18 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
 # Core ready for the GUI (#570): registered, rows, units, Hold, failed fits
 # ---------------------------------------------------------------------------
 
+def _curve(toolfolder, name):
+    """Fit curve *name* of *toolfolder*'s run, wherever it was saved: the
+    subfolder (curves_to "subfolder", #654) or the folder (#622)."""
+    data = toolfolder.data.get(name)
+    return data if data is not None else toolfolder._parent.data[name]
+
+
+def _curve_names(toolfolder) -> list[str]:
+    """The arrays of *toolfolder* and its folder (where curves may be)."""
+    return list(toolfolder.data.keys()) + list(toolfolder._parent.data.keys())
+
+
 def _curve_x(data):
     """A fit curve's x values: its x array, else its x scale's (#648)."""
     if data.xarray is not None:
@@ -1469,8 +1481,8 @@ class TestNMToolFitCore(unittest.TestCase):
         self.assertAlmostEqual(float(a[0]), 100.0, places=2)
         self.assertTrue(math.isnan(a[1]))
         self.assertEqual(list(data["FT_Converged"].nparray), [1.0, 0.0])
-        self.assertIn("Fit_recordA0", folder.data)  # in the folder (#622)
-        self.assertNotIn("Fit_recordA1", folder.data)  # no curve for a failed fit
+        self.assertIn("Fit_recordA0", data)  # in the run's subfolder (#654)
+        self.assertNotIn("Fit_recordA1", data)  # no curve for a failed fit
         warnings = [c[0][0] for c in history.call_args_list
                     if c[1].get("title") == "ALERT"]
         self.assertTrue(any(w.startswith("recordA1: the exp fit failed") for w in warnings))
@@ -1599,9 +1611,9 @@ class TestNMToolFitReview(unittest.TestCase):
                          [d.path_str for i, d in enumerate(self.data) if i != 1])
         self.assertEqual(list(f.data["FT_epoch_num"].nparray), [0, 2, 3, 4])
         self.assertEqual(len(f.data["FT_A"].nparray), 4)
-        # Its curves: the next run number's (setUp's are Fit_), none for E1
+        # Its curves, in its own subfolder (#654): Fit_, none for E1
         self.assertEqual([d.name for d in curve_arrays(f, "Fit_")],
-                         ["Fit1_RecordA0", "Fit1_RecordA2", "Fit1_RecordA3", "Fit1_RecordA4"])
+                         ["Fit_RecordA0", "Fit_RecordA2", "Fit_RecordA3", "Fit_RecordA4"])
         self.assertIsNone(curve_of(f, "Fit_", "RecordA1"))
         self.assertIn("omitted: E1", [n["note"] for n in f.notes])
 
@@ -1616,7 +1628,7 @@ class TestNMToolFitReview(unittest.TestCase):
         self.assertAlmostEqual(result["Tau"], 5.0, places=3)
         self.assertEqual(result["n"], 157)  # x 1 to 40 ms
         x, y = result["curve"]  # its Fit_ array
-        np.testing.assert_allclose(x, _curve_x(self.tf._parent.data["Fit_RecordA2"]))
+        np.testing.assert_allclose(x, _curve_x(_curve(self.tf, "Fit_RecordA2")))
         self.assertEqual(self.nm.fit.fit_status(self.tf, self.data[2]), "fitted")
 
     def test_saved_fit_without_fit_arrays(self):
@@ -1640,8 +1652,8 @@ class TestNMToolFitReview(unittest.TestCase):
         self.assertTrue(np.isnan(self.tf.data["FT_err_Tau"].nparray[3]))
         self.assertTrue(np.isnan(self.tf.data["FT_R2"].nparray[3]))
         self.assertEqual(float(self.tf.data["FT_Converged"].nparray[3]), 0.0)
-        self.assertNotIn("Fit_RecordA3", self.tf._parent.data)
-        self.assertNotIn("Res_RecordA3", self.tf._parent.data)
+        self.assertNotIn("Fit_RecordA3", _curve_names(self.tf))
+        self.assertNotIn("Res_RecordA3", _curve_names(self.tf))
         self.assertAlmostEqual(float(self.tf.data["FT_A"].nparray[2]), 12.0, places=3)
         self.assertEqual(self.nm.fit.fit_status(self.tf, self.data[3]), "cleared")
         self.assertEqual(str(list(self.tf.notes)[-1]["note"]), "RecordA3 cleared")
@@ -1660,8 +1672,8 @@ class TestNMToolFitReview(unittest.TestCase):
         fit.save_fit(self.tf, self.data[3])
         self.assertAlmostEqual(float(self.tf.data["FT_A"].nparray[3]), 13.0, places=3)
         self.assertEqual(float(self.tf.data["FT_Converged"].nparray[3]), 1.0)
-        self.assertAlmostEqual(_curve_x(self.tf._parent.data["Fit_RecordA3"])[0], 2.0)  # its new X range
-        self.assertIn("Res_RecordA3", self.tf._parent.data)
+        self.assertAlmostEqual(_curve_x(_curve(self.tf, "Fit_RecordA3"))[0], 2.0)  # its new X range
+        self.assertIn("Res_RecordA3", _curve_names(self.tf))
         self.assertEqual(fit.fit_status(self.tf, self.data[3]), "fitted")
         self.assertEqual(str(list(self.tf.notes)[-1]["note"]),
                          "RecordA3 saved: x 2 to 40; x_origin 0; guesses Tau=4")
@@ -1760,7 +1772,7 @@ class TestNMToolFitAllEpochs(unittest.TestCase):
         self.assertAlmostEqual(float(f.data["FT_A"].nparray[2]), 12.0, places=3)
         self.assertEqual(float(f.data["FT_Converged"].nparray[2]), 1.0)
         self.assertEqual(str(f.data["FT_data_names"].nparray[2]), self.data[2].path_str)
-        self.assertIn("Fit_RecordA2", f._parent.data)
+        self.assertIn("Fit_RecordA2", _curve_names(f))
         self.assertEqual(self.fit.fit_status(f, self.data[2]), "fitted")
 
     def test_another_channels_array_has_no_open_row(self):
@@ -1792,7 +1804,7 @@ class TestNMToolFitAllEpochs(unittest.TestCase):
                          [d.path_str for d in self.data])
         self.assertEqual(list(f.data["FT_Converged"].nparray), [1.0] * 5)
         self.assertEqual(len(f.data["FT_err_A"].nparray), 5)
-        self.assertIn("Fit_RecordA2", f._parent.data)
+        self.assertIn("Fit_RecordA2", _curve_names(f))
         self.assertEqual(self.fit.fit_status(f, self.data[2]), "fitted")
 
     def test_a_failed_refit_of_an_omitted_epoch_makes_no_row(self):
@@ -1864,8 +1876,8 @@ class TestNMToolFitManual(unittest.TestCase):
         self.assertAlmostEqual(result["A"], 12.0, places=3)
         self.assertAlmostEqual(float(f.data["FT_A"].nparray[2]), 12.0, places=3)
         self.assertEqual(float(f.data["FT_Converged"].nparray[2]), 1.0)
-        self.assertIn("Fit_RecordA2", f._parent.data)  # as Fit Preferences say
-        self.assertNotIn("Res_RecordA2", f._parent.data)  # residuals off
+        self.assertIn("Fit_RecordA2", _curve_names(f))  # as Fit Preferences say
+        self.assertNotIn("Res_RecordA2", _curve_names(f))  # residuals off
         self.assertTrue(str(list(f.notes)[-1]["note"]).startswith("RecordA2 saved: x"))
         self.assertEqual(self.fit.fit_status(f, self.data[2]), "fitted")
         self.assertEqual(self.fit.fit_status(f, self.data[1]), "not fitted")
@@ -1890,6 +1902,7 @@ class TestNMToolFitCurveSeries(unittest.TestCase):
         self.fit = self.nm.fit
         self.fit.func_name = "exp"
         self.data = self.series.channels["A"].data
+        self.fit.curves_to = "folder"  # these test the folder (#622, #654)
 
     @staticmethod
     def _epochs(series):
@@ -1956,6 +1969,7 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
         self.fit.results_fit_array = True
         self.fit.results_residuals = True
         self.data = self.series.channels["A"].data
+        self.fit.curves_to = "folder"  # these test the folder (#622, #654)
 
     def _run(self, epochs="all"):
         self.fit.run_selection(self.series, channel="A", epochs=epochs)
@@ -2081,6 +2095,7 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
         self.assertEqual(len(deleted), 10)  # 5 curves, 5 residuals
         other, other_folder, other_series = _nm_series()
         other.fit.func_name = "exp"
+        other.fit.curves_to = self.fit.curves_to  # as set in setUp
         other.fit.results_fit_array = other.fit.results_residuals = True
         other.fit.run_selection(other_series, channel="A", epochs="all")
         for command in commands:
@@ -2124,6 +2139,7 @@ class TestNMToolFitCurvesInFolder(unittest.TestCase):
         commands = [e["command"] for e in self.nm.command_history.buffer]
         other, other_folder, _series = _nm_series()
         other.fit.func_name = "exp"  # as set before the history was on
+        other.fit.curves_to = self.fit.curves_to  # as set in setUp
         other.fit.results_fit_array = other.fit.results_residuals = True
         for command in commands:
             exec(command, {"nm": other})
@@ -2146,6 +2162,7 @@ class TestNMToolFitOutputPrefix(unittest.TestCase):
         self.fit.func_name = "exp"
         self.fit.results_fit_array = self.fit.results_residuals = True
         self.names = ["RecordA%d" % i for i in range(5)]
+        self.fit.curves_to = "folder"  # these test the folder (#622, #654)
 
     def _run(self):
         self.fit.run_selection(self.series, channel="A", epochs="all")
@@ -2168,6 +2185,7 @@ class TestNMToolFitOutputPrefix(unittest.TestCase):
         self.assertEqual((plan["suggested"], plan["skipped"]), ("Fit1_", []))
         # Arrays Fit didn't make: skipped, and said why
         nm, folder, _series = _nm_series()
+        nm.fit.curves_to = "folder"
         folder.data.new("Fit_RecordA0", nparray=np.zeros(3))
         plan = nm.fit.curves_plan(folder, self.names)
         self.assertEqual(plan["suggested"], "Fit1_")
@@ -2250,6 +2268,7 @@ class TestNMToolFitOutputPrefix(unittest.TestCase):
         self.assertEqual(commands[0], "nm.fit.output_prefix = 'FitExp_'")
         other, other_folder, _series = _nm_series()
         other.fit.func_name = "exp"
+        other.fit.curves_to = self.fit.curves_to  # as set in setUp
         other.fit.results_fit_array = other.fit.results_residuals = True
         for command in commands:
             exec(command, {"nm": other})
@@ -2273,6 +2292,7 @@ class TestNMToolFitCurvePoints(unittest.TestCase):
         self.fit = self.nm.fit
         self.fit.func_name = "line"
         self.fit.results_residuals = True
+        self.fit.curves_to = "folder"  # these test the folder (#622, #654)
 
     def _run(self, name="LongA0"):
         self.fit.run_selection(self.folder, data=name)
@@ -2369,6 +2389,113 @@ class TestNMToolFitCurvePoints(unittest.TestCase):
         np.testing.assert_allclose(curve.nparray, run_curve, rtol=1e-9)
 
 
+class TestNMToolFitCurvesTo(unittest.TestCase):
+    """Where a run saves its curves and residuals (#654): its subfolder
+    (curves_to "subfolder", the default) or the folder (#622)."""
+
+    def setUp(self):
+        self.nm, self.folder, self.series = _nm_series()
+        self.fit = self.nm.fit
+        self.fit.func_name = "exp"
+        self.fit.results_residuals = True
+        self.data = self.series.channels["A"].data
+
+    def _run(self):
+        self.fit.run_selection(self.series, channel="A", epochs="all")
+        return self.fit.toolfolder
+
+    def test_the_default_the_subfolder(self):
+        from pyneuromatic.tools.nm_tool_fit import curve_home, curves_in_subfolder
+        self.assertEqual(self.fit.curves_to, "subfolder")
+        self.assertEqual(NMToolFitConfig().curves_to, "subfolder")
+        f = self._run()
+        self.assertIn("Fit_RecordA0", f.data)
+        self.assertIn("Res_RecordA4", f.data)
+        self.assertEqual(sorted(f.dataseries.keys()), ["Fit_Record", "Res_Record"])
+        self.assertFalse([n for n in self.folder.data.keys() if n.startswith(("Fit", "Res"))])
+        self.assertEqual(list(self.folder.dataseries.keys()), ["Record"])
+        self.assertTrue(curves_in_subfolder(f) and curve_home(f) is f)
+        self.assertIn("Curves: Fit_ (fit curves), Res_ (residuals); in the subfolder",
+                      [str(n["note"]) for n in f.notes])
+        self.assertEqual(len(curve_arrays(f, "Fit_")), 5)
+        self.assertIsNotNone(self.fit.saved_fit(f, self.data[2]))
+        # A second run: its own subfolder, Fit_ again (no run numbers)
+        second = self._run()
+        self.assertEqual(curve_prefixes(second), {"Fit_": "Fit_", "Res_": "Res_"})
+        self.assertIn("Fit_RecordA0", second.data)
+
+    def test_the_folder(self):
+        self.fit.curves_to = "folder"
+        self._run()
+        self._run()
+        self.assertIn("Fit_RecordA0", self.folder.data)
+        self.assertIn("Fit1_RecordA0", self.folder.data)
+
+    def test_the_setting(self):
+        self.nm.command_history.enabled = True
+        self.fit.curves_to = "folder"
+        self.assertEqual(self.nm.command_history.buffer[-1]["command"],
+                         "nm.fit.curves_to = 'folder'")
+        with self.assertRaises(ValueError):
+            self.fit.curves_to = "elsewhere"
+        with self.assertRaises(TypeError):
+            self.fit.curves_to = 1
+
+    def test_save_and_clear_in_the_subfolder(self):
+        manual = self.fit.new_results(self.series, channel="A", epochs="all")
+        self.fit.save_fit(manual, self.data[1])
+        self.assertIn("Fit_RecordA1", manual.data)
+        self.assertIn("Fit_Record", manual.dataseries)
+        self.assertNotIn("Fit_RecordA1", self.folder.data)
+        self.fit.curves_to = "folder"  # changed since: its curves stay where they are
+        self.fit.save_fit(manual, self.data[3])
+        self.assertIn("Fit_RecordA3", manual.data)
+        self.fit.clear_fit(manual, "RecordA1")
+        self.assertNotIn("Fit_RecordA1", manual.data)
+        self.assertNotIn("Res_RecordA1", manual.data)
+        self.assertIn("Fit_RecordA3", manual.data)
+
+    def test_overwrite_replaces_them_with_the_subfolder(self):
+        self.fit.overwrite = True
+        f = self._run()
+        self.data[0].nparray = self.data[0].nparray * 2.0
+        again = self._run()
+        self.assertIs(again, f)
+        self.assertEqual(len(curve_arrays(f, "Fit_")), 5)
+        np.testing.assert_allclose(f.data["Fit_RecordA0"].nparray[0],
+                                   self.data[0].nparray[0], rtol=1e-3)
+
+    def test_delete_has_nothing_in_the_folder(self):
+        from pyneuromatic.tools.nm_tool_fit import curve_series_names, delete_curves
+        f = self._run()
+        self.assertEqual(curve_series_names(f), [])  # Delete's box: not for these
+        self.assertEqual(delete_curves(f), [])
+        self.assertIn("Fit_RecordA0", f.data)
+
+    def test_stats_on_a_subfolders_curves(self):
+        f = self._run()
+        self.nm.tool_add("stats")
+        self.nm.stats.windows["w0"].func = "max"
+        self.nm.stats.run_selection(f.dataseries["Fit_Record"], channel="A", epochs="all")
+        self.assertIn("Stats_Fit_Record_A_All_0", self.folder.toolfolders)
+
+    def test_recorded_commands_run_again(self):
+        self.nm.command_history.enabled = True
+        self.nm.command_history.clear()
+        self.fit.curves_to = "subfolder"
+        f = self._run()
+        commands = [e["command"] for e in self.nm.command_history.buffer]
+        other, other_folder, _series = _nm_series()
+        other.fit.func_name = "exp"
+        other.fit.results_residuals = True
+        other.fit.curves_to = "folder"  # the command sets it back
+        for command in commands:
+            exec(command, {"nm": other})
+        sub = other_folder.toolfolders[f.name]
+        self.assertEqual(sorted(n for n in sub.data.keys() if n.startswith(("Fit", "Res"))),
+                         sorted(n for n in f.data.keys() if n.startswith(("Fit", "Res"))))
+
+
 class TestNMToolFitWindow(unittest.TestCase):
     """Each row's window and points (#585): FT_xbgn, FT_xend, FT_n,
     FT_nans; and the X range a saved fit was made with."""
@@ -2459,7 +2586,7 @@ class TestNMToolFitSavedResiduals(unittest.TestCase):
         self.fit.run_selection(self.series, channel="A", epochs="all")
         f = self.fit.toolfolder
         saved = self.fit.saved_fit(f, self.data[1])
-        res = f._parent.data["Res_RecordA1"]
+        res = _curve(f, "Res_RecordA1")
         self.assertTrue(np.array_equal(saved["residuals"], res.nparray))
         self.assertEqual(len(saved["x"]), len(res.nparray))
 

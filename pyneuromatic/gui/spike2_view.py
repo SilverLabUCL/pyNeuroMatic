@@ -22,7 +22,7 @@ from pyneuromatic.gui.spike2_dialogs import ISIDialog, PSTDialog, WaveformsDialo
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 from pyneuromatic.tools.nm_tool_spike import (
-    WAVEFORMS_PREFIX, waveform_data, waveform_prefix)
+    WAVEFORMS_PREFIX, waveform_data, waveform_home, waveform_prefix, waveforms_in_subfolder)
 
 # The arrays with a row per epoch, as the Table shows them
 SPIKE_ROW_ARRAYS = ("SP_count", "SP_rate", "SP_first", "SP_isi")
@@ -42,8 +42,8 @@ def row_arrays(toolfolder: NMToolFolder) -> list[str]:
 
 
 def waveform_arrays(toolfolder: NMToolFolder) -> list[str]:
-    """The subfolder's waveforms (e.g. SPK_A0, SPK_A1...), in its folder
-    (#617), in order."""
+    """The subfolder's waveforms (e.g. SPK_A0, SPK_A1...), in it (#654) or
+    its folder (#617), in order."""
     return [data.name for data in waveform_data(toolfolder)]
 
 
@@ -117,10 +117,10 @@ class SpikeTables(ResultsTables):
 
     @staticmethod
     def _waveform(toolfolder: NMToolFolder, name: str):
-        """Waveform *name*, in the subfolder's folder (#617)."""
-        folder = getattr(toolfolder, "_parent", None)
-        data = getattr(folder, "data", None)
-        return data.get(name) if data is not None else None
+        """Waveform *name*, where the subfolder's are: in it (#654) or its
+        folder (#617)."""
+        home = waveform_home(toolfolder)
+        return home.data.get(name) if home is not None else None
 
     def _column_data(self, toolfolder: NMToolFolder, name: str):
         data = toolfolder.data.get(name)
@@ -397,14 +397,26 @@ class Spike2Panel(ResultsPanel):
             isis = np.concatenate(valid) if valid else np.array([])
             dialog = ISIDialog(toolfolder.name, times, isis, units, previous, self)
         elif kind == "waveforms":  # its Prefix checked as it's typed (#617)
+            # Save to (#654): where its waveforms are (fixed), else the setting
+            fixed = waveform_prefix(toolfolder) is not None
+            where = ("subfolder" if self._tool.waveforms_go_in_subfolder(toolfolder)
+                     else "folder")
             dialog = WaveformsDialog(
                 toolfolder.name, times, units, previous, self,
-                prefix_check=lambda prefix: self._tool.waveforms_prefix(toolfolder, prefix))
+                prefix_check=lambda prefix, to=None: self._tool.waveforms_prefix(
+                    toolfolder, prefix, to=to),
+                save_to=(where, fixed))
         else:
             dialog = self.ANALYSIS_DIALOGS[kind](toolfolder.name, times, units, previous, self)
         if not dialog.exec():
             return None
         self._analysis_settings[kind] = dialog.settings()
+        to = dialog.save_to() if kind == "waveforms" else None
+        if to is not None and to != self._tool.waveforms_to and not fixed:
+            self._tool.waveforms_to = to  # nm.spike.waveforms_to = ... (#654), kept
+            config = getattr(self._tool, "config", None)
+            if config is not None:
+                config.waveforms_to = to
         return dialog.kwargs()
 
     def analysis_dialog(self, kind: str) -> None:
@@ -482,8 +494,9 @@ class Spike2Panel(ResultsPanel):
             waveforms = self._waveforms(toolfolder)
             names = [data.name for data in waveforms]
             span = f", {names[0]} to {names[-1]}" if len(names) > 1 else ""
+            where = "subfolder's" if waveforms_in_subfolder(toolfolder) else "folder's"
             lines = [f"{name}  {len(names)} spike waveforms{span} "
-                     f"(the folder's {name} data series)"]
+                     f"(the {where} {name} data series)"]
             return "\n".join(lines + [str(note["note"]) for note in toolfolder.notes])
         data = toolfolder.data.get(name)
         if data is None:

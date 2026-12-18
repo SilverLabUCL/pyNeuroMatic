@@ -1114,6 +1114,13 @@ class SpikeToolTab(SelectionRunTab):
             "raster plot); or an SP_ array of times per epoch. Both save a row per "
             "epoch of counts, rates, first spikes and intervals",
             dict(self._FORMATS)))
+        # Where Waveforms… saves a run's waveforms (#654)
+        options.append((
+            "waveforms_to", "Save waveforms to", self._tool.waveforms_to,
+            "Where a run saves its SPK_ arrays: its subfolder "
+            "(copied, deleted, replaced by Overwrite), or the folder, as "
+            "a data series to analyse further (SPK1_, SPK2_...)",
+            {"subfolder": "Subfolder", "folder": "Folder"}))
         if self._settings is not None:  # how times show: the app's settings
             spec = self._settings._schema["spike_decimals"]
             options.append((
@@ -1130,7 +1137,7 @@ class SpikeToolTab(SelectionRunTab):
             self._settings.save_user()  # only if loaded from the user's file
             self.apply_settings()
             return
-        if key != "results_format" and key not in self._CONFIG_LABELS:
+        if key not in ("results_format", "waveforms_to") and key not in self._CONFIG_LABELS:
             raise KeyError(f"Spike has no option {key!r}")
         setattr(self._tool, key, value)
         config = self._tool.config

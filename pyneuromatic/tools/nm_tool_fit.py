@@ -37,35 +37,65 @@ import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.tools.nm_tool_utilities import fit_nmdata
 from pyneuromatic.core import nm_math
 
-# The fit curves (Fit_) and residuals (Res_) are saved in the folder, as data
-# series, named as Main's per-array outputs (#622): Fit_RecordA0 (data series
+# The fit curves (Fit_) and residuals (Res_) are saved as data series, in
+# the run's subfolder (curves_to "subfolder", the default, #654), or in the
+# folder (#622), named as Main's per-array outputs: Fit_RecordA0 (data series
 # Fit_Record), or with the next run number, Fit1_RecordA0, as Spike's SPK1_.
-# The Fit subfolder's note names its prefixes ("Curves: Fit1_ (fit curves),
-# Res1_ (residuals)"), and each curve's note its source, function and
-# subfolder. A run can be given its own prefix (#638), e.g. ExpFit_.
+# The Fit subfolder's note names its prefixes, and where ("Curves: Fit1_ (fit
+# curves), Res1_ (residuals)", "...; in the subfolder"); each curve's note its
+# source, function and subfolder. A run can be given its own prefix (#638).
 CURVE_KINDS = ("Fit_", "Res_")
 CURVES_NOTE = "Curves: "
 CURVE_NOTE = "NMFitCurve("
 _KIND_WORDS = {"Fit_": "fit curves", "Res_": "residuals"}
+IN_SUBFOLDER = "; in the subfolder"
+# Where a run saves its curves (#654): the run's subfolder, or the folder
+CURVES_TO = ("subfolder", "folder")
 
 
-def curves_note(prefixes: dict[str, str]) -> str:
+def curves_note(prefixes: dict[str, str], in_subfolder: bool = False) -> str:
     """The subfolder's note of its curves' *prefixes*, e.g. "Curves: ExpFit_
-    (fit curves), ResExp_ (residuals)"."""
+    (fit curves), ResExp_ (residuals)", and "; in the subfolder" if saved
+    there (#654)."""
     return CURVES_NOTE + ", ".join("%s (%s)" % (prefix, _KIND_WORDS[kind])
-                                   for kind, prefix in prefixes.items())
+                                   for kind, prefix in prefixes.items()) + (
+        IN_SUBFOLDER if in_subfolder else "")
+
+
+def _curves_text(toolfolder) -> str | None:
+    """*toolfolder*'s last "Curves: ..." note, after "Curves: "; None."""
+    for note in reversed(list(getattr(toolfolder, "notes", None) or [])):
+        text = str(note.get("note", ""))
+        if text.startswith(CURVES_NOTE):
+            return text[len(CURVES_NOTE):]
+    return None
+
+
+def curves_in_subfolder(toolfolder) -> bool:
+    """*toolfolder*'s curves are saved in it (#654), not in its folder."""
+    text = _curves_text(toolfolder)
+    return text is not None and text.endswith(IN_SUBFOLDER)
+
+
+def curve_home(toolfolder):
+    """Where *toolfolder*'s curves are (#654): itself, or its folder; None
+    if neither."""
+    if curves_in_subfolder(toolfolder):
+        return toolfolder
+    folder = getattr(toolfolder, "_parent", None)
+    return folder if isinstance(folder, NMFolder) else None
 
 
 def curve_prefixes(toolfolder) -> dict[str, str]:
     """*toolfolder*'s curves' prefixes (its last "Curves: ..." note), e.g.
     {"Fit_": "Fit1_", "Res_": "Res1_"}; {} if it has none ("Curves: none")."""
     words = {word: kind for kind, word in _KIND_WORDS.items()}
-    for note in reversed(list(getattr(toolfolder, "notes", None) or [])):
-        text = str(note.get("note", ""))
-        if not text.startswith(CURVES_NOTE):
-            continue
+    text = _curves_text(toolfolder)
+    if text is not None:
+        if text.endswith(IN_SUBFOLDER):
+            text = text[:-len(IN_SUBFOLDER)]
         found = {}
-        for part in text[len(CURVES_NOTE):].split(","):
+        for part in text.split(","):
             named = re.fullmatch(r"\s*([A-Za-z][A-Za-z0-9_]*) \(([a-z ]+)\)\s*", part)
             if named and named.group(2) in words:  # e.g. "ExpFit_ (fit curves)"
                 found[words[named.group(2)]] = named.group(1)
@@ -125,14 +155,16 @@ def _row_names(toolfolder) -> list[str]:
 
 def curve_of(toolfolder, kind: str, name: str):
     """*toolfolder*'s fit curve (*kind* "Fit_") or residuals ("Res_") of
-    array *name*, in its folder; None if it has none."""
+    array *name*, in it or its folder (#654); None if it has none."""
     prefix = curve_prefixes(toolfolder).get(kind)
-    folder = getattr(toolfolder, "_parent", None)
-    if prefix is None or not isinstance(folder, NMFolder):
+    home = curve_home(toolfolder)
+    if prefix is None or home is None:
         return None
-    data = folder.data.get(prefix + name)
-    if data is None or curve_subfolder(data) != toolfolder.name:
-        return None  # e.g. replaced by another subfolder's (Overwrite)
+    data = home.data.get(prefix + name)
+    if data is None or not made_by_fit(data):
+        return None
+    if home is not toolfolder and curve_subfolder(data) != toolfolder.name:
+        return None  # in the folder, e.g. replaced by another subfolder's (Overwrite)
     return data
 
 
@@ -149,7 +181,10 @@ def curve_arrays(toolfolder, kind: str) -> list:
 
 def curve_series_names(toolfolder) -> list[str]:
     """The data series *toolfolder*'s curves make in its folder, e.g.
-    ["Fit1_Record", "Res1_Record"]."""
+    ["Fit1_Record", "Res1_Record"]; [] if they're in the subfolder (#654:
+    they go with it)."""
+    if curves_in_subfolder(toolfolder):
+        return []
     names = []
     for kind in CURVE_KINDS:
         for data in curve_arrays(toolfolder, kind):
@@ -171,8 +206,8 @@ def delete_curves(toolfolder) -> list[str]:
     """
     folder = getattr(toolfolder, "_parent", None)
     prefixes = curve_prefixes(toolfolder)
-    if not isinstance(folder, NMFolder) or not prefixes:
-        return []
+    if not isinstance(folder, NMFolder) or not prefixes or curves_in_subfolder(toolfolder):
+        return []  # none, or in the subfolder (#654): they go with it
     deleted = []
     try:
         for kind in CURVE_KINDS:
@@ -319,6 +354,8 @@ class NMToolFitConfig(NMToolConfig):
         "results_fit_array":   {"type": bool,  "default": True},
         "results_fit_npts":    {"type": int,   "default": 1000, "min": 0},  # #648
         "results_fit_extend":  {"type": bool,  "default": False},
+        "curves_to":           {"type": str,   "default": "subfolder",
+                                "choices": list(CURVES_TO)},  # #654
         "weights_prefix":      {"type": str,   "default": ""},
         "auto_fit":            {"type": bool,  "default": False},
         "auto_advance":        {"type": bool,  "default": False},
@@ -382,6 +419,11 @@ class NMToolFit(NMTool):
         results_fit_extend: The ``Fit_`` curves over the data's whole x
             range (extrapolated), not just the fit window (#571). Default
             False.
+        curves_to: Where a run saves its ``Fit_`` and ``Res_`` arrays
+            (#654): ``"subfolder"`` (default), the run's subfolder
+            (copied, deleted, replaced by Overwrite); or
+            ``"folder"`` (#622), as a data series of the folder, run-numbered
+            (Fit1_...), to analyse further.
         weights_prefix: Weighted fits (#571): each array's standard
             deviations are the folder's array of this prefix and its name,
             e.g. ``"Stdv_"``: ``Stdv_RecordA0`` for ``RecordA0``. ``""``
@@ -438,6 +480,7 @@ class NMToolFit(NMTool):
         self.__results_fit_array: bool = self._config.results_fit_array
         self.__results_fit_npts: int = self._config.results_fit_npts
         self.__results_fit_extend: bool = self._config.results_fit_extend
+        self.__curves_to: str = self._config.curves_to  # #654
         self.__weights_prefix: str = self._config.weights_prefix
         self.__auto_fit: bool = self._config.auto_fit
         self.__auto_advance: bool = self._config.auto_advance
@@ -690,6 +733,25 @@ class NMToolFit(NMTool):
             raise TypeError(nmu.type_error_str(value, "results_fit_extend", "bool"))
         self.__results_fit_extend = value
         nmch.add_nm_command("%s.results_fit_extend = %r" % (self._name, value))
+
+    @property
+    def curves_to(self) -> str:
+        """Where a run saves its curves and residuals (#654): "subfolder"
+        (the run's) or "folder"."""
+        return self.__curves_to
+
+    @curves_to.setter
+    def curves_to(self, value: str) -> None:
+        self._curves_to_set(value)
+
+    @nmch.records_command
+    def _curves_to_set(self, value: str, quiet: bool = nmc.QUIET) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "curves_to", "string"))
+        if value not in CURVES_TO:
+            raise ValueError("curves_to: %r; one of %s" % (value, ", ".join(CURVES_TO)))
+        self.__curves_to = value
+        nmch.add_nm_command("%s.curves_to = %r" % (self._name, value))
 
     @property
     def weights_prefix(self) -> str:
@@ -1182,10 +1244,11 @@ class NMToolFit(NMTool):
                 del wanted[key]  # as it is
                 continue
             container.pop(key, quiet=True)  # made again (or none left)
+        quiet = {"quiet": True} if isinstance(folder, NMFolder) else {}  # a subfolder's: none
         for stem, matches in wanted.items():
             folder.build_dataseries(stem, dict(sorted(matches.items(),
                                                       key=lambda kv: (kv[0][1], kv[0][0]))),
-                                    quiet=True)
+                                    **quiet)
 
     @property
     def output_prefix(self) -> str | None:
@@ -1238,6 +1301,15 @@ class NMToolFit(NMTool):
 
         kinds = self.curve_kinds()
         names = [n for n in dict.fromkeys(names) if n]
+        if self.__curves_to == "subfolder":  # #654: the run's own, new (or cleared)
+            if prefix is not None:
+                self._check_prefix(prefix)
+            own = {"Fit_": prefix or "Fit_",
+                   "Res_": residuals_prefix(prefix) if prefix else "Res_"}
+            prefixes = {kind: own[kind] for kind in kinds}
+            return {"prefixes": prefixes, "suggested": "Fit_",
+                    "names": [prefixes[k] + n for k in kinds for n in names],
+                    "skipped": []}
         skipped: list[tuple[str, str]] = []
         number = 0
         while True:
@@ -1384,13 +1456,13 @@ class NMToolFit(NMTool):
             raise ValueError("%s isn't in %s" % (name, toolfolder.name))
         for array in self._result_arrays(toolfolder):
             self._set_row(toolfolder, array, row, 0.0 if array == "FT_Converged" else math.nan)
-        folder = toolfolder._parent
+        home = curve_home(toolfolder)  # the subfolder (#654) or the folder
         for kind in CURVE_KINDS:
             curve = curve_of(toolfolder, kind, name)
             if curve is not None:
-                folder.data.pop(curve.name)
-        if isinstance(folder, NMFolder):
-            self.curve_series(folder, curve_prefixes(toolfolder).values())
+                home.data.pop(curve.name)
+        if home is not None:
+            self.curve_series(home, curve_prefixes(toolfolder).values())
         toolfolder.notes.add("%s cleared" % name, readonly=True)
         nmch.add_nm_command("%s.clear_fit(%s, %r)" % (self._name, nm_ref(toolfolder), name))
 
@@ -1476,15 +1548,19 @@ class NMToolFit(NMTool):
             raise ValueError("%s isn't in %s" % (data.name, toolfolder.name))
         folder = toolfolder._parent
         prefixes = None  # the subfolder's (or chosen now: None if they're its own)
+        in_subfolder = False  # where chosen now (#654)
         if isinstance(folder, NMFolder):
             own = curve_prefixes(toolfolder)
             if own:
+                folder = curve_home(toolfolder)  # its curves' place: it, or the folder
                 for prefix in own.values():
                     self._check_curve(folder, prefix + data.name)
-            elif settings["manual"]:  # by hand, none saved yet: named now
-                kinds = [k for k, on in (("Fit_", self.__results_fit_array),
-                                         ("Res_", self.__results_residuals)) if on]
-                if kinds:
+            elif settings["manual"]:  # by hand, none saved yet: named (and placed) now
+                kinds = self.curve_kinds()
+                if kinds and self.__curves_to == "subfolder":
+                    in_subfolder, folder = True, toolfolder
+                    prefixes = {k: k for k in kinds}
+                elif kinds:
                     prefixes = self.choose_curve_prefixes(
                         folder, kinds, _row_names(toolfolder) + [data.name])
         else:
@@ -1517,16 +1593,16 @@ class NMToolFit(NMTool):
             paths = np.array(names_array.nparray, dtype=object)
             paths[row] = data.path_str  # now fitted: its row is named
             names_array.nparray = paths
-        # Its curve and residuals, in the folder (#622), if the run saved
-        # them; made by hand (new_results), as Fit Preferences say, its names
-        # chosen when it saves its first
+        # Its curve and residuals, where its run saved them (the subfolder,
+        # #654, or the folder, #622); made by hand (new_results), as Fit
+        # Preferences say, its names and place chosen when it saves its first
         scales = {"xscale": {"units": fitted.xscale.units} if fitted.xscale.units else None,
                   "yscale": {"units": fitted.yscale.units} if fitted.yscale.units else None}
         if folder is not None:
             if prefixes is None:
                 prefixes = curve_prefixes(toolfolder)
             elif prefixes:
-                toolfolder.notes.add(curves_note(prefixes), readonly=True)
+                toolfolder.notes.add(curves_note(prefixes, in_subfolder), readonly=True)
             for kind, (x, y, scale) in (
                     ("Fit_", self.fit_curve(fitted, result, scaled=True)),
                     ("Res_", (result["x"], result["residuals"], None))):
@@ -1941,15 +2017,18 @@ class NMToolFit(NMTool):
         if epoch_numbers and all(n is not None for n in epoch_numbers):
             f.data.new("FT_epoch_num", nparray=np.array(epoch_numbers, dtype=int))
 
-        # The fit curves and residuals, in the folder as data series (#622),
-        # in the data's units, to plot with it (#572); their prefixes noted
+        # The fit curves and residuals, as data series in the run's subfolder
+        # (#654) or the folder (#622), in the data's units, to plot with it
+        # (#572); their prefixes, and where, noted
         kinds = self.curve_kinds()
         if kinds and not self._manual:  # by hand: chosen at its first save_fit
-            folder = self.folder
+            in_subfolder = self.__curves_to == "subfolder"
+            folder = f if in_subfolder else self.folder
             prefixes = self._run_prefixes  # chosen as the run started (#638)
             if not prefixes or set(prefixes) != set(kinds):
-                prefixes = self.choose_curve_prefixes(folder, kinds, self._epoch_names)
-            f.notes.add(curves_note(prefixes), readonly=True)
+                prefixes = ({k: k for k in kinds} if in_subfolder else
+                            self.choose_curve_prefixes(folder, kinds, self._epoch_names))
+            f.notes.add(curves_note(prefixes, in_subfolder), readonly=True)
             scales = {"xscale": {"units": self._xunits} if self._xunits else None,
                       "yscale": {"units": self._yunits} if self._yunits else None}
             for name, data, result in zip(self._epoch_names, self._fit_data,

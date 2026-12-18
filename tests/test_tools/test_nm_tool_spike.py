@@ -653,6 +653,7 @@ class TestNMToolSpikeExtractSpikeWaveforms(unittest.TestCase):
 
     def setUp(self):
         self.tool = NMToolSpike()
+        self.tool.waveforms_to = "folder"  # these test the folder (#617, #654)
         self.data = _sine_data(name="recA0", freq=100.0, n=1000)
         self.folder = _run(self.tool, [self.data])
 
@@ -1482,6 +1483,7 @@ class TestNMToolSpikeExtractWaveformsFromToolfolder(unittest.TestCase):
 
     def setUp(self):
         self.tool = NMToolSpike()
+        self.tool.waveforms_to = "folder"  # these test the folder (#617, #654)
         self.tool.overwrite = False
         self.folder = NMFolder(NM, name="TestFolder")
         self.data1 = [_sine_data(name="recA%d" % i, freq=100.0) for i in range(2)]
@@ -2003,6 +2005,7 @@ class TestNMToolSpikeAnalysesOfASubfolder(unittest.TestCase):
     def setUp(self):
         from pyneuromatic.core.nm_manager import NMManager
         self.nm = NMManager(quiet=True, command_history=True)
+        self.nm.spike.waveforms_to = "folder"  # these test the folder (#617, #654)
         self.folder = self.nm.folders.new("D", select=False)
         self.series = self.folder.new_dataseries("Record", n_channels=2, n_epochs=2,
                                                  n_points=100)
