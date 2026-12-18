@@ -232,6 +232,9 @@ class SettingsDialog(QtWidgets.QDialog):
                 row = QtWidgets.QHBoxLayout()
                 row.addWidget(QtWidgets.QLabel(label, page))
                 spin = QtWidgets.QSpinBox(page)
+                # Set when typing is done, not each digit: one command (e.g.
+                # nm.fit.maxfev = 2000, not 2, 20, 200, 2000)
+                spin.setKeyboardTracking(False)
                 spin.setRange(*option[4])
                 spin.setValue(value)
                 spin.setToolTip(tip)

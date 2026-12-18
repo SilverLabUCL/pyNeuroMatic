@@ -144,7 +144,7 @@ class TestNMToolFitDefaults(unittest.TestCase):
         self.assertTrue(self.tool.results_fit_array)  # on (#571)
 
     def test_results_fit_npts_default(self):
-        self.assertEqual(self.tool.results_fit_npts, 0)
+        self.assertEqual(self.tool.results_fit_npts, 1000)  # #648 (was 0: the data's)
 
 
 # ---------------------------------------------------------------------------
@@ -890,6 +890,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tool = NMToolFit()
         tool.func_name = "line"
         tool.results_fit_array = True
+        tool.results_fit_npts = 0  # the data's own x: an x array (#648)
         folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf._parent.data["Fit_recordA0"]
@@ -904,7 +905,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         folder = _run(tool, [_make_linear_data(slope, intercept, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf._parent.data["Fit_recordA0"]
-        expected = slope * d.xarray + intercept
+        expected = slope * _curve_x(d) + intercept
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-5)
 
     def test_fit_array_values_match_model_exp(self):
@@ -915,7 +916,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         folder = _run(tool, [_make_exp_data(A, B, C, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Exp_Data_0")
         d = tf._parent.data["Fit_recordA0"]
-        expected = A * np.exp(-d.xarray / B) + C
+        expected = A * np.exp(-_curve_x(d) / B) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
 
     def test_fit_array_values_match_model_gauss(self):
@@ -926,10 +927,12 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         folder = _run(tool, [_make_gauss_data(A, mu, sg, C, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Gauss_Data_0")
         d = tf._parent.data["Fit_recordA0"]
-        expected = A * np.exp(-0.5 * ((d.xarray - mu) / sg) ** 2) + C
+        expected = A * np.exp(-0.5 * ((_curve_x(d) - mu) / sg) ** 2) + C
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
 
-    def test_fit_array_npts_changes_length(self):
+    def test_fit_array_npts_more_than_the_data(self):
+        """More points asked for than the data has: that many, evenly spaced
+        (a short fit drawn smoothly, #648)."""
         tool = NMToolFit()
         tool.func_name = "line"
         tool.results_fit_array = True
@@ -938,7 +941,18 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf._parent.data["Fit_recordA0"]
         self.assertEqual(len(d.nparray), 1000)
-        self.assertEqual(len(d.xarray), 1000)
+        self.assertIsNone(d.xarray)
+
+    def test_fit_array_npts_changes_length(self):
+        tool = NMToolFit()
+        tool.func_name = "line"
+        tool.results_fit_array = True
+        tool.results_fit_npts = 50
+        folder = _run(tool, [_make_linear_data(2.0, 1.0, n=_N, name="recordA0")])
+        tf = folder.toolfolders.get("Fit_Line_Data_0")
+        d = tf._parent.data["Fit_recordA0"]
+        self.assertEqual(len(d.nparray), 50)
+        self.assertIsNone(d.xarray)  # evenly spaced: an x scale (#648)
 
     def test_fit_array_npts_xrange(self):
         tool = NMToolFit()
@@ -948,9 +962,11 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         folder = _run(tool, [_make_linear_data(1.0, 0.0, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Line_Data_0")
         d = tf._parent.data["Fit_recordA0"]
-        # x-range should span [xstart, xstart + (N-1)*xdelta]
-        self.assertAlmostEqual(float(d.xarray[0]),  _XSTART, places=6)
-        self.assertAlmostEqual(float(d.xarray[-1]), _XSTART + (_N - 1) * _XDELTA, places=6)
+        # x-range should span [xstart, xstart + (N-1)*xdelta], as an x scale (#648)
+        self.assertIsNone(d.xarray)
+        self.assertAlmostEqual(d.xscale.start, _XSTART, places=6)
+        self.assertAlmostEqual(d.xscale.start + 49 * d.xscale.delta,
+                               _XSTART + (_N - 1) * _XDELTA, places=6)
 
     def test_fit_array_multi_epoch(self):
         tool = NMToolFit()
@@ -971,7 +987,7 @@ class TestNMToolFitResultsFitArray(unittest.TestCase):
         folder = _run(tool, [_make_poly_data(coeffs, name="recordA0")])
         tf = folder.toolfolders.get("Fit_Poly2_Data_0")
         d = tf._parent.data["Fit_recordA0"]
-        x = d.xarray
+        x = _curve_x(d)
         expected = coeffs[0] + coeffs[1] * x + coeffs[2] * x ** 2
         np.testing.assert_allclose(d.nparray, expected, rtol=1e-4)
 
@@ -1296,6 +1312,13 @@ class TestNMToolFitBoltzmann(unittest.TestCase):
 # Core ready for the GUI (#570): registered, rows, units, Hold, failed fits
 # ---------------------------------------------------------------------------
 
+def _curve_x(data):
+    """A fit curve's x values: its x array, else its x scale's (#648)."""
+    if data.xarray is not None:
+        return np.asarray(data.xarray, dtype=float)
+    return data.xscale.start + data.xscale.delta * np.arange(len(data.nparray))
+
+
 def _nm_series():
     """nm with data series Record, channel A: an exp decay per epoch
     (A = 10 + epoch, Tau = 5 ms, Y0 = -70 mV); Set1 = E1, E3."""
@@ -1593,7 +1616,7 @@ class TestNMToolFitReview(unittest.TestCase):
         self.assertAlmostEqual(result["Tau"], 5.0, places=3)
         self.assertEqual(result["n"], 157)  # x 1 to 40 ms
         x, y = result["curve"]  # its Fit_ array
-        np.testing.assert_allclose(x, self.tf._parent.data["Fit_RecordA2"].xarray)
+        np.testing.assert_allclose(x, _curve_x(self.tf._parent.data["Fit_RecordA2"]))
         self.assertEqual(self.nm.fit.fit_status(self.tf, self.data[2]), "fitted")
 
     def test_saved_fit_without_fit_arrays(self):
@@ -1637,7 +1660,7 @@ class TestNMToolFitReview(unittest.TestCase):
         fit.save_fit(self.tf, self.data[3])
         self.assertAlmostEqual(float(self.tf.data["FT_A"].nparray[3]), 13.0, places=3)
         self.assertEqual(float(self.tf.data["FT_Converged"].nparray[3]), 1.0)
-        self.assertEqual(self.tf._parent.data["Fit_RecordA3"].xarray[0], 2.0)  # its new X range
+        self.assertAlmostEqual(_curve_x(self.tf._parent.data["Fit_RecordA3"])[0], 2.0)  # its new X range
         self.assertIn("Res_RecordA3", self.tf._parent.data)
         self.assertEqual(fit.fit_status(self.tf, self.data[3]), "fitted")
         self.assertEqual(str(list(self.tf.notes)[-1]["note"]),
@@ -2232,6 +2255,118 @@ class TestNMToolFitOutputPrefix(unittest.TestCase):
             exec(command, {"nm": other})
         self.assertIn("FitExp_RecordA0", other_folder.data)
         self.assertIn("ResExp_RecordA0", other_folder.data)
+
+
+class TestNMToolFitCurvePoints(unittest.TestCase):
+    """Fit curves 1000 points by default, evenly spaced, saved with an x
+    scale, not the data's length (#648)."""
+
+    N = 60000  # a long recording: 0.05 ms per point, 0 to ~3000 ms
+
+    def setUp(self):
+        self.nm = NMManager(quiet=True)
+        self.folder = self.nm.folders.new("Demo")
+        x = np.arange(self.N) * 0.05
+        self.long = self.folder.data.new(
+            "LongA0", nparray=2.0 * x + 1.0, xscale={"delta": 0.05, "units": "ms"},
+            yscale={"units": "mV"})
+        self.fit = self.nm.fit
+        self.fit.func_name = "line"
+        self.fit.results_residuals = True
+
+    def _run(self, name="LongA0"):
+        self.fit.run_selection(self.folder, data=name)
+        return self.fit.toolfolder
+
+    def test_the_default_1000_points_with_an_x_scale(self):
+        self.assertEqual(self.fit.results_fit_npts, 1000)
+        self._run()
+        curve = self.folder.data["Fit_LongA0"]
+        self.assertEqual(len(curve.nparray), 1000)
+        self.assertIsNone(curve.xarray)
+        self.assertAlmostEqual(curve.xscale.start, 0.0)
+        self.assertAlmostEqual(curve.xscale.start + 999 * curve.xscale.delta,
+                               (self.N - 1) * 0.05)
+        self.assertEqual((curve.xscale.units, curve.yscale.units), ("ms", "mV"))
+        x = curve.xscale.start + curve.xscale.delta * np.arange(1000)
+        np.testing.assert_allclose(curve.nparray, 2.0 * x + 1.0, rtol=1e-9)
+        # Residuals: still at each data point
+        self.assertEqual(len(self.folder.data["Res_LongA0"].nparray), self.N)
+
+    def test_over_the_fit_window(self):
+        self.fit.xbgn, self.fit.xend = 100.0, 200.0
+        self._run()
+        curve = self.folder.data["Fit_LongA0"]
+        self.assertAlmostEqual(curve.xscale.start, 100.0)
+        self.assertAlmostEqual(curve.xscale.start + 999 * curve.xscale.delta, 200.0)
+
+    def test_extrapolated_over_the_whole_range(self):
+        self.fit.xbgn, self.fit.xend = 100.0, 200.0
+        self.fit.results_fit_extend = True
+        self._run()
+        curve = self.folder.data["Fit_LongA0"]
+        self.assertEqual(len(curve.nparray), 1000)
+        self.assertAlmostEqual(curve.xscale.start, 0.0)
+        self.assertAlmostEqual(curve.xscale.start + 999 * curve.xscale.delta,
+                               (self.N - 1) * 0.05)
+
+    def test_short_data_drawn_smoothly(self):
+        """10 points, a Boltzmann (sigmoid) fit, Points 100: a 100-point
+        curve over the data's range, not 10."""
+        x = np.arange(10.0)
+        self.folder.data.new("ShortA0", nparray=10.0 / (1 + np.exp(-(x - 4.5) / 1.0)),
+                             xscale={"delta": 1.0})
+        self.fit.func_name = "boltzmann"
+        self.fit.results_fit_npts = 100
+        self._run("ShortA0")
+        curve = self.folder.data["Fit_ShortA0"]
+        self.assertEqual(len(curve.nparray), 100)
+        self.assertIsNone(curve.xarray)
+        self.assertAlmostEqual(curve.xscale.start, 0.0)
+        self.assertAlmostEqual(curve.xscale.start + 99 * curve.xscale.delta, 9.0)
+        self.assertEqual(len(self.folder.data["Res_ShortA0"].nparray), 10)  # at the data
+
+    def test_zero_the_datas_x(self):
+        self.fit.results_fit_npts = 0
+        self._run()
+        curve = self.folder.data["Fit_LongA0"]
+        self.assertEqual(len(curve.nparray), self.N)
+        self.assertEqual(len(curve.xarray), self.N)
+
+    def test_an_exp_curve_matches_its_function(self):
+        x = np.arange(self.N) * 0.05
+        self.folder.data.new("DecayA0", nparray=10.0 * np.exp(-x / 50.0) - 70.0,
+                             xscale={"delta": 0.05})
+        self.fit.func_name = "exp"
+        self._run("DecayA0")
+        curve = self.folder.data["Fit_DecayA0"]
+        xs = curve.xscale.start + curve.xscale.delta * np.arange(len(curve.nparray))
+        np.testing.assert_allclose(curve.nparray, 10.0 * np.exp(-xs / 50.0) - 70.0,
+                                   rtol=1e-4)
+
+    def test_replacing_a_curve_with_an_x_array(self):
+        """Overwrite: a curve saved with the data's x (0), refitted with
+        1000 points, loses its x array."""
+        self.fit.overwrite = True
+        self.fit.results_fit_npts = 0
+        self._run()
+        curve = self.folder.data["Fit_LongA0"]
+        self.assertIsNotNone(curve.xarray)
+        self.fit.results_fit_npts = 1000
+        self._run()
+        self.assertIs(self.folder.data["Fit_LongA0"], curve)
+        self.assertIsNone(curve.xarray)
+        self.assertEqual(len(curve.nparray), 1000)
+
+    def test_saving_by_hand_gives_the_same_curve(self):
+        self._run()
+        run_curve = self.folder.data["Fit_LongA0"].nparray.copy()
+        manual = self.fit.new_results(self.folder, data="LongA0")
+        self.fit.save_fit(manual, self.long)
+        prefix = curve_prefixes(manual)["Fit_"]
+        curve = self.folder.data[prefix + "LongA0"]
+        self.assertIsNone(curve.xarray)
+        np.testing.assert_allclose(curve.nparray, run_curve, rtol=1e-9)
 
 
 class TestNMToolFitWindow(unittest.TestCase):

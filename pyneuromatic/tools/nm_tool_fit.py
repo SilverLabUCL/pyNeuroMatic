@@ -317,7 +317,7 @@ class NMToolFitConfig(NMToolConfig):
         "results_residuals":   {"type": bool,  "default": False},
         "x_origin":            {"type": float, "default": 0.0},
         "results_fit_array":   {"type": bool,  "default": True},
-        "results_fit_npts":    {"type": int,   "default": 0, "min": 0},
+        "results_fit_npts":    {"type": int,   "default": 1000, "min": 0},  # #648
         "results_fit_extend":  {"type": bool,  "default": False},
         "weights_prefix":      {"type": str,   "default": ""},
         "auto_fit":            {"type": bool,  "default": False},
@@ -375,9 +375,10 @@ class NMToolFit(NMTool):
             containing the model evaluated at the fit x-values, in the
             folder as a data series (#622). Default True (#571), so Fit2
             can draw them over their data.
-        results_fit_npts: Number of points for the fit array. 0 (default)
-            uses the same x-points as the original data. Any positive integer
-            generates a uniformly-spaced grid from x[0] to x[-1].
+        results_fit_npts: Number of points for the fit array (#648):
+            1000 (default) evenly spaced over the fit range, whatever the
+            data's length, saved with an x scale, not an x array; 0 uses
+            the same x-points as the original data.
         results_fit_extend: The ``Fit_`` curves over the data's whole x
             range (extrapolated), not just the fit window (#571). Default
             False.
@@ -1336,16 +1337,27 @@ class NMToolFit(NMTool):
                              "arrays it didn't make" % name)
 
     def _save_curve(self, folder: NMFolder, toolfolder: NMToolFolder, name: str,
-                    source: str, x, y, scales: dict, note: str | None = None) -> NMData:
+                    source: str, x, y, scales: dict, note: str | None = None,
+                    scale: tuple[float, float] | None = None) -> NMData:
         """Curve *name* (e.g. Fit_RecordA0) of array *source* in *folder*,
         noted with its source, function and *toolfolder*; one Fit made
-        before is replaced, in its place."""
+        before is replaced, in its place. *scale* (start, delta): evenly
+        spaced points, saved with an x scale, not an x array (#648)."""
         self._check_curve(folder, name)
         x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
         data = folder.data.get(name)
         if data is not None:
             data.nparray = y
-            data.xarray = x
+            if scale is not None:
+                data.xarray = None
+                data.xscale._set_start(scale[0], log=False)
+                data.xscale._set_delta(scale[1], log=False)
+            else:
+                data.xarray = x
+        elif scale is not None:
+            xscale = dict(scales.get("xscale") or {})
+            xscale.update({"start": scale[0], "delta": scale[1]})
+            data = folder.data.new(name, nparray=y, **{**scales, "xscale": xscale})
         else:
             data = folder.data.new(name, nparray=y, xarray=x, **scales)
         if note:
@@ -1515,12 +1527,12 @@ class NMToolFit(NMTool):
                 prefixes = curve_prefixes(toolfolder)
             elif prefixes:
                 toolfolder.notes.add(curves_note(prefixes), readonly=True)
-            for kind, (x, y) in (
-                    ("Fit_", self.fit_curve(fitted, result)),
-                    ("Res_", (result["x"], result["residuals"]))):
+            for kind, (x, y, scale) in (
+                    ("Fit_", self.fit_curve(fitted, result, scaled=True)),
+                    ("Res_", (result["x"], result["residuals"], None))):
                 if kind in prefixes:
                     self._save_curve(folder, toolfolder, prefixes[kind] + data.name,
-                                     data.name, x, y, scales)
+                                     data.name, x, y, scales, scale=scale)
             if prefixes:
                 self.curve_series(folder, prefixes.values())
         how = ["x %g to %g" % (self._xbgn, self._xend)]
@@ -1563,24 +1575,35 @@ class NMToolFit(NMTool):
         values["X0"] = self.__x_origin
         return x, _eval_model(func, values, x)
 
-    def fit_curve(self, data: NMData, result: dict) -> tuple[np.ndarray, np.ndarray]:
+    def fit_curve(self, data: NMData, result: dict,
+                  scaled: bool = False) -> tuple:
         """The fitted curve (x, y) of *result*, a fit of *data*: over the fit
-        window, or the data's whole x range with :attr:`results_fit_extend`;
-        :attr:`results_fit_npts` points (0: the data's x)."""
+        window, or the data's whole x range with :attr:`results_fit_extend`.
+        :attr:`results_fit_npts` points (#648; 1000 by default), evenly
+        spaced, whatever the data's length (a short fit drawn smoothly); 0:
+        the data's own x.
+        With *scaled*, (x, y, scale): *scale* (start, delta) for evenly
+        spaced points (saved with an x scale, not an x array), else None."""
         x_window = np.asarray(result["x"], dtype=float)
         x_fit = x_window
         if self.__results_fit_extend and data.nparray is not None:
             n = len(data.nparray)
             x_fit = (np.asarray(data.xarray, dtype=float) if data.xarray is not None
                      else data.xscale.start + data.xscale.delta * np.arange(n))
+        scale = None
+        npts = self.__results_fit_npts
         if x_fit.size == 0:
-            return x_fit, x_fit
-        if self.__results_fit_npts > 0:
-            x_fit = np.linspace(float(np.nanmin(x_fit)), float(np.nanmax(x_fit)),
-                                self.__results_fit_npts)
+            x, y = x_fit, x_fit
+        elif npts > 1:  # evenly spaced over the range, more or fewer than the data
+            first, last = float(np.nanmin(x_fit)), float(np.nanmax(x_fit))
+            x = np.linspace(first, last, npts)
+            y = _eval_model(self.__func_name, result, x)
+            scale = (first, (last - first) / (npts - 1))
         elif x_fit is x_window:  # the fit's own points
-            return x_window, np.asarray(result["yfit"], dtype=float)
-        return x_fit, _eval_model(self.__func_name, result, x_fit)
+            x, y = x_window, np.asarray(result["yfit"], dtype=float)
+        else:
+            x, y = x_fit, _eval_model(self.__func_name, result, x_fit)
+        return (x, y, scale) if scaled else (x, y)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -1937,9 +1960,9 @@ class NMToolFit(NMTool):
                     self._save_curve(folder, f, prefixes["Res_"] + name, name,
                                      result["x"], result["residuals"], scales, note)
                 if "Fit_" in prefixes:
-                    x_fit, y_fit = self.fit_curve(data, result)
+                    x_fit, y_fit, scale = self.fit_curve(data, result, scaled=True)
                     self._save_curve(folder, f, prefixes["Fit_"] + name, name,
-                                     x_fit, y_fit, scales, note)
+                                     x_fit, y_fit, scales, note, scale=scale)
             self.curve_series(folder, prefixes.values())
         return f
 

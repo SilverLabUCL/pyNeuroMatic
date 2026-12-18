@@ -216,7 +216,7 @@ def test_fit_this_trace_then_save(app):
     assert result["A"] == pytest.approx(a_at(12.0, 2.0), rel=1e-4)  # X0: X begin 2
     assert float(app.toolfolder.data["FT_A"].nparray[2]) == pytest.approx(
         a_at(12.0, 2.0), rel=1e-4)
-    assert app.toolfolder._parent.data["Fit_RecordA2"].xarray[0] == pytest.approx(2.0)
+    assert app.toolfolder._parent.data["Fit_RecordA2"].xscale.start == pytest.approx(2.0)
     assert _commands(app)[-1] == (
         "nm.fit.save_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
         "nm.folders['Demo'].data['RecordA2'])")
