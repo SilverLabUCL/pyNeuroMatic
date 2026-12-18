@@ -25,7 +25,7 @@ import re
 
 import numpy as np
 
-from pyneuromatic.core.nm_data import NMData
+from pyneuromatic.core.nm_data import NMData, is_all_data
 from pyneuromatic.tools.nm_main_op import (
     NMMainOp, NMMainOpAccumulate, NMMainOpAverage, NMMainOpHistogram, op_from_name)
 from pyneuromatic.tools.nm_tool import DATA_STEM, NMTool, selection_code
@@ -484,6 +484,8 @@ class NMToolMain(NMTool):
         an Epoch Set or a Group (add to it, or choose another), nothing (choose
         a set), or all of a data series' epochs (nothing to choose: None)."""
         data_set = run_keys.get("data")
+        if is_all_data(data_set):  # every array (#644): there's only one
+            return "the folder has only one array"
         if isinstance(data_set, str):
             return "add arrays to %s, or choose another Data Set" % data_set
         if run_keys.get("group") is not None:

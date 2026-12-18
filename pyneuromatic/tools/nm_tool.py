@@ -31,7 +31,7 @@ import pyneuromatic.core.nm_configurations as nmc
 import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.core.nm_folder import NMFolder
-from pyneuromatic.core.nm_data import NMData, nm_ref
+from pyneuromatic.core.nm_data import ALL_DATA, NMData, is_all_data, nm_ref
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_channel import NMChannel
 from pyneuromatic.core.nm_epoch import NMEpoch
@@ -100,6 +100,8 @@ def selection_code(keys: dict, dataseries, folder, epochs: list | None = None) -
     if dataseries is None and "epoch" not in keys:
         data_set = keys.get("data")
         sets = getattr(getattr(folder, "data", None), "sets", None)
+        if is_all_data(data_set):  # every array (#644): e.g. Fit_Exp_Data_All_0
+            return "All"
         if data_set and sets is not None and data_set in sets:
             return data_set_code(data_set)
         return None
@@ -667,9 +669,11 @@ class NMTool:
         run_keys = {}
         if isinstance(data, (list, tuple)):
             names = list(data)
+        elif is_all_data(data):  # every array (#644)
+            names = source.data.all_names()
+            run_keys = {"data": ALL_DATA}
         elif sets._getkey(data) is not None:
-            members = sets.get_items(data, get_keys=True) or []
-            names = [name for name in source.data.keys() if name in members]
+            names = source.data.set_names(data)
             run_keys = {"data": data}
         else:
             names = [data]

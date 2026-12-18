@@ -650,6 +650,50 @@ def nm_ref(obj) -> str:
     return "%s.%s" % (nmch.get_command_history().nm_name, path)
 
 
+# Data Set "All" (#644): every array of a folder or subfolder, as Epoch Sets'
+# "All"; not chosen by default (the current array). A Data Set can't be
+# named "All" (any case).
+ALL_DATA = "All"
+# A results subfolder's row bookkeeping, left out of "All": which array and
+# epoch each row is (Stats, Spike, Fit)
+ROW_ARRAYS = ("ST_data_names", "ST_epoch_num", "SP_data_names", "SP_epoch_num",
+              "FT_data_names", "FT_epoch_num")
+
+
+# A Stats subfolder's index and point-count arrays (e.g. ST_w0_max_i0,
+# ST_w0_max_n): in "All" only with Settings › Stats' "Show window and count
+# ST_ arrays" (stats_detail_arrays), as Stats2 lists them
+STATS_DETAIL_SUFFIXES = ("i", "i0", "i1", "n", "nans", "infs")
+
+
+def is_stats_detail(name: str) -> bool:
+    """*name* is a Stats index or point-count array, e.g. ST_w0_max_i0."""
+    return name.startswith("ST_") and name.rsplit("_", 1)[-1] in STATS_DETAIL_SUFFIXES
+
+
+# A Fit subfolder's window and point-count arrays: in "All" only with Fit's
+# "Show window and count FT_ arrays" (nm.fit.show_window_arrays, on by
+# default), as Fit2 lists them
+FIT_WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
+
+
+def window_or_count_array(name: str) -> bool:
+    """*name* is a Stats or Fit window or count array (e.g. ST_w0_max_i0,
+    FT_nans), listed only with its tool's preference."""
+    return is_stats_detail(name) or name in FIT_WINDOW_ARRAYS
+
+
+def is_all_data(name) -> bool:
+    """*name* is Data Set "All" (any case)."""
+    return isinstance(name, str) and name.lower() == ALL_DATA.lower()
+
+
+def is_text_array(data) -> bool:
+    """True for a text (string / object) array, e.g. a row's data names."""
+    array = getattr(data, "nparray", None)
+    return array is not None and array.dtype.kind in "OUS"
+
+
 class NMDataContainer(NMObjectContainer):
     """
     Container of NMData
@@ -670,6 +714,75 @@ class NMDataContainer(NMObjectContainer):
             auto_name_prefix=name_prefix,
             auto_name_seq_format=name_seq_format,
         )
+        self.sets.reserved = (ALL_DATA,)  # "All": every array (#644)
+
+    # --- Data Set "All" (#644) -------------------------------------------------
+
+    def all_names(self, stats_detail: bool | None = None,
+                  fit_window: bool | None = None) -> list[str]:
+        """The arrays of Data Set "All" (#644), in order: every array of
+        numbers, leaving out text arrays (e.g. a Stats subfolder's
+        ST_data_names, which no tool can analyse), a results subfolder's
+        row bookkeeping (:data:`ROW_ARRAYS`, e.g. ST_epoch_num), and window
+        and count arrays unless their tool's preference lists them:
+        *stats_detail* (None: Settings › Stats' "Show window and count ST_
+        arrays", off by default) for Stats' (e.g. ST_w0_max_n), *fit_window*
+        (None: Fit's "Show window and count FT_ arrays", on by default) for
+        Fit's (:data:`FIT_WINDOW_ARRAYS`, e.g. FT_nans)."""
+        manager = self._manager()
+        if stats_detail is None:
+            settings = getattr(manager, "settings", None)
+            stats_detail = bool(getattr(settings, "stats_detail_arrays", False))
+        if fit_window is None:
+            fit_window = bool(getattr(getattr(manager, "fit", None),
+                                      "show_window_arrays", True))
+        return [name for name, data in self.items()
+                if name not in ROW_ARRAYS and not is_text_array(data)
+                and (stats_detail or not is_stats_detail(name))
+                and (fit_window or name not in FIT_WINDOW_ARRAYS)]
+
+    @staticmethod
+    def _a_result(data) -> bool:
+        """*data* is one to choose by default: not text, row bookkeeping or
+        a window or count array (e.g. not ST_data_names)."""
+        return (data is not None and data.name not in ROW_ARRAYS
+                and not is_text_array(data) and not window_or_count_array(data.name))
+
+    # override
+    def _add(self, nmobject, select: bool = False, quiet: bool = nmc.QUIET) -> bool:
+        """As the container's; while the array selected (e.g. the first
+        added, a Stats subfolder's ST_data_names) isn't one to choose, the
+        first that is takes its place (#644), so a results subfolder opens
+        on its first result."""
+        added = super()._add(nmobject, select=select, quiet=quiet)
+        if added and not select and not self._a_result(self.selected_value) \
+                and self._a_result(nmobject):
+            self._selected_name_set(nmobject.name, quiet=True)
+        return added
+
+    def _manager(self):
+        """The manager (its settings and tools), through the folder; None if
+        there's none (e.g. a folder made on its own)."""
+        owner = self._parent
+        for _ in range(4):  # the folder, or subfolder then folder, then manager
+            if owner is None:
+                return None
+            settings = getattr(owner, "settings", None)
+            if settings is not None and not callable(settings):
+                return owner
+            owner = getattr(owner, "_parent", None)
+        return None
+
+    def set_names(self, name: str) -> list[str]:
+        """The arrays Data Set *name* selects, in the container's order:
+        "All" (any case, #644): :meth:`all_names`; else the set's members
+        still here; [] for no such set."""
+        if is_all_data(name):
+            return self.all_names()
+        if self.sets._getkey(name) is None:
+            return []
+        members = set(self.sets.get_items(name, get_keys=True) or [])
+        return [key for key in self.keys() if key in members]
 
     # override
     @property
@@ -937,7 +1050,7 @@ class NMDataContainer(NMObjectContainer):
             xscale=xscale,
             yscale=yscale,
         )
-        if super()._add(d, select=select, quiet=quiet):
+        if self._add(d, select=select, quiet=quiet):  # (its first result chosen, #644)
             self._record_new(d.name, select, nparray, xarray, xscale, yscale)
             return d
         return None

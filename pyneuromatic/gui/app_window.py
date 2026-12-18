@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - optional GUI dependency
 
 from pyneuromatic.core.nm_group import group_name
 from pyneuromatic.core.nm_channel import NMChannel
+from pyneuromatic.core.nm_data import is_all_data
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
@@ -60,7 +61,7 @@ from pyneuromatic.gui.selection_model import (
     selection_summary,
     source_object,
 )
-from pyneuromatic.gui.selection_strip import SelectionStrip, is_text_array
+from pyneuromatic.gui.selection_strip import SelectionStrip
 from pyneuromatic.gui.tier_actions import (
     DataActions,
     EpochSetActions,
@@ -760,9 +761,12 @@ class PlotPanel(QtWidgets.QWidget):
             folder = selection.get("folder")
             context = selection.get("toolfolder") or folder
             if context is not None:
-                # Numeric arrays only: text arrays (e.g. ST_w0_data) can't be plotted
+                # As the strip's Data list and Data Set All (#644): arrays of
+                # numbers, not row bookkeeping, nor (unless shown) Stats'
+                # index and count arrays; the current array kept
+                listed = set(context.data.all_names())
                 entries = [(item, item) for item in context.data.values()
-                           if not is_text_array(item)]
+                           if item.name in listed or item is data]
                 mode = "data"
                 current_item = data
                 container = context.data
@@ -1000,8 +1004,9 @@ class PlotPanel(QtWidgets.QWidget):
             label = _scope_text(selection)
         elif self._trace_mode == "data" and self._trace_container is not None:
             data_set = selection.get("data_set")
-            if data_set is not None and data_set in self._trace_container.sets:
-                names = self._trace_container.sets.get_items(data_set, get_keys=True) or []
+            container = self._trace_container
+            if data_set is not None and (is_all_data(data_set) or data_set in container.sets):
+                names = container.set_names(data_set)  # All: every array (#644)
                 label = data_set
         if names is None:
             self._scope_rows = None

@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 from PyQt6 import QtCore, QtWidgets
 
+from pyneuromatic.core.nm_data import (  # noqa: F401 (Stats2 and Fit2 use them)
+    FIT_WINDOW_ARRAYS, STATS_DETAIL_SUFFIXES, window_or_count_array)
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core.nm_relation import (  # noqa: F401 (Plot x's, here before)
@@ -36,17 +38,7 @@ X_TOOLFOLDERS = ("Stats_", "Spike_", "Fit_")
 _NOT_X = ("SP_RX", "SP_RY")
 # Window and count arrays, listed only with their tool's preference (Settings
 # › Stats' and › Fit's "Show window and count ... arrays"), as Stats2 and
-# Fit2 list them
-STATS_DETAIL_SUFFIXES = ("i", "i0", "i1", "n", "nans", "infs")
-FIT_WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
-
-
-def window_or_count_array(name: str) -> bool:
-    """*name* is a Stats or Fit window or count array (e.g. ST_w0_max_i0,
-    FT_nans), hidden unless asked for."""
-    if name.startswith("ST_"):
-        return name.rsplit("_", 1)[-1] in STATS_DETAIL_SUFFIXES
-    return name in FIT_WINDOW_ARRAYS
+# Fit2 list them: the rule is the core's, shared with Data Set All (#644)
 
 
 def x_arrays(toolfolder: NMToolFolder, window_arrays: bool = True) -> list[str]:

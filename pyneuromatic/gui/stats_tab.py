@@ -744,6 +744,8 @@ class StatsToolTab(SelectionRunTab):
                 self._settings.stats_detail_arrays = bool(value)
             self._settings.save_user()  # only if loaded from the user's file
             self.apply_settings()
+            if key == "detail_arrays":  # Data Set All follows it (#644): its count
+                self.results_changed.emit()
             return
         self._set_tool_option(key, value)
         self.levels_changed.emit()  # e.g. Ignore NaNs: a level from the baseline

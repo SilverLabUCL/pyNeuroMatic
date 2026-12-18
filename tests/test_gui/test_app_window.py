@@ -467,7 +467,9 @@ def test_data_and_dataseries_sections_are_independent(qtbot, nm):
     assert strip.source_button("dataseries").isChecked()
     assert strip.is_active_section("dataseries")
     assert strip.source_button("data").isEnabled()  # a data array is selected too
-    assert _combo_values(data_set_menu) == ["", "DataSet", "FlatSet"]  # in order (#503)
+    # All first (#644), then the sets in order (#503); blank (the current array) by default
+    assert _combo_values(data_set_menu) == ["", "All", "DataSet", "FlatSet"]
+    assert data_set_menu.currentText() == ""
     assert _combo_values(epoch_set_menu) == ["", "All Epochs", "All Sets", "Set0", "Set1", "EpochSet", "SetX"]
     assert _combo_values(group_menu) == ["", "All", "0", "1"]
 
@@ -511,7 +513,7 @@ def test_subfolder_selector_lists_toolfolder_data(qtbot, nm):
     strip = win.selection_strip
     sub_menu, data_menu = strip.combo("toolfolder"), strip.combo("data")
 
-    assert _combo_values(sub_menu) == ["—", "Stats_0"]
+    assert _combo_values(sub_menu) == ["", "Stats_0"]  # empty: the folder itself
     assert _combo_values(data_menu) == ["", "RecordA0"]
 
     sub_menu.setCurrentText("Stats_0")

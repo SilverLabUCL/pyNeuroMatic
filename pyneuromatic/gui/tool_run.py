@@ -276,7 +276,7 @@ class SelectionRunTab(ToolTabWidget):
                     raise RuntimeError("Choose a data array or Data Set")
                 data_names = [data.name]
             else:
-                members = context.data.sets.get_items(data_set, get_keys=True) or []
+                members = context.data.set_names(data_set)  # All: every array (#644)
                 data_names = combine_scope_names(
                     list(context.data.keys()), members, None, None
                 )
