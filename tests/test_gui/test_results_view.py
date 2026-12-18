@@ -142,10 +142,10 @@ def test_run_selects_stats2_when_arrays_saved(qtbot):
 def test_run_adds_subfolder_to_selection_strip(qtbot):
     _manager, _folder, window = _stats_window(qtbot)
     sub_menu = window.selection_strip.combo("toolfolder")
-    assert [sub_menu.itemText(i) for i in range(sub_menu.count())] == ["—"]
+    assert [sub_menu.itemText(i) for i in range(sub_menu.count())] == [""]
     window.tool_tabs["Stats"].run_button.click()
     assert [sub_menu.itemText(i) for i in range(sub_menu.count())] == [
-        "—", "Stats_Record_A_S1_0",
+        "", "Stats_Record_A_S1_0",
     ]
     assert sub_menu.isEnabled()
 

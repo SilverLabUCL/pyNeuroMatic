@@ -5,6 +5,7 @@ from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
 
+from pyneuromatic.core.nm_data import ALL_DATA, is_all_data, is_text_array  # noqa: F401 (is_text_array: re-exported)
 from pyneuromatic.gui import list_order
 from pyneuromatic.gui.transform_dialog import MARK, MARK_STYLE, steps_tooltip
 from pyneuromatic.gui.selection_model import (
@@ -19,8 +20,9 @@ from pyneuromatic.gui.selection_model import (
     scoped_epoch_names,
 )
 
-# Shown for "no subfolder", i.e. the folder itself
-NO_SUBFOLDER = "—"
+# Shown for "no subfolder", i.e. the folder itself: empty, as the other
+# lists' "none chosen" (was "—")
+NO_SUBFOLDER = ""
 
 
 
@@ -89,10 +91,6 @@ class FlowLayout(QtWidgets.QLayout):
         return y + line_height - rect.y() + margins.bottom()
 
 
-def is_text_array(data) -> bool:
-    """True for a text (string / object) array."""
-    array = getattr(data, "nparray", None)
-    return array is not None and array.dtype.kind in "OUS"
 
 
 class SelectionStrip(QtWidgets.QWidget):
@@ -201,6 +199,9 @@ class SelectionStrip(QtWidgets.QWidget):
                     combo.setToolTip("Combine the Epoch Set and Group with AND or OR")
                 if key == "group":
                     combo.setToolTip("A group, or All (All Groups): Run goes once per group")
+                if key == "toolfolder":
+                    combo.setToolTip("A tool's subfolder (e.g. Stats results), to analyse "
+                                     "its arrays. Empty: the folder's own data and data series")
                 self._combos[key] = combo
                 self._labels[key] = label or "Operator"
                 row_layout.addWidget(combo)
@@ -330,9 +331,8 @@ class SelectionStrip(QtWidgets.QWidget):
         data_set = selection.get("data_set")
         if context is None:
             return None
-        if data_set is not None and data_set in context.data.sets:
-            members = context.data.sets.get_items(data_set, get_keys=True) or []
-            return sum(1 for name in members if name in context.data)
+        if data_set is not None and (is_all_data(data_set) or data_set in context.data.sets):
+            return len(context.data.set_names(data_set))  # All: every array (#644)
         return 1 if selection.get("data") is not None else None
 
     @staticmethod
@@ -420,11 +420,19 @@ class SelectionStrip(QtWidgets.QWidget):
         options["toolfolder"] = [(name, name)
                                  for name in list_order.ordered(folder.toolfolders.keys())]
         context = selection.get("toolfolder") or folder
-        # Numeric arrays only: text arrays (e.g. ST_w0_data) can't be analysed
-        options["data"] = [(name, name) for name, data in list_order.ordered(
-                           context.data.items(), lambda item: item[0])
-                           if not is_text_array(data)]
-        options["data_set"] = [(name, name) for name in context.data.sets.keys()]
+        # As Data Set All (#644): arrays of numbers, not a results subfolder's
+        # row bookkeeping, nor (unless Settings › Stats shows them) Stats'
+        # index and count arrays; the current array kept, if one of those
+        listed = set(context.data.all_names())
+        current = selection.get("data")
+        if current is not None and current.name in context.data:
+            listed.add(current.name)
+        options["data"] = [(name, name) for name in list_order.ordered(
+                           [n for n in context.data.keys() if n in listed])]
+        # All first (#644): every array, as Epoch Sets' All; not the default
+        # (blank: the current array)
+        options["data_set"] = [(ALL_DATA, ALL_DATA)] + [
+            (name, name) for name in context.data.sets.keys()]
         # A lock marks series whose arrays cannot be changed
         options["dataseries"] = [
             (f"🔒 {name}" if series.locked else name, name)

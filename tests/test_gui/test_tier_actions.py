@@ -284,7 +284,7 @@ def test_subfolder_duplicate_rename_and_delete(app):
     app.answers = [("Stats_1", None)]
     actions.delete_subfolder()
     assert list(demo.toolfolders.keys()) == ["Stats_0"]
-    assert strip.combo("toolfolder").currentText() == "—"
+    assert strip.combo("toolfolder").currentText() == ""  # the folder itself
 
     # Delete a subfolder without selecting it first
     app.answers = [("Stats_0", None)]
