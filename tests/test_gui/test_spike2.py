@@ -318,16 +318,16 @@ def test_waveforms(app, monkeypatch):
     assert not panel.epoch_x_action.isEnabled()
     lines = panel.details.toPlainText().splitlines()
     assert lines[0] == ("SPK_  6 spike waveforms, SPK_A0 to SPK_A5 "
-                        "(the folder's SPK_ data series)")
+                        "(the subfolder's SPK_ data series)")
     toolfolder = panel.toolfolder()
-    folder = toolfolder._parent  # in the folder, not the subfolder (#617)
-    assert "SP_RX" in toolfolder.data and "SPK_" in folder.dataseries
-    assert "SPK_" not in toolfolder.dataseries
+    folder = toolfolder._parent  # in the subfolder (the default, #654), not the folder
+    assert "SP_RX" in toolfolder.data and "SPK_" in toolfolder.dataseries
+    assert "SPK_" not in folder.dataseries
     assert _last_command().startswith("nm.spike.extract_spike_waveforms(2.0, 3.0, ")
     # Again: replaced, not added to
     _answer(monkeypatch, panel, {"pre": 1.0, "post": 1.0, "align": "spike"})
     panel.analysis_actions["waveforms"].trigger()
-    assert len([n for n in folder.data.keys() if n.startswith("SPK_")]) == 6
+    assert len([n for n in toolfolder.data.keys() if n.startswith("SPK_")]) == 6
 
 
 def test_cancelled_or_failed(app, monkeypatch):
@@ -533,6 +533,7 @@ def test_many_columns_are_sized_from_a_few(qtbot):
 def test_each_subfolders_waveforms(app, monkeypatch):
     """Two runs' waveforms, SPK_ and SPK1_ in the folder (#617): each
     subfolder lists its own; one whose were replaced lists none."""
+    app.manager.spike.waveforms_to = "folder"  # these test the folder (#617, #654)
     tool, panel = app.manager.spike, app.spike.spike2
     tool.overwrite = False
     _run_all(app)
@@ -562,6 +563,7 @@ def test_each_subfolders_waveforms(app, monkeypatch):
 def test_delete_with_or_without_its_waveforms(app, monkeypatch):
     """Folder ⋯ › Delete…: the subfolder; its waveforms, in the folder
     (#617), kept unless the box is ticked (as Fit2's curves, #622)."""
+    app.manager.spike.waveforms_to = "folder"  # these test the folder (#617, #654)
     tool, panel = app.manager.spike, app.spike.spike2
     folder = app.manager.folders["Demo"]
     tool.overwrite = False
@@ -613,6 +615,7 @@ def _strip_series(app):
 def test_waveforms_listed_in_the_strip(app, monkeypatch):
     """Waveforms... (and a typed Prefix): the strip's Data Series lists the
     new series at once; the message says where they are (#617)."""
+    app.manager.spike.waveforms_to = "folder"  # these test the folder (#617, #654)
     tool, panel = app.manager.spike, app.spike.spike2
     tool.overwrite = False
     _run_all(app)
@@ -665,6 +668,7 @@ def test_waveforms_dialog_prefix(qtbot):
 
 
 def test_waveforms_prefix_checks_without_changing(app):
+    app.manager.spike.waveforms_to = "folder"  # these test the folder (#617, #654)
     tool = app.manager.spike
     tool.overwrite = False
     _run_all(app)
@@ -683,3 +687,58 @@ def test_waveforms_prefix_checks_without_changing(app):
     with pytest.raises(ValueError):
         tool.waveforms_prefix(second, "1_")
     assert list(folder.data.keys()) == names
+
+
+def test_waveforms_dialog_save_to(app, monkeypatch):
+    """Waveforms…' Save to (#654): the subfolder (the default) or the
+    folder; fixed where a subfolder's waveforms already are; the setting
+    changed (one command, kept) on OK."""
+    tool, panel = app.manager.spike, app.spike.spike2
+    _run_all(app)
+    sub = tool.toolfolder
+    seen = {}
+
+    def exec_(dialog):
+        combo = dialog.save_to_combo
+        seen["first"] = (combo.currentData(), combo.isEnabled(),
+                         dialog.prefix_note.text())
+        combo.setCurrentIndex(combo.findData("folder"))
+        seen["folder"] = dialog.prefix_note.text()
+        dialog.pre_edit.setText("2")
+        dialog.post_edit.setText("3")
+        return True
+
+    monkeypatch.setattr(WaveformsDialog, "exec", exec_)
+    panel.analysis_actions["waveforms"].trigger()
+    assert seen["first"] == ("subfolder", True, "Saved in the subfolder as data series SPK_")
+    assert seen["folder"] == "Saved in the folder as data series SPK_"
+    assert tool.waveforms_to == "folder" and tool.config.waveforms_to == "folder"
+    assert "nm.spike.waveforms_to = 'folder'" in [
+        e["command"] for e in app.manager.command_history.buffer]
+    folder = sub._parent
+    assert [n for n in folder.data.keys() if n.startswith("SPK_")]  # saved there
+
+    def exec_again(dialog):
+        seen["again"] = (dialog.save_to_combo.currentData(), dialog.save_to_combo.isEnabled())
+        dialog.pre_edit.setText("2")
+        dialog.post_edit.setText("3")
+        return True
+
+    monkeypatch.setattr(WaveformsDialog, "exec", exec_again)
+    tool.waveforms_to = "subfolder"
+    panel.analysis_actions["waveforms"].trigger()
+    assert seen["again"] == ("folder", False)  # where its waveforms are: fixed
+    assert not [n for n in sub.data.keys() if n.startswith("SPK_")]
+
+
+def test_save_to_in_settings(app):
+    """Settings › Spike › Save waveforms to, and › Fit › Save curves to (#654)."""
+    dialog = app.settings_dialog()
+    spike_combo = dialog.tool_combos["Spike"]["waveforms_to"]
+    fit_combo = dialog.tool_combos["Fit"]["curves_to"]
+    assert spike_combo.currentData() == "subfolder" and fit_combo.currentData() == "subfolder"
+    spike_combo.setCurrentIndex(spike_combo.findData("folder"))
+    fit_combo.setCurrentIndex(fit_combo.findData("folder"))
+    assert app.manager.spike.waveforms_to == "folder"
+    assert app.manager.fit.curves_to == "folder"
+    assert app.manager.fit.config.curves_to == "folder"

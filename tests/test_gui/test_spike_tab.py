@@ -158,7 +158,7 @@ def test_settings_page(app):
     assert list(options) == ["ignore_nans", "overwrite", "results_to_numpy",
                              "results_all_epochs", "auto_detect", "auto_advance",
                              "confirm_clear",  # Edit (#602)
-                             "results_format", "decimals"]
+                             "results_format", "waveforms_to", "decimals"]  # #654
     assert options["results_format"][2] == "raster"
     assert list(options["results_format"][4]) == ["raster", "epochs"]
     dialog = app.settings_dialog()

@@ -1662,6 +1662,13 @@ class FitToolTab(SelectionRunTab):
         options: list[tuple] = [
             (key, label, bool(getattr(tool, key)), self._CONFIG_TIPS[key])
             for key, label in self._CONFIG_LABELS.items()]
+        # Where a run saves its curves and residuals (#654)
+        options.append(("curves_to", "Save curves to", tool.curves_to,
+                        "Where a run saves its Fit_ and Res_ arrays: its subfolder "
+                        "(copied, deleted, replaced by Overwrite), "
+                        "or the folder, as a data series to analyse further "
+                        "(Fit1_, Fit2_...)",
+                        {"subfolder": "Subfolder", "folder": "Folder"}))
         options.append(("results_fit_npts", "Fit curve points", tool.results_fit_npts,
                         "Points in each fit curve, evenly spaced over the fit range. "
                         "0: the data's own x values",
@@ -1676,7 +1683,8 @@ class FitToolTab(SelectionRunTab):
 
     def set_config_option(self, key: str, value: Any) -> None:
         """Set an option from Settings › Fit (used from the next fit)."""
-        if key not in self._CONFIG_LABELS and key not in ("results_fit_npts", "maxfev"):
+        if key not in self._CONFIG_LABELS and key not in ("results_fit_npts", "maxfev",
+                                                           "curves_to"):
             raise KeyError(f"Fit has no option {key!r}")
         if key in ("results_fit_npts", "maxfev"):
             value = int(value)
@@ -1695,8 +1703,8 @@ class FitToolTab(SelectionRunTab):
         if key in ("auto_fit", "results_fit_extend", "results_fit_npts", "ignore_nans"):
             self.marks_changed.emit()
             self._show_fit_values()
-        if key in ("results_fit_array", "results_residuals", "overwrite"):
-            self._update_output_prefix()  # shown, and what it'd save (#638)
+        if key in ("results_fit_array", "results_residuals", "overwrite", "curves_to"):
+            self._update_output_prefix()  # shown, and what it'd save (#638, #654)
         if key == "results_fit_npts":
             self._show_points()  # Settings › Fit and the Points box agree (#648)
 

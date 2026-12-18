@@ -30,6 +30,7 @@ def app(qtbot):
     folder.data.sets.add("Set0", ["D0", "D1", "D2"])
     manager.fit.func_name = "exp"
     manager.fit.results_residuals = True
+    manager.fit.curves_to = "folder"  # the box: for arrays in the folder (#654)
     manager.fit.run_selection(folder, data="Set0")
     manager.tool_add("stats")
     manager.stats.windows["w0"].func = "max"

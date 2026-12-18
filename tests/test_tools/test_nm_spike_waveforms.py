@@ -1,5 +1,6 @@
-"""Spike's waveforms: a data series of the folder (SPK_, SPK1_...), not in
-the Spike subfolder, whose note names its prefix (#617)."""
+"""Spike's waveforms in the folder (waveforms_to "folder"): a data series
+of the folder (SPK_, SPK1_...), not in the Spike subfolder, whose note
+names its prefix (#617)."""
 
 import numpy as np
 import pytest
@@ -21,6 +22,7 @@ def _demo(command_history=False):
             data.nparray = y
     series.epochs.sets.add("Set0", ["E0", "E1"])
     nm.spike.ylevel = 0.5
+    nm.spike.waveforms_to = "folder"  # these test the folder (#617); #654's default: the subfolder
     return nm, folder, series
 
 
@@ -262,3 +264,78 @@ def test_delete_waveforms_is_one_command():
         exec(command, {"nm": other})
     assert not _names(other_folder, "SPK_") and "SPK_" not in other_folder.dataseries
     assert sub.name not in other_folder.toolfolders
+
+
+# --- Where the waveforms are saved (#654) -------------------------------------
+
+def _demo_subfolder(command_history=False):
+    """As _demo, with the default: waveforms in the run's subfolder."""
+    nm, folder, series = _demo(command_history)
+    nm.spike.waveforms_to = "subfolder"
+    return nm, folder, series
+
+
+def test_the_default_the_subfolder():
+    from pyneuromatic.tools.nm_tool_spike import (
+        NMToolSpikeConfig, waveform_home, waveforms_in_subfolder)
+    assert NMToolSpikeConfig().waveforms_to == "subfolder"
+    assert NMManager(quiet=True).spike.waveforms_to == "subfolder"
+    nm, folder, series = _demo_subfolder()
+    sub = _run(nm, series)
+    made = _waveforms(nm)
+    assert made and all(d.name.startswith("SPK_") for d in made)
+    assert [d.name for d in made] == _names(sub, "SPK_")
+    assert "SPK_" in sub.dataseries and not _names(folder, "SPK_")
+    assert "SPK_" not in folder.dataseries
+    assert waveforms_in_subfolder(sub) and waveform_home(sub) is sub
+    assert waveform_data(sub) == made
+    assert "Waveforms: SPK_ (in the subfolder)" in [str(n["note"]) for n in sub.notes]
+    # Another run: its own subfolder, SPK_ again (no run numbers)
+    other = _run(nm, series)
+    _waveforms(nm)
+    assert waveform_prefix(other) == "SPK_" and _names(other, "SPK_")
+
+
+def test_extracting_again_replaces_its_own():
+    nm, folder, series = _demo_subfolder()
+    sub = _run(nm, series)
+    _waveforms(nm)
+    before = len(_names(sub, "SPK_"))
+    nm.spike.waveforms_to = "folder"  # changed since: they stay in the subfolder
+    _waveforms(nm, toolfolder=sub)
+    assert len(_names(sub, "SPK_")) == before and not _names(folder, "SPK_")
+
+
+def test_never_over_arrays_spike_did_not_make_in_the_subfolder():
+    nm, folder, series = _demo_subfolder()
+    sub = _run(nm, series)
+    sub.data.new("Mine_A0", nparray=np.zeros(3))
+    with pytest.raises(ValueError):
+        nm.spike.waveforms_prefix(sub, "Mine_")
+    assert nm.spike.waveforms_prefix(sub) == "SPK_"
+    assert nm.spike.waveforms_prefix(sub, to="folder") == "SPK_"  # checked, nothing changed
+
+
+def test_delete_has_nothing_in_the_folder():
+    from pyneuromatic.tools.nm_tool_spike import delete_waveforms
+    nm, folder, series = _demo_subfolder()
+    sub = _run(nm, series)
+    _waveforms(nm)
+    assert delete_waveforms(sub) == []  # they go with the subfolder
+    assert _names(sub, "SPK_")
+
+
+def test_the_setting_recorded_and_run_again():
+    nm, folder, series = _demo_subfolder(command_history=True)
+    nm.command_history.clear()
+    nm.spike.waveforms_to = "subfolder"
+    sub = _run(nm, series)
+    _waveforms(nm)
+    commands = [e["command"] for e in nm.command_history.buffer]
+    assert commands[0] == "nm.spike.waveforms_to = 'subfolder'"
+    with pytest.raises(ValueError):
+        nm.spike.waveforms_to = "elsewhere"
+    other, other_folder, _series = _demo()  # the folder: the command sets it back
+    for command in commands:
+        exec(command, {"nm": other})
+    assert _names(other_folder.toolfolders[sub.name], "SPK_") == _names(sub, "SPK_")

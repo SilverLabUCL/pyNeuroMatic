@@ -86,7 +86,7 @@ def test_stepping_shows_each_saved_fit(app):
     # Its curve: its saved Fit_ array, in the folder (#622)
     mark = app.plot_widget.mark_overlay.marks[0]
     assert mark.x[0] == pytest.approx(1.0)
-    assert np.allclose(mark.y, app.toolfolder._parent.data["Fit_RecordA1"].nparray)
+    assert np.allclose(mark.y, app.toolfolder.data["Fit_RecordA1"].nparray)  # #654
 
 
 def test_after_the_folder_is_reselected(app):
@@ -216,7 +216,7 @@ def test_fit_this_trace_then_save(app):
     assert result["A"] == pytest.approx(a_at(12.0, 2.0), rel=1e-4)  # X0: X begin 2
     assert float(app.toolfolder.data["FT_A"].nparray[2]) == pytest.approx(
         a_at(12.0, 2.0), rel=1e-4)
-    assert app.toolfolder._parent.data["Fit_RecordA2"].xscale.start == pytest.approx(2.0)
+    assert app.toolfolder.data["Fit_RecordA2"].xscale.start == pytest.approx(2.0)  # #654
     assert _commands(app)[-1] == (
         "nm.fit.save_fit(nm.folders['Demo'].toolfolders['Fit_Exp_Record_A_All_0'], "
         "nm.folders['Demo'].data['RecordA2'])")
