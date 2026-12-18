@@ -308,12 +308,14 @@ class FitToolTab(SelectionRunTab):
         # The fit curves' and residuals' prefix (#638), as Main1's Output
         # prefix: suggested (shown greyed), or typed; what a run saves, or
         # why it can't; shown while Fit Preferences save them
-        # One line (the table keeps its height): a narrow field, and beside
-        # it a note only when there's something to say (a prefix refused, or
-        # skipped); what a run saves is in the field's tooltip
+        # One line (the table keeps its height): a narrow field and the
+        # curves' points; what a run saves is in the field's tooltip
         self.output_row = QtWidgets.QWidget(self.fit1_page)
-        output_layout = QtWidgets.QHBoxLayout(self.output_row)
-        output_layout.setContentsMargins(0, 0, 0, 0)
+        rows = QtWidgets.QVBoxLayout(self.output_row)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(2)
+        output_layout = QtWidgets.QHBoxLayout()
+        rows.addLayout(output_layout)
         prefix_label = QtWidgets.QLabel("Output prefix", self.output_row)
         prefix_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum,
                                    QtWidgets.QSizePolicy.Policy.Preferred)
@@ -325,10 +327,37 @@ class FitToolTab(SelectionRunTab):
             self.output_prefix_edit.fontMetrics().horizontalAdvance("FitExp12_") + 36)
         self.output_prefix_edit.textChanged.connect(self._update_output_prefix)
         output_layout.addWidget(self.output_prefix_edit)
+        # Beside it, the fit curves' points (#648): Settings › Fit's "Fit
+        # curve points", the same setting; 0, the data's own
+        output_layout.addSpacing(8)
+        self.points_label = QtWidgets.QLabel("Points", self.output_row)
+        self.points_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum,
+                                        QtWidgets.QSizePolicy.Policy.Preferred)
+        output_layout.addWidget(self.points_label)
+        self.points_spin = QtWidgets.QSpinBox(self.output_row)
+        self.points_spin.setObjectName("fitCurvePoints")
+        self.points_spin.setRange(0, 100000)
+        self.points_spin.setSingleStep(100)
+        self.points_spin.setSpecialValueText("data's")  # 0: the data's own points
+        # Set when typing is done (Return, or leaving the box) or by the
+        # arrows: one command for 2000, not 2, 20, 200, 2000
+        self.points_spin.setKeyboardTracking(False)
+        self.points_spin.setValue(self._tool.results_fit_npts)
+        self.points_spin.setToolTip(
+            "Points in each fit curve, evenly spaced over the fit range. "
+            "0: the data's own x values. "
+            "As Settings › Fit › Fit curve points")
+        self.points_spin.valueChanged.connect(
+            lambda value: self.set_config_option("results_fit_npts", value))
+        output_layout.addWidget(self.points_spin)
+        output_layout.addStretch(1)
+        # Below them, a note only when there's something to say (a prefix
+        # refused, or skipped): its own line, so it neither squeezes nor
+        # widens the panel
         self.output_note = QtWidgets.QLabel("", self.output_row)
         self.output_note.setWordWrap(True)
-        output_layout.addWidget(self.output_note, stretch=1)
-        output_layout.addStretch()  # no note: the field stays by its label
+        self.output_note.hide()
+        rows.addWidget(self.output_note)
         layout.addWidget(self.output_row)
         self._prefix_refused: str | None = None
 
@@ -389,6 +418,7 @@ class FitToolTab(SelectionRunTab):
         tool = self._tool
         self._loading = True
         self.fit2.set_window_arrays(tool.show_window_arrays)  # Settings › Fit (#585)
+        self._show_points()  # e.g. set by a command (#648)
         self.residuals_box.blockSignals(True)  # Settings › Fit (#589)
         self.residuals_box.setChecked(tool.plot_residuals)
         self.residuals_box.blockSignals(False)
@@ -594,6 +624,14 @@ class FitToolTab(SelectionRunTab):
         self.fit_info_label.setText(text)
         self.fit_info_label.setVisible(bool(text))
 
+    def _show_points(self) -> None:
+        """The Points box shows the tool's fit curve points (no command)."""
+        spin = getattr(self, "points_spin", None)
+        if spin is not None and spin.value() != self._tool.results_fit_npts:
+            spin.blockSignals(True)
+            spin.setValue(self._tool.results_fit_npts)
+            spin.blockSignals(False)
+
     def typed_output_prefix(self) -> str | None:
         """The output prefix typed in Fit1, or None (the one suggested)."""
         edit = getattr(self, "output_prefix_edit", None)
@@ -619,6 +657,9 @@ class FitToolTab(SelectionRunTab):
             return
         shown = bool(self._tool.curve_kinds())
         self.output_row.setVisible(shown)
+        curves = "Fit_" in self._tool.curve_kinds()  # points: the curves' only
+        self.points_label.setVisible(curves)
+        self.points_spin.setVisible(curves)
         self._prefix_refused = None
         if not shown:
             self._lock_run()
@@ -1622,7 +1663,8 @@ class FitToolTab(SelectionRunTab):
             (key, label, bool(getattr(tool, key)), self._CONFIG_TIPS[key])
             for key, label in self._CONFIG_LABELS.items()]
         options.append(("results_fit_npts", "Fit curve points", tool.results_fit_npts,
-                        "Points in each fit curve (0: the data's own x values)",
+                        "Points in each fit curve, evenly spaced over the fit range. "
+                        "0: the data's own x values",
                         (0, 100000)))
         options.append(("maxfev", "Max evaluations", tool.maxfev,
                         "Maximum times a nonlinear fit (Exp, Gauss...) may "
@@ -1655,6 +1697,8 @@ class FitToolTab(SelectionRunTab):
             self._show_fit_values()
         if key in ("results_fit_array", "results_residuals", "overwrite"):
             self._update_output_prefix()  # shown, and what it'd save (#638)
+        if key == "results_fit_npts":
+            self._show_points()  # Settings › Fit and the Points box agree (#648)
 
 
 __all__ = ["FIT_FUNCTIONS", "FitToolTab", "equation"]

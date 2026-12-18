@@ -269,7 +269,9 @@ def test_the_table_shows_the_chosen_arrays(app):
     assert tables.title_label.styleSheet() == ""
     table = tables.arrays_table
     assert table.horizontalHeaderItem(0).text() == "RecordA0"
-    assert table.rowCount() == 200 and table.verticalHeaderItem(1).text() == "0.25"
+    # 1000 points each (#648), the rows named by their shared x (0 to 49.75 ms)
+    assert table.rowCount() == 1000
+    assert float(table.verticalHeaderItem(1).text()) == pytest.approx(49.75 / 999, rel=1e-3)
     fit2.select_array(RESIDUALS)
     assert tables.columns == ["Res_RecordA0", "Res_RecordA1", "Res_RecordA2"]
     fit2.select_array("FT_A")

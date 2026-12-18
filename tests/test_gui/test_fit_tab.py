@@ -536,3 +536,37 @@ def test_output_prefix(app):
     tab.set_config_option("results_fit_array", False)
     tab.set_config_option("results_residuals", False)
     assert not tab.output_row.isVisibleTo(tab) and tab.run_button.isEnabled()
+
+
+def test_points_beside_the_output_prefix(app):
+    """Fit1's Points (#648): Settings › Fit's "Fit curve points", the same
+    setting both ways; 0 reads "data's"; shown while fit curves are saved."""
+    tab, tool = app.fit, app.manager.fit
+    spin = tab.points_spin
+    assert spin.value() == tool.results_fit_npts == 1000
+    assert spin.isVisibleTo(tab.output_row)
+    spin.setValue(500)  # Fit1: the setting
+    assert tool.results_fit_npts == 500 and tool.config.results_fit_npts == 500
+    tab.set_config_option("results_fit_npts", 0)  # Settings › Fit: the box
+    assert spin.value() == 0 and spin.text() == "data's"
+    tab.set_config_option("results_fit_npts", 1000)
+    # Residuals only: no fit curves, so no points
+    tab.set_config_option("results_residuals", True)
+    tab.set_config_option("results_fit_array", False)
+    assert tab.output_row.isVisibleTo(tab) and not spin.isVisibleTo(tab.output_row)
+    tab.set_config_option("results_fit_array", True)
+    assert spin.isVisibleTo(tab.output_row)
+
+
+def test_points_typed_is_one_command(app, qtbot):
+    """Typing 2000 in Points records one command, not one per digit."""
+    from PyQt6 import QtCore
+    spin = app.fit.points_spin
+    spin.setFocus()
+    spin.lineEdit().selectAll()
+    count = len(app.manager.command_history.buffer)
+    qtbot.keyClicks(spin.lineEdit(), "2000")
+    assert app.manager.fit.results_fit_npts == 1000  # not yet: still typing
+    qtbot.keyClick(spin.lineEdit(), QtCore.Qt.Key.Key_Return)
+    commands = [e["command"] for e in app.manager.command_history.buffer][count:]
+    assert commands == ["nm.fit.results_fit_npts = 2000"]
