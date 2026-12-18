@@ -229,7 +229,10 @@ def find_events_nmdata(
     Args:
         data: NMData containing the y-values and x-scale.
         algorithm: Detection algorithm — ``"threshold"``, ``"nstdv"``,
-            or ``"template"``.
+            ``"level"`` (a simple level crossing, on a falling slope for
+            negative events or a rising one for positive, as Igor's
+            FindLevels /EDGE; *value* is the level, #656) or
+            ``"template"``.
         polarity: ``"negative"`` or ``"positive"``.
         value: Threshold magnitude (threshold/nstdv algorithms).
             Ignored for template algorithm.
@@ -272,6 +275,8 @@ def find_events_nmdata(
         ``"onset_times"``  — list[float | None], onset per accepted event.
         ``"peak_times"``   — list[float | None], peak per accepted event.
         ``"reject_times"`` — list[float], t_event for rejected events.
+        ``"reject_onset_times"``, ``"reject_peak_times"`` — list[float |
+            None], a rejected event's onset and peak where found (#656).
         ``"match_criterion"`` — np.ndarray | None, criterion wave (template
             algorithm only, else None).
         ``"xunits"``       — str, from data.xscale.units.
@@ -286,6 +291,8 @@ def find_events_nmdata(
         "onset_times":     [],
         "peak_times":      [],
         "reject_times":    [],
+        "reject_onset_times": [],
+        "reject_peak_times":  [],
         "match_criterion": None,
         "xunits":          xunits,
     }
@@ -320,6 +327,18 @@ def find_events_nmdata(
         if template_baseline > 0:
             candidate_times = [t + template_baseline for t in candidate_times]
         # Apply refractory filter
+        if refractory > 0 and len(candidate_times) > 1:
+            filtered = [candidate_times[0]]
+            for t in candidate_times[1:]:
+                if t - filtered[-1] >= refractory:
+                    filtered.append(t)
+            candidate_times = filtered
+    elif algorithm == "level":  # a level crossing on the event's slope (#656)
+        func_name = "level-" if polarity == "negative" else "level+"
+        _idxs, candidate_times = nm_math.find_level_crossings(
+            yarray, value, func_name=func_name, xstart=xstart, xdelta=xdelta,
+            xbgn=xbgn, xend=xend)
+        candidate_times = [float(t) for t in candidate_times]
         if refractory > 0 and len(candidate_times) > 1:
             filtered = [candidate_times[0]]
             for t in candidate_times[1:]:
@@ -372,6 +391,8 @@ def find_events_nmdata(
 
         if rejected:
             result["reject_times"].append(t_event)
+            result["reject_onset_times"].append(t_onset)
+            result["reject_peak_times"].append(t_peak)
         else:
             result["detect_times"].append(t_event)
             result["onset_times"].append(t_onset)

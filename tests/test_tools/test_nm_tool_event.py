@@ -82,6 +82,21 @@ def _make_targets(data_list: list, folder: NMFolder | None = None) -> list:
     ]
 
 
+def _col(tf, name: str, column: str = "x", rejected: bool = False):
+    """Array *name*'s events in subfolder *tf* (#656): column *column* of the
+    event table (EV_), or of the rejection table (EVR_), for its epoch's
+    rows, as an object with ``nparray``; None if *name* has no row."""
+    from types import SimpleNamespace
+    names = [str(n) for n in tf.data["EV_data_names"].nparray]
+    if name not in names:
+        return None
+    number = tf.data["EV_epoch_num"].nparray[names.index(name)]
+    prefix = "EVR_" if rejected else "EV_"
+    epochs = tf.data[prefix + "epoch"].nparray
+    values = tf.data[prefix + column].nparray
+    return SimpleNamespace(nparray=np.asarray(values[epochs == number], dtype=float))
+
+
 def _run(tool: NMToolEvent, data_list: list, folder: NMFolder | None = None) -> NMFolder:
     if folder is None:
         folder = NMFolder(NM, name="TestFolder")
@@ -351,13 +366,13 @@ class TestNMToolEventDetectionThreshold(unittest.TestCase):
     def test_detects_correct_number_of_events(self):
         folder = _run(self.tool, [self._data])
         tf = folder.toolfolders.get("Event_0") or list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 3)
 
     def test_detected_times_near_event_times(self):
         folder = _run(self.tool, [self._data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         times_ms = ev.nparray / _MS
         for expected_ms, detected_ms in zip(sorted(self._event_times_ms), sorted(times_ms)):
             # Detection point is at t0 + baseline_dt; allow ±5 ms tolerance
@@ -367,7 +382,7 @@ class TestNMToolEventDetectionThreshold(unittest.TestCase):
         flat = _make_epsc_data(name="flat", event_times_ms=[])
         folder = _run(self.tool, [flat])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_flat")
+        ev = _col(tf, "flat")
         self.assertEqual(len(ev.nparray), 0)
 
     def test_reject_count_zero_without_onset_peak_search(self):
@@ -410,7 +425,7 @@ class TestNMToolEventDetectionNstdv(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 2)
 
     def test_nstdv_requires_baseline_avg_gt_zero(self):
@@ -428,7 +443,7 @@ class TestNMToolEventDetectionNstdv(unittest.TestCase):
         self.tool.nstdv = 10.0  # very high threshold
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_noisy")
+        ev = _col(tf, "noisy")
         self.assertEqual(len(ev.nparray), 0)
 
 
@@ -472,7 +487,9 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         self.assertAlmostEqual(float(arr.min()), 0.0, places=6)
         self.assertAlmostEqual(float(arr.max()), 1.0, places=6)
 
-    def test_ev_matchtmplt_stored_per_epoch(self):
+    def test_criterion_cached_not_saved(self):
+        """The criterion is cached for the tool (Event1, step 6 of the Event
+        tool), not saved per epoch in the subfolder (#656)."""
         data = _make_epsc_data(
             name="recordA0",
             event_times_ms=[30.0, 70.0],
@@ -480,9 +497,9 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        crit = tf.data.get("EV_Match_recordA0")
-        self.assertIsNotNone(crit)
-        self.assertEqual(len(crit.nparray), len(data.nparray))
+        self.assertIsNone(tf.data.get("EV_Match_recordA0"))
+        crit = self.tool._get_match_criterion(data)
+        self.assertEqual(len(crit), len(data.nparray))
 
     def test_template_algorithm_detects_events(self):
         data = _make_epsc_data(
@@ -493,7 +510,7 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 2)
 
     def test_template_baseline_shifts_detected_times(self):
@@ -513,7 +530,7 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 1)
         # Detected time should be within 2 ms of the true event onset
         detected_ms = ev.nparray[0] * 1000.0
@@ -534,7 +551,7 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 1)
         detected_ms = ev.nparray[0] * 1000.0
         self.assertAlmostEqual(detected_ms, event_ms, delta=2.0)
@@ -571,10 +588,10 @@ class TestNMToolEventOnsetSearch(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertGreater(len(ev.nparray), 0)
         # onset array should exist
-        on = tf.data.get("EV_onset_recordA0")
+        on = _col(tf, "recordA0", "onset")
         self.assertIsNotNone(on)
 
     def test_onset_failure_leads_to_rejection(self):
@@ -587,7 +604,7 @@ class TestNMToolEventOnsetSearch(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        rej = tf.data.get("EV_reject_recordA0")
+        rej = _col(tf, "recordA0", rejected=True)
         rc = tf.data.get("EV_reject_count")
         self.assertGreater(len(rej.nparray), 0)
         self.assertGreater(rc.nparray[0], 0)
@@ -619,9 +636,9 @@ class TestNMToolEventPeakSearch(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertGreater(len(ev.nparray), 0)
-        pk = tf.data.get("EV_peak_recordA0")
+        pk = _col(tf, "recordA0", "peak")
         self.assertIsNotNone(pk)
 
     def test_peak_failure_leads_to_rejection(self):
@@ -634,7 +651,7 @@ class TestNMToolEventPeakSearch(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        rej = tf.data.get("EV_reject_recordA0")
+        rej = _col(tf, "recordA0", rejected=True)
         self.assertGreater(len(rej.nparray), 0)
 
 
@@ -644,7 +661,8 @@ class TestNMToolEventPeakSearch(unittest.TestCase):
 
 
 class TestNMToolEventOutputArrays(unittest.TestCase):
-    """Toolfolder naming and EV_ array structure."""
+    """The subfolder (#656): its name and run note, the event table, the
+    rejection table and a row per epoch analysed."""
 
     def setUp(self):
         self.tool = NMToolEvent()
@@ -656,113 +674,63 @@ class TestNMToolEventOutputArrays(unittest.TestCase):
         self.tool.onset_search = False
         self.tool.peak_search = False
 
-    def test_toolfolder_created(self):
-        data = _make_epsc_data(event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        self.assertGreater(len(list(folder.toolfolders.values())), 0)
+    def _subfolder(self, *data):
+        folder = _run(self.tool, list(data))
+        return list(folder.toolfolders.values())[0]
 
-    def test_ev_epoch_names_array(self):
+    def test_toolfolder_created(self):
+        tf = self._subfolder(_make_epsc_data(event_times_ms=[30.0], amplitude=-100.0))
+        self.assertTrue(tf.name.startswith("Event_"))
+
+    def test_the_tables_and_rows(self):
+        tf = self._subfolder(_make_epsc_data(event_times_ms=[30.0], amplitude=-100.0))
+        for name in ("EV_x", "EV_onset", "EV_peak", "EV_base", "EV_amp", "EV_epoch",
+                     "EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch",
+                     "EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
+                     "EV_data_names"):
+            self.assertIn(name, tf.data)
+        self.assertEqual(tf.data["EV_x"].yscale.units, "s")
+
+    def test_ev_data_names_array(self):
         d0 = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
         d1 = _make_epsc_data(name="recordA1", event_times_ms=[50.0], amplitude=-100.0)
-        folder = _run(self.tool, [d0, d1])
-        tf = list(folder.toolfolders.values())[0]
-        names = tf.data.get("EV_epoch_names")
-        self.assertIsNotNone(names)
-        self.assertIn("recordA0", list(names.nparray))
-        self.assertIn("recordA1", list(names.nparray))
+        tf = self._subfolder(d0, d1)
+        self.assertEqual(list(tf.data["EV_data_names"].nparray), ["recordA0", "recordA1"])
 
     def test_ev_count_array_length_matches_epochs(self):
         d0 = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
         d1 = _make_epsc_data(name="recordA1", event_times_ms=[50.0], amplitude=-100.0)
-        folder = _run(self.tool, [d0, d1])
-        tf = list(folder.toolfolders.values())[0]
-        cnt = tf.data.get("EV_count")
-        self.assertEqual(len(cnt.nparray), 2)
+        tf = self._subfolder(d0, d1)
+        self.assertEqual(len(tf.data["EV_count"].nparray), 2)
 
-    def test_ev_reject_array_exists_per_epoch(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        rej = tf.data.get("EV_reject_recordA0")
-        self.assertIsNotNone(rej)
+    def test_no_rejections_an_empty_table(self):
+        tf = self._subfolder(_make_epsc_data(name="recordA0", event_times_ms=[],
+                                             amplitude=-100.0))
+        self.assertEqual(len(_col(tf, "recordA0", rejected=True).nparray), 0)
 
-    def test_onset_arrays_absent_when_onset_search_false(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        self.assertIsNone(tf.data.get("EV_onset_recordA0"))
+    def test_onset_nan_when_not_searched(self):
+        tf = self._subfolder(_make_epsc_data(name="recordA0", event_times_ms=[30.0],
+                                             amplitude=-100.0))
+        onset = _col(tf, "recordA0", "onset").nparray
+        self.assertTrue(len(onset) > 0 and np.isnan(onset).all())
 
-    def test_onset_arrays_present_when_onset_search_true(self):
+    def test_onset_and_peak_found_when_searched(self):
         self.tool.onset_search = True
         self.tool.onset_limit = 20e-3
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        # Onset array should exist regardless of whether onset was found
-        on = tf.data.get("EV_onset_recordA0")
-        self.assertIsNotNone(on)
-
-    def test_peak_arrays_present_when_peak_search_true(self):
         self.tool.peak_search = True
         self.tool.peak_limit = 20e-3
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        pk = tf.data.get("EV_peak_recordA0")
-        self.assertIsNotNone(pk)
+        tf = self._subfolder(_make_epsc_data(name="recordA0", event_times_ms=[30.0],
+                                             amplitude=-100.0))
+        self.assertIsNotNone(_col(tf, "recordA0", "onset"))
+        self.assertIsNotNone(_col(tf, "recordA0", "peak"))
 
-    def test_ev_array_has_note(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
-        self.assertGreater(len(ev.notes), 0)
-
-    def test_ev_note_contains_algorithm_and_polarity(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
-        note_text = " ".join(str(n) for n in ev.notes)
-        self.assertIn("threshold", note_text)
-        self.assertIn("negative", note_text)
-
-    def test_ev_reject_array_has_note(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        rej = tf.data.get("EV_reject_recordA0")
-        self.assertGreater(len(rej.notes), 0)
-
-    def test_ev_count_array_has_note(self):
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        cnt = tf.data.get("EV_count")
-        self.assertGreater(len(cnt.notes), 0)
-
-    def test_onset_array_has_note(self):
-        self.tool.onset_search = True
-        self.tool.onset_limit = 20e-3
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        on = tf.data.get("EV_onset_recordA0")
-        self.assertGreater(len(on.notes), 0)
-
-    def test_peak_array_has_note(self):
-        self.tool.peak_search = True
-        self.tool.peak_limit = 20e-3
-        data = _make_epsc_data(name="recordA0", event_times_ms=[30.0], amplitude=-100.0)
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        pk = tf.data.get("EV_peak_recordA0")
-        self.assertGreater(len(pk.notes), 0)
-
-
-# ---------------------------------------------------------------------------
-# Counts
-# ---------------------------------------------------------------------------
+    def test_the_run_note(self):
+        tf = self._subfolder(_make_epsc_data(name="recordA0", event_times_ms=[30.0],
+                                             amplitude=-100.0))
+        note = str(list(tf.notes)[0]["note"])
+        self.assertTrue(note.startswith("NMEvent: "))
+        self.assertIn("threshold 30, negative", note)
+        self.assertIn("baseline avg 0.002, dt 0.002", note)
 
 
 class TestNMToolEventCounts(unittest.TestCase):
@@ -785,7 +753,7 @@ class TestNMToolEventCounts(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         cnt = tf.data.get("EV_count")
         self.assertEqual(cnt.nparray[0], len(ev.nparray))
 
@@ -799,7 +767,7 @@ class TestNMToolEventCounts(unittest.TestCase):
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        rej = tf.data.get("EV_reject_recordA0")
+        rej = _col(tf, "recordA0", rejected=True)
         rc = tf.data.get("EV_reject_count")
         self.assertEqual(rc.nparray[0], len(rej.nparray))
 
@@ -827,7 +795,7 @@ class TestNMToolEventPolarity(unittest.TestCase):
         )
         folder = _run(tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertGreater(len(ev.nparray), 0)
 
     def test_positive_polarity_misses_negative_events(self):
@@ -846,7 +814,7 @@ class TestNMToolEventPolarity(unittest.TestCase):
         )
         folder = _run(tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 0)
 
 
@@ -877,7 +845,7 @@ class TestNMToolEventSearchLimits(unittest.TestCase):
         self.tool.xbgn = 50e-3   # start at 50 ms — misses 20 ms event
         folder = _run(self.tool, [self._data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         # Should only detect the 80 ms event
         self.assertEqual(len(ev.nparray), 1)
         self.assertGreater(ev.nparray[0], 50e-3)
@@ -886,7 +854,7 @@ class TestNMToolEventSearchLimits(unittest.TestCase):
         self.tool.xend = 50e-3   # end at 50 ms — misses 80 ms event
         folder = _run(self.tool, [self._data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 1)
         self.assertLess(ev.nparray[0], 50e-3)
 
@@ -918,7 +886,7 @@ class TestNMToolEventRefractory(unittest.TestCase):
         self.tool.refractory = 50e-3   # 50 ms
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 1)
 
     def test_no_refractory_allows_nearby_events(self):
@@ -932,7 +900,7 @@ class TestNMToolEventRefractory(unittest.TestCase):
         self.tool.refractory = 0.0
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 2)
 
 
@@ -984,7 +952,7 @@ class TestNMToolEventMaxEvents(unittest.TestCase):
         self.tool.max_events = 2
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 2)
 
     def test_max_events_zero_finds_all(self):
@@ -995,7 +963,7 @@ class TestNMToolEventMaxEvents(unittest.TestCase):
         self.tool.max_events = 0
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
-        ev = tf.data.get("EV_recordA0")
+        ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 4)
 
 
