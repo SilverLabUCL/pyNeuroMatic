@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover - optional GUI dependency
 
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_dataseries import NMDataSeries
-from pyneuromatic.gui import table_format
+from pyneuromatic.gui import list_order, table_format
 from pyneuromatic.gui.transform_dialog import MARK, MARK_COLOR, steps_tooltip
 from pyneuromatic.gui.selection_model import (
     epoch_scope_label,
@@ -1046,7 +1046,10 @@ class TablePanel(QtWidgets.QWidget):
             if data.name not in members:  # e.g. a new array, in no set yet
                 self.channel_table.show_arrays([data], data.name, data)
                 return
-            arrays = [item for name, item in context.data.items() if name in members]
+            # In the Data list's order (List order, #650), as < > step
+            arrays = list_order.ordered(
+                [item for name, item in context.data.items() if name in members],
+                lambda item: item.name)
             noun = "data array" if len(arrays) == 1 else "data arrays"
             title = f"{len(arrays)} {noun} (Data Set: {data_set})"
             self.channel_table.show_arrays(arrays, title, data)

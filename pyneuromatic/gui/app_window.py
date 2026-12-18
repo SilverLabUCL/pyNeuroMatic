@@ -748,6 +748,11 @@ class PlotPanel(QtWidgets.QWidget):
                 self._plot_channel_name = name
             self._update_trace_entries(self._last_selection)
 
+    def refresh_trace_order(self) -> None:
+        """The arrays < > step through again, e.g. in a new List order
+        (#650); the one shown stays shown."""
+        self._update_trace_entries(self._last_selection)
+
     def _update_trace_entries(self, selection: dict) -> None:
         entries: list[tuple[object, object | None]] = []
         mode = None
@@ -767,6 +772,9 @@ class PlotPanel(QtWidgets.QWidget):
                 listed = set(context.data.all_names())
                 entries = [(item, item) for item in context.data.values()
                            if item.name in listed or item is data]
+                # In the Data list's order (Settings › General › List order,
+                # #650): < > go to the next or previous array as listed
+                entries = list_order.ordered(entries, lambda entry: entry[0].name)
                 mode = "data"
                 current_item = data
                 container = context.data
@@ -2209,8 +2217,11 @@ class NMAppWindow(QtWidgets.QMainWindow):
 
     def _show_list_order(self) -> None:
         """The lists in the new list order (#619): the strip's, the
-        Browser's, and the results panels' Folder lists."""
+        Browser's, and the results panels' Folder lists; the arrays < >
+        step through and the Table's (#650)."""
         self.selection_strip.refresh_options()
+        self.plot_widget.refresh_trace_order()
+        self.table_panel.update_selection(self.selection_model.selection)
         if isinstance(self.browser_widget, FolderBrowserWidget):
             self.browser_widget.refresh()
         for panel in self.findChildren(ResultsPanel):
