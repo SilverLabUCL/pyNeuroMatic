@@ -405,6 +405,21 @@ class TestCoreCommands(unittest.TestCase):
         self.assertEqual((again.xscale.delta, again.xscale.units), (0.1, "ms"))
         self.assertEqual((again.yscale.label, again.yscale.units), ("Vm", "mV"))
 
+    def test_scales_of_an_array_not_in_a_folder(self):
+        """No command path (not in a folder): a history message, not a
+        NameError (#646); the scales set."""
+        from unittest.mock import patch
+        from pyneuromatic.core.nm_data import NMData
+        data = NMData(None, name="A0", nparray=np.arange(3.0))
+        with patch.object(nmh, "history") as history:
+            data.set_scales(xdelta=0.5, yunits="mV")
+        self.assertEqual((data.xscale.delta, data.yscale.units), (0.5, "mV"))
+        history.assert_called_once()
+        self.assertEqual(history.call_args.args[0], "set scales xdelta=0.5, yunits='mV'")
+        with patch.object(nmh, "history") as history:
+            data.set_scales()  # nothing given: nothing said
+        history.assert_not_called()
+
     def test_scales_are_one_command_each_and_replay(self):
         """Edit Scales: one set_scales command (no message per value); a
         series' x array names its source (#441)."""
