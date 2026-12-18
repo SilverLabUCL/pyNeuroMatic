@@ -92,7 +92,9 @@ class Check:
     """A checkbox, for :class:`ChooseItemDialog` extras: ``(label,
     Check(text))``. Its value is returned as True or False. With
     *enabled(item, *extras)*, it can be ticked only while that is true
-    (otherwise it is cleared)."""
+    (otherwise it is cleared; once it can be again, it's back to *checked*,
+    e.g. Delete Subfolder's box on for a Fit subfolder chosen after a
+    Stats one, #652)."""
 
     text: str
     checked: bool = False
@@ -270,6 +272,8 @@ class ChooseItemDialog(QtWidgets.QDialog):
             widget.blockSignals(True)
             if not on:
                 widget.setChecked(False)
+            elif not widget.isEnabled():  # can be ticked again: its default
+                widget.setChecked(spec.checked)
             widget.setEnabled(on)
             widget.blockSignals(False)
 
@@ -1518,12 +1522,15 @@ class FolderActions(TierActions):
             toolfolder = folder.toolfolders.get(item) if item else None
             return folder_arrays(toolfolder) if toolfolder is not None else ("", [])
 
-        def message(item, *_extras) -> str:
+        def message(item, *extras) -> str:
             text = "The subfolder and all its data will be deleted."
             noun, series = arrays(item)
-            if series:
-                text += (" Its %s are in the folder (data series %s): they're kept "
-                         "unless you tick the box." % (noun, ", ".join(series)))
+            if series and extras and extras[0]:  # the box ticked (the default, #652)
+                text += (" Its %s will be deleted too (data series %s)."
+                         % (noun, ", ".join(series)))
+            elif series:
+                text += (" Its %s are in the folder (data series %s): they'll be "
+                         "kept." % (noun, ", ".join(series)))
             return text
 
         answer = self._choose(
@@ -1531,7 +1538,8 @@ class FolderActions(TierActions):
             item_label="Subfolder",
             items=list(folder.toolfolders.keys()),
             current=current,
-            extras=[("", Check("Also delete its arrays in the folder",
+            # On by default (#652): deleting a run usually means its arrays too
+            extras=[("", Check("Also delete its arrays in the folder", checked=True,
                                enabled=lambda item, *_extras: bool(arrays(item)[1])))],
             message=message,
         )
