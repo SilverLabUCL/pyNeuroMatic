@@ -135,6 +135,8 @@ class NMSets:
     ) -> None:
         self._name = name
         self._parent = parent
+        # Names a set may not take, any case (e.g. a Data Set "All", #644)
+        self.reserved: tuple[str, ...] = ()
         self._map: dict[str, list[str] | tuple[str, str, str]] = {}
         # Notes describing each set (e.g. what it contains), by set name
         self._notes: dict[str, NMNotes] = {}
@@ -428,6 +430,9 @@ class NMSets:
             return self.auto_name_next()
         if not nmu.name_ok(newkey, ok_names=["all"]):
             raise ValueError("newkey: %s" % newkey)
+        if newkey.lower() in (r.lower() for r in self.reserved):
+            raise ValueError("%r is reserved (every array, as the strip's Data Set "
+                             "All): choose another name" % newkey)
         for k in self._map.keys():
             if k.lower() == newkey.lower():
                 raise KeyError("key '%s' already exists" % newkey)

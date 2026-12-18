@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 from PyQt6 import QtCore, QtWidgets
 
+from pyneuromatic.core.nm_data import STATS_DETAIL_SUFFIXES  # noqa: F401 (Stats2 uses it)
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core.nm_relation import (  # noqa: F401 (Plot x's, here before)
@@ -37,7 +38,6 @@ _NOT_X = ("SP_RX", "SP_RY")
 # Window and count arrays, listed only with their tool's preference (Settings
 # › Stats' and › Fit's "Show window and count ... arrays"), as Stats2 and
 # Fit2 list them
-STATS_DETAIL_SUFFIXES = ("i", "i0", "i1", "n", "nans", "infs")
 FIT_WINDOW_ARRAYS = ("FT_xbgn", "FT_xend", "FT_n", "FT_nans")
 
 

@@ -1038,8 +1038,8 @@ class TablePanel(QtWidgets.QWidget):
         elif isinstance(data, NMData):
             context = selection.get("toolfolder") or selection.get("folder")
             data_set = selection.get("data_set")
-            members = (
-                set(context.data.sets.get_items(data_set, get_keys=True) or [])
+            members = (  # All: every array (#644)
+                set(context.data.set_names(data_set))
                 if data_set is not None and context is not None else set()
             )
             self._set_transform(None, None)

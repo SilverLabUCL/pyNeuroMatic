@@ -126,7 +126,7 @@ def selected_arrays(selection: dict[str, Any]) -> Selected:
     if source == "data" and isinstance(data, NMData):
         context = selection.get("toolfolder") or selection.get("folder")
         data_set = selection.get("data_set")
-        names = (context.data.sets.get_items(data_set, get_keys=True) or []
+        names = (context.data.set_names(data_set)  # All: every array (#644)
                  if data_set is not None and context is not None else [])
         if names:
             arrays = [context.data[name] for name in names if name in context.data]

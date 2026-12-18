@@ -66,9 +66,9 @@ class TestNMFolderInit(NMFolderTestBase):
             self.folder.data.new(f"data{i}")
         self.folder.data.sets.add("even", ["data0", "data2"])
         self.folder.data.sets.add("odd", ["data1", "data3"])
-        self.folder.data.sets.define_or("all", "even", "odd")
+        self.folder.data.sets.define_or("both", "even", "odd")  # not "all" (#644)
 
-        result = self.folder.data.sets.get_items("all", get_keys=True)
+        result = self.folder.data.sets.get_items("both", get_keys=True)
         self.assertEqual(sorted(result), ["data0", "data1", "data2", "data3"])
 
 
