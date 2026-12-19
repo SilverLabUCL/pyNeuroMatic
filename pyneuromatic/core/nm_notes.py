@@ -128,6 +128,20 @@ class NMNotes:
             entry["readonly"] = True
         self._entries.append(entry)
 
+    def update(self, text: str, starts_with: str) -> None:
+        """A note written by pyNeuroMatic (read-only) that's kept up to date,
+        e.g. one per trace edited by hand (#662), not one per edit: the last
+        read-only note starting with *starts_with* is replaced by *text*,
+        now dated; if there's none, *text* is added (read-only)."""
+        if not isinstance(text, str):
+            text = str(text)
+        for entry in reversed(self._entries):
+            if entry.get("readonly") and str(entry.get("note", "")).startswith(starts_with):
+                entry["note"] = text
+                entry["date"] = datetime.datetime.now().isoformat(" ", "seconds")
+                return
+        self.add(text, readonly=True)
+
     def is_readonly(self, index: int) -> bool:
         """True if note *index* was written by pyNeuroMatic (read-only)."""
         return bool(self._entries[index].get("readonly", False))

@@ -2403,6 +2403,8 @@ class NMAppWindow(QtWidgets.QMainWindow):
         if tab.table_view is not None:
             self.table_panel.register_tool(name, tab.table_view)
         tab.results_changed.connect(self._update_tool_tabs)
+        # ... and the Browser: e.g. a subfolder made by New Subfolder… (#662)
+        tab.results_changed.connect(self._refresh_browser)
         # A run or a deleted subfolder changes the Subfolder list
         tab.results_changed.connect(self.selection_strip.refresh_options)
         tab.view_requested.connect(lambda view, n=name: self._show_tool_view(n, view))
@@ -2473,6 +2475,12 @@ class NMAppWindow(QtWidgets.QMainWindow):
         panel = self.plot_widget if view == "plot" else self.table_panel
         panel.show_tool(name)
         self.context_panel.setCurrentWidget(panel)
+
+    def _refresh_browser(self) -> None:
+        """A tool's results changed (a run, a subfolder made or deleted, an
+        event saved): the Browser shows them."""
+        if isinstance(self.browser_widget, FolderBrowserWidget):
+            self.browser_widget.refresh()
 
     def _on_tool_run_finished(self, succeeded: bool) -> None:
         # A run may add a results subfolder: show it in the browser too

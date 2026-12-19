@@ -159,3 +159,17 @@ class TestNMNotes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_update_a_readonly_note():
+    """#662: pyNM's note kept up to date (one per trace edited), not added each time."""
+    from pyneuromatic.core.nm_notes import NMNotes
+    notes = NMNotes()
+    notes.add("NMEvent: a run", readonly=True)
+    notes.add("RecordA0 edited: mine")  # the user's: not replaced
+    notes.update("RecordA0 edited: 1 saved", starts_with="RecordA0 edited:")
+    assert [n["note"] for n in notes] == ["NMEvent: a run", "RecordA0 edited: mine",
+                                          "RecordA0 edited: 1 saved"]
+    notes.update("RecordA0 edited: 2 saved", starts_with="RecordA0 edited:")
+    assert [n["note"] for n in notes][-1] == "RecordA0 edited: 2 saved"
+    assert len(notes) == 3 and notes.is_readonly(2)
