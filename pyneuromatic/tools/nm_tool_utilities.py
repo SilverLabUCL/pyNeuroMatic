@@ -382,7 +382,9 @@ def find_events_nmdata(
             if t_onset is None:
                 rejected = True
 
-        if not rejected and peak_search:
+        # The peak is searched for even if the onset wasn't found (#666): a
+        # rejected event still shows its peak (and amplitude), to see why
+        if peak_search:
             t_peak = nm_math.find_event_peak(
                 yarray, xstart, xdelta, t_event,
                 polarity=polarity,

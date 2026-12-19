@@ -455,7 +455,8 @@ def test_save_rejected_off():
     ev.run_selection(series, channel="A", epochs="all")
     tf = ev.toolfolder
     assert len(_col(tf, "EVR_x")) == 0 and len(_col(tf, "EV_x")) == 0
-    assert list(_col(tf, "EV_reject_count")) == [0, 0]
+    # No table, but still counted (#666)
+    assert list(_col(tf, "EV_reject_count")) == [3, 2]
 
 
 def test_next_search_x_refractory():
@@ -547,3 +548,72 @@ def test_save_and_reject_the_event_at_x():
     assert ev.reject_event(tf, data, second)["x"] == pytest.approx(second)
     assert [round(e["x"]) for e in ev.table(tf)] == [30]
     assert [round(e["x"]) for e in ev.table(tf, rejected=True)] == [90]
+
+
+def test_reset():
+    """#666: nm.event.reset(), the detection settings' defaults, one command."""
+    import math
+    from pyneuromatic.core.nm_manager import NMManager
+    nm = NMManager(quiet=True, command_history=True)
+    ev = nm.event
+    ev.algorithm, ev.level, ev.threshold, ev.onset_limit = "level", -3.0, 7.0, 9.0
+    ev.xbgn, ev.refractory = 5.0, 1.5
+    nm.command_history.clear()
+    ev.reset()
+    assert [c["command"] for c in nm.command_history.buffer] == ["nm.event.reset()"]
+    assert (ev.algorithm, ev.level, ev.threshold, ev.onset_limit) == ("threshold", 0.0,
+                                                                       1.0, 2.0)
+    assert not ev.level_given and math.isinf(ev.xbgn)
+    assert ev.refractory == 1.5  # a preference: kept
+
+
+def _two_epochs():
+    """Series Record, A x 2 epochs (0.1 ms): a fast negative event at 30 ms
+    (E0) and at 60 ms (E1), peaks ~1.1 ms after their crossings."""
+    import numpy as np
+    from pyneuromatic.core.nm_manager import NMManager
+    nm = NMManager(quiet=True)
+    series = nm.folders.new("Demo").new_dataseries(
+        "Record", n_channels=1, n_epochs=2, n_points=2000)
+    x = np.arange(2000) * 0.1
+    rng = np.random.default_rng(0)
+    for t0, data in zip((30, 60), series.channels["A"].data):
+        t = x - t0
+        data.nparray = rng.normal(0, 0.2, 2000) + np.where(
+            t > 0, -20 * (np.exp(-t / 8) - np.exp(-t / 0.5)), 0)
+        data.xscale.delta = 0.1
+    nm.event.polarity, nm.event.threshold, nm.event.refractory = "negative", 5.0, 5.0
+    return nm, series
+
+
+def test_rejected_events_counted_with_save_rejected_off():
+    """#666: Save rejected off leaves out the rejection table, not the count."""
+    nm, series = _two_epochs()
+    ev = nm.event
+    ev.peak_limit = 0.5  # too short: both rejected (no peak)
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    assert list(tf.data["EVR_x"].nparray.round(1)) == [30.2, 60.2]
+    assert list(tf.data["EV_reject_count"].nparray) == [1, 1]
+    ev.save_rejected = False
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    assert len(tf.data["EVR_x"].nparray) == 0  # no table
+    assert list(tf.data["EV_reject_count"].nparray) == [1, 1]  # still counted
+
+
+def test_rejected_for_its_onset_still_has_its_peak():
+    """#666: an event rejected for its onset is searched for its peak too."""
+    import math
+    nm, series = _two_epochs()
+    ev = nm.event
+    ev.onset_limit = 0.1  # too short: both rejected (no onset)
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    assert all(math.isnan(v) for v in tf.data["EVR_onset"].nparray)
+    peaks = tf.data["EVR_peak"].nparray
+    assert peaks == pytest.approx([31.0, 61.0], abs=1.0)  # found
+    data = series.channels["A"].data[0]
+    found = ev.find_next_event(data, 0.0)  # the same in Find next
+    assert not found["accepted"] and found["t_onset"] is None
+    assert found["t_peak"] is not None and math.isfinite(found["amp"])

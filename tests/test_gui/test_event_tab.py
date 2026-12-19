@@ -296,7 +296,8 @@ def test_run_then_step_through_its_events(app):
 def test_settings_event_page(app):
     tab = app.event
     options = {o[0]: o for o in tab.config_options()}
-    assert set(options) == {"refractory", "find_next_after_saving",
+    assert set(options) == {"refractory", "table_all_columns", "decimals",
+                            "find_next_after_saving",
                             "find_next_after_deleting", "overwrite", "results_all_epochs", "save_rejected",
                             "search_slope", "search_advance", "review_advance",
                             "search_skip", "uniqueness_window", "view_width",
@@ -449,3 +450,28 @@ def test_nstdv_not_an_algorithm(app):
     assert tab.algorithm_combo.currentIndex() == -1
     assert tab.value_edit.text() == "4"
     assert not _marks(app, "event threshold")
+
+
+def test_reset_asks_then_one_command(app):
+    """Reset (#666): the detection settings back to their defaults, asked
+    first; one command; the Settings › Event preferences kept."""
+    tab, tool = app.event, app.manager.event
+    _type(tab.baseline_avg_edit, "3")
+    _type(tab.xbgn_edit, "10")
+    tab.peak_box.setChecked(False)
+    tab.set_config_option("refractory", 2.0)
+    asked = []
+    tab._confirm = lambda title, text: asked.append(title) or False  # Cancel
+    assert not tab.reset_settings()
+    assert asked == ["Reset"] and tool.baseline_avg == 3.0
+    app.manager.command_history.clear()
+    tab._confirm = lambda *_a: True  # OK
+    tab.reset_button.click()
+    assert _commands(app) == ["nm.event.reset()"]
+    assert (tool.polarity, tool.threshold, tool.baseline_avg, tool.peak_search) == (
+        "positive", 1.0, 4.0, True)
+    assert math.isinf(tool.xbgn) and not tool.level_given
+    assert tool.refractory == 2.0  # a preference: kept
+    assert tab.polarity_combo.currentData() == "positive"
+    assert tab.value_edit.text() == "1" and tab.xbgn_edit.text() == "-inf"
+    assert tab.peak_box.isChecked()
