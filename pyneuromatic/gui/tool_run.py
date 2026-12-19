@@ -235,7 +235,7 @@ class SelectionRunTab(ToolTabWidget):
                 raise RuntimeError("Choose a data series")
             channel = selection.get("channel")
             if not isinstance(channel, NMChannel):
-                raise RuntimeError(f"Select a channel before running {self.title_label.text()}")
+                raise RuntimeError(f"Select a channel before running {self.tool_title}")
             target_names = scoped_epoch_names(dataseries, selection)
             if target_names is None:  # Current Epoch, unless it is excluded
                 epoch = selection.get("epoch")
@@ -342,7 +342,7 @@ class SelectionRunTab(ToolTabWidget):
                 raise RuntimeError("The current selection has no data to analyze")
             # One command, naming what it runs on (the subfolder too, e.g. _S1_)
             if not self._run_selection(targets, self.selection):
-                raise RuntimeError(f"{self.title_label.text()} analysis did not complete")
+                raise RuntimeError(f"{self.tool_title} analysis did not complete")
             self.check_results()
         self.show_run_results()
         return None
@@ -361,7 +361,7 @@ class SelectionRunTab(ToolTabWidget):
         self.set_run_total(sum(len(targets) for _label, targets, _sel in batches))
         for _label, targets, selection in batches:  # a command each
             if not self._run_selection(targets, selection):
-                raise RuntimeError(f"{self.title_label.text()} analysis did not complete")
+                raise RuntimeError(f"{self.tool_title} analysis did not complete")
             if self.stop_requested:  # Stop: not the sets or groups after it
                 break
         if skipped:

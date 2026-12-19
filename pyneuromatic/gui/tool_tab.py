@@ -206,18 +206,22 @@ class ToolTabWidget(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)  # a narrower panel (#539)
 
-        # The title, then ⋯ for the tool's settings: the same place on every tool
-        title_row = QtWidgets.QHBoxLayout()
-        self.title_label = QtWidgets.QLabel(title, self)
-        self.title_label.setStyleSheet("font-size: 16px; font-weight: bold;")
-        title_row.addWidget(self.title_label)
+        # The tool's name: in messages and the History panel (e.g. "Stats:
+        # Complete"); not a heading, as the tool rail and its tabs name it (#664)
+        self.tool_title = title
+        # ⋯ for the tool's settings: in its tabs' corner (use_tabs_for_parameters,
+        # #664); a row of its own until then (a tool without tabs)
         self.settings_button = QtWidgets.QToolButton(self)
         self.settings_button.setText("⋯")
+        self.settings_button.setAutoRaise(True)  # flat, as a tab bar's
         self.settings_button.setToolTip(f"{title} settings (opens Settings at {title})")
         self.settings_button.clicked.connect(lambda: self.settings_requested.emit(title))
-        title_row.addWidget(self.settings_button)
-        title_row.addStretch(1)
-        layout.addLayout(title_row)
+        self._settings_row = QtWidgets.QWidget(self)
+        settings_row = QtWidgets.QHBoxLayout(self._settings_row)
+        settings_row.setContentsMargins(0, 0, 0, 0)
+        settings_row.addStretch(1)
+        settings_row.addWidget(self.settings_button)
+        layout.addWidget(self._settings_row)
 
         self.parameters_group = QtWidgets.QGroupBox("Parameters", self)
         self.parameter_layout = QtWidgets.QVBoxLayout(self.parameters_group)
@@ -315,6 +319,13 @@ class ToolTabWidget(QtWidgets.QWidget):
         index = self._layout.indexOf(self.parameters_group)
         self._layout.insertWidget(index, tabs, stretch=1)
         self.parameters_group.hide()
+        # ⋯ in the tabs' corner, on their line (#664): no row of its own
+        if isinstance(tabs, QtWidgets.QTabWidget):
+            self._settings_row.layout().removeWidget(self.settings_button)
+            tabs.setCornerWidget(self.settings_button, QtCore.Qt.Corner.TopRightCorner)
+            self.settings_button.show()
+            self._layout.removeWidget(self._settings_row)
+            self._settings_row.hide()
 
     # --- progress and Cancel (#450) ---------------------------------------------
 
@@ -557,7 +568,7 @@ class ToolTabWidget(QtWidgets.QWidget):
 
     def set_config_option(self, key: str, value: bool) -> None:
         """Set an option from its Settings page."""
-        raise KeyError(f"{self.title_label.text()} has no option {key!r}")
+        raise KeyError(f"{self.tool_title} has no option {key!r}")
 
     def plot_marks(self, data) -> list:
         """Its measurements of *data* (the trace shown) to draw over it
@@ -599,7 +610,7 @@ class ToolTabWidget(QtWidgets.QWidget):
 
     def _log_run(self, succeeded: bool) -> None:
         """The run in the History panel: one entry, then its warnings."""
-        title = self.title_label.text()
+        title = self.tool_title
         if succeeded:
             self.history_entry.emit("tool", f"{title}: {self.run_summary()}")
             for warning in self.warnings:
