@@ -221,6 +221,10 @@ class NMToolEventConfig(NMToolConfig):
         review_advance: Event1's < >: past a trace's first or last event,
             go on to the previous or next trace's (iNM
             ReviewWaveAdvance). Default True.
+        find_next_after_saving: Event1's Edit (#662): after Save, Find next
+            (iNM FindNextAfterSaving). Default True.
+        find_next_after_deleting: Event1's Edit: after Reject or Delete,
+            Find next (iNM FindNextAfterDeleting). Default True.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -269,6 +273,9 @@ class NMToolEventConfig(NMToolConfig):
         "view_fraction":      {"type": float, "default": 0.5,   "min": 0.0, "max": 1.0},
         "search_advance":     {"type": bool,  "default": True},
         "review_advance":     {"type": bool,  "default": True},
+        # Event1's Edit (#662), as iNM's FindNextAfterSaving / ...Deleting
+        "find_next_after_saving":   {"type": bool, "default": True},
+        "find_next_after_deleting": {"type": bool, "default": True},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -1421,6 +1428,54 @@ class NMToolEvent(NMTool):
         number = float(numbers[row])
         return [e for e in self.table(toolfolder, rejected) if e["epoch"] == number]
 
+    _ALGORITHM_VALUE = {"threshold": "threshold", "nstdv": "nstdv", "level": "level",
+                        "template": "criterion_threshold"}
+
+    def run_settings(self, toolfolder: NMToolFolder) -> dict:
+        """How *toolfolder*'s run was set up (#662), from its note (the last
+        "NMEvent: ..."): ``algorithm``, ``polarity``, its value (by the
+        tool's name: ``threshold``, ``nstdv``, ``level`` or
+        ``criterion_threshold``), ``baseline_avg``, ``baseline_dt``,
+        ``onset_search`` (and, if on, ``onset_avg``, ``onset_nstdv``,
+        ``onset_limit``), the same for the peak, ``xbgn``, ``xend``,
+        ``refractory``, and ``manual`` (made by :meth:`new_results`).
+        Values are as the note has them (6 significant figures).
+
+        Raises:
+            ValueError: *toolfolder* has no Event run's note.
+        """
+        notes = [str(n.get("note", "")) for n in toolfolder.notes]
+        notes = [n for n in notes if n.startswith("NMEvent:")]
+        if not notes:
+            raise ValueError("%s has no Event run's note" % toolfolder.name)
+        text = notes[-1] + ";"
+        number = r"(-?inf|[-+0-9.eE]+)"
+        found = re.search(r"; (threshold|nstdv|level|template) %s, (negative|positive);"
+                          % number, text)
+        if found is None:
+            raise ValueError("%s: its note has no algorithm" % toolfolder.name)
+        algorithm, value, polarity = found.groups()
+        settings: dict = {"algorithm": algorithm, "polarity": polarity,
+                          self._ALGORITHM_VALUE[algorithm]: float(value),
+                          "manual": "; manual;" in text}
+        found = re.search(r"; baseline avg %s, dt %s;" % (number, number), text)
+        if found is not None:
+            settings["baseline_avg"], settings["baseline_dt"] = map(float, found.groups())
+        for key in ("onset", "peak"):
+            found = re.search(r"; %s avg %s, nstdv %s, limit %s;"
+                              % (key, number, number, number), text)
+            settings[key + "_search"] = found is not None
+            if found is not None:
+                for name, v in zip(("avg", "nstdv", "limit"), found.groups()):
+                    settings["%s_%s" % (key, name)] = float(v)
+        found = re.search(r"; x %s to %s;" % (number, number), text)
+        if found is not None:
+            settings["xbgn"], settings["xend"] = map(float, found.groups())
+        found = re.search(r"; refractory %s;" % number, text)
+        if found is not None:
+            settings["refractory"] = float(found.group(1))
+        return settings
+
     def _searched_range(self, toolfolder: NMToolFolder) -> tuple[float, float]:
         """The x range a subfolder's run searched (its note's "x a to b"),
         for its rate; the tool's if it doesn't say."""
@@ -1520,6 +1575,42 @@ class NMToolEvent(NMTool):
         nmch.add_nm_command("%s.new_results(%s%s)" % (self._name, nm_ref(source), call))
         return self._toolfolder
 
+    def _event_from(self, data: NMData, x: float) -> dict | None:
+        """The first event whose crossing is at or after *x* (#662), e.g. the
+        event Event1 shows, at its crossing. :meth:`find_next_event`'s
+        *start_x* is where the search's baseline window starts, its
+        crossings baseline_dt later (Threshold, Nstdv), so it starts that
+        much before *x*."""
+        lead = self.__baseline_dt if self.__algorithm in ("threshold", "nstdv") else 0.0
+        return self.find_next_event(data, x - lead)
+
+    # The edits counted in a trace's edit note
+    _EDITS = (("save", "save", "saves"), ("reject", "rejection", "rejections"),
+              ("delete", "delete", "deletes"))
+
+    def _edit_note(self, toolfolder: NMToolFolder, data: NMData, edit: str) -> None:
+        """*data*'s note in *toolfolder* that it was edited by hand (#662):
+        one per trace, kept up to date (not one per edit, which would grow
+        long; each edit is a command), e.g. "RecordA3 edited: 12 saved, 3
+        rejected (5 saves, 2 rejections, 1 delete)"."""
+        prefix = "%s edited:" % data.name
+        counts = dict.fromkeys((key for key, _one, _many in self._EDITS), 0)
+        for note in reversed(list(toolfolder.notes)):
+            text = str(note.get("note", ""))
+            if note.get("readonly") and text.startswith(prefix):
+                for key, one, many in self._EDITS:
+                    found = re.search(r"(\d+) (?:%s|%s)\b" % (many, one), text)
+                    if found is not None:
+                        counts[key] = int(found.group(1))
+                break
+        counts[edit] += 1
+        n_saved = len(self.events_of(toolfolder, data))
+        n_rejected = len(self.events_of(toolfolder, data, rejected=True))
+        done = ", ".join("%d %s" % (counts[key], one if counts[key] == 1 else many)
+                         for key, one, many in self._EDITS if counts[key])
+        toolfolder.notes.update("%s %d saved, %d rejected (%s)"
+                                % (prefix, n_saved, n_rejected, done), starts_with=prefix)
+
     def _command(self, name: str, toolfolder: NMToolFolder, data: NMData, x: float) -> None:
         nmch.add_nm_command("%s.%s(%s, %s, %s)" % (self._name, name, nm_ref(toolfolder),
                                                      nm_ref(data), "%.12g" % float(x)))
@@ -1530,8 +1621,8 @@ class NMToolEvent(NMTool):
         rejected one at *x* is moved there; else the next one the search
         reaches from *x* (:meth:`find_next_event`, the tool's settings, the
         data as plotted), accepted or not; one saved within the uniqueness
-        window of it is the same event, replaced (#658). A note says so, e.g. "RecordA3
-        saved event at 12.5". One command, e.g.::
+        window of it is the same event, replaced (#658). The trace's edit
+        note says so (:meth:`_edit_note`, #662). One command, e.g.::
 
             nm.event.save_event(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
                                 nm.folders['Demo'].data['RecordA3'], 12.5)
@@ -1552,7 +1643,7 @@ class NMToolEvent(NMTool):
             r = rejects.pop(index)
             event = self._event(plotted, r["x"], _none(r["onset"]), _none(r["peak"]))
         else:
-            found = self.find_next_event(plotted, x)
+            found = self._event_from(plotted, x)
             if found is None:
                 raise ValueError("no event in %s at or after %g" % (data.name, x))
             event = self._event(plotted, found["t_event"], found["t_onset"],
@@ -1565,7 +1656,7 @@ class NMToolEvent(NMTool):
                 rejects.pop(reject)
         events.append(event)
         self._store(toolfolder, data, events, rejects)
-        toolfolder.notes.add("%s saved event at %g" % (data.name, event["x"]), readonly=True)
+        self._edit_note(toolfolder, data, "save")
         self._command("save_event", toolfolder, data, x)
         return event
 
@@ -1574,8 +1665,8 @@ class NMToolEvent(NMTool):
         """Reject an event of *data* in *toolfolder* (#656): a saved one at
         *x* is moved to the rejection table; a rejected one at *x* is
         deleted (as iNM Reject of a rejection); else the next one the
-        search reaches from *x* is added to the rejections. A note says so.
-        One command.
+        search reaches from *x* is added to the rejections. The trace's
+        edit note says so (#662). One command.
 
         Returns:
             The event rejected; None if it was deleted.
@@ -1593,13 +1684,13 @@ class NMToolEvent(NMTool):
             e = events.pop(index)
             result = {k: e[k] for k in ("x", "y", "onset", "onset_y", "peak", "peak_y")}
             rejects.append(result)
-            note = "%s rejected event at %g" % (data.name, e["x"])
+            edit = "reject"
         elif (index := self._matching(rejects, x, data)) is not None:  # deleted
             r = rejects.pop(index)
             result = None
-            note = "%s deleted rejected event at %g" % (data.name, r["x"])
+            edit = "delete"
         else:
-            found = self.find_next_event(self.as_plotted(data), x)
+            found = self._event_from(self.as_plotted(data), x)
             if found is None:
                 raise ValueError("no event in %s at or after %g" % (data.name, x))
             result = _with_y(self.as_plotted(data), {
@@ -1610,16 +1701,16 @@ class NMToolEvent(NMTool):
                 if saved is not None:
                     events.pop(saved)
                 rejects.append(result)
-            note = "%s rejected event at %g" % (data.name, result["x"])
+            edit = "reject"
         self._store(toolfolder, data, events, rejects)
-        toolfolder.notes.add(note, readonly=True)
+        self._edit_note(toolfolder, data, edit)
         self._command("reject_event", toolfolder, data, x)
         return result
 
     @nmch.records_command
     def delete_event(self, toolfolder: NMToolFolder, data: NMData, x: float) -> bool:
         """Delete *data*'s event at *x* from *toolfolder*, from either table
-        (#656). A note says so. One command.
+        (#656). The trace's edit note says so (#662). One command.
 
         Returns:
             True if one was deleted.
@@ -1636,8 +1727,7 @@ class NMToolEvent(NMTool):
             if index is not None:
                 e = table.pop(index)
                 self._store(toolfolder, data, events, rejects)
-                toolfolder.notes.add("%s deleted event at %g" % (data.name, e["x"]),
-                                     readonly=True)
+                self._edit_note(toolfolder, data, "delete")
                 self._command("delete_event", toolfolder, data, x)
                 return True
         return False

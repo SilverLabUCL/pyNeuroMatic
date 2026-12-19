@@ -32,9 +32,11 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 import pyneuromatic.core.nm_command_history as nmch
 from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.notes_view import NotesChoices, NotesDialog, notes_owner
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
 from pyneuromatic.gui.plot_ranges import PlotRange
+from pyneuromatic.gui.results_panel import fit_names_width, menu_button
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_event import (
@@ -82,7 +84,8 @@ class EventToolTab(SelectionRunTab):
     # The onset and peak: their marks and search limits (thin), cyan
     LIMIT_COLOR = "#06b6d4"
     MARK_COLOR = UNSAVED_COLOR  # events found, not saved: hollow red
-    SAVED_COLOR = SAVED_COLOR  # a run's events: filled green
+    SAVED_COLOR = SAVED_COLOR  # a subfolder's events: filled green
+    REJECTED_COLOR = "#9ca3af"  # a subfolder's rejected events: filled grey (#662)
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__("Event", manager, parent)
@@ -97,6 +100,8 @@ class EventToolTab(SelectionRunTab):
         self._run_folder = None  # the last run's subfolder: its events, green
         self._stepping = False  # stepping traces itself (Find next, < >)
         self._can_step = {"previous": False, "next": False}
+        self._review_folder = None  # the folder whose Event subfolders are listed
+        self._edited = None  # the subfolder chosen: followed when renamed
 
         # Event1 (Event2, its results, from step 4)
         self.mode_tabs = QtWidgets.QTabWidget(self)
@@ -160,6 +165,7 @@ class EventToolTab(SelectionRunTab):
         row.addWidget(self.xend_edit)
         row.addStretch(1)
         layout.addLayout(row)
+        self._build_edit_row(layout)  # Edit, the subfolder and its ⋯ (#662)
 
         # Stepping through the events: |< < [Find next] > >|, and X =
         layout.addSpacing(4)
@@ -187,6 +193,7 @@ class EventToolTab(SelectionRunTab):
         row.addWidget(self.search_edit)
         row.addStretch(1)
         layout.addLayout(row)
+        self._build_edit_buttons(layout)  # Save, Reject, Delete: with Edit on (#662)
         self.info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: event 4 at ..."
         self.info_label.setWordWrap(True)
         self.info_label.setTextInteractionFlags(
@@ -219,6 +226,7 @@ class EventToolTab(SelectionRunTab):
         self.next_button.clicked.connect(lambda _checked=False: self.step_event("next"))
         self.last_button.clicked.connect(lambda _checked=False: self.step_event("last"))
         self._load_controls()
+        self._refresh_review_combo()
 
     @property
     def event_tool(self) -> NMToolEvent:
@@ -438,7 +446,7 @@ class EventToolTab(SelectionRunTab):
         if self._run_folder is not None and (
                 folder is None or self._run_folder not in list(folder.toolfolders.values())):
             self._run_folder = None  # deleted, or another folder's
-            self._after_change()
+        self._refresh_review_combo()
 
     def _folder(self):
         folder = self.selection.get("folder") if self.selection else None
@@ -566,9 +574,10 @@ class EventToolTab(SelectionRunTab):
 
     # --- the events ------------------------------------------------------------
 
-    def _run_events(self, data) -> list[dict]:
-        """*data*'s events in the last run's subfolder (green), in time order."""
-        folder = self._run_folder
+    def _saved_events(self, data) -> list[dict]:
+        """*data*'s events in the subfolder edited, else the last run's: saved
+        (green) and rejected (grey), in time order."""
+        folder = self._saved_folder()
         if folder is None or data is None:
             return []
         tool = self._tool
@@ -583,12 +592,13 @@ class EventToolTab(SelectionRunTab):
         return sorted(accepted + rejected, key=lambda e: e["x"])
 
     def events(self, data=None) -> list[dict]:
-        """The events of *data* (the trace shown) to step through: the last
-        run's (saved) and those Find next found (not saved), in time order."""
+        """The events of *data* (the trace shown) to step through: the
+        subfolder's (edited, else the last run's: saved and rejected) and
+        those Find next found (not saved), in time order."""
         data = self._trace if data is None else data
         if data is None:
             return []
-        saved = self._run_events(data)
+        saved = self._saved_events(data)
         found = [e for e in self._found.get(data.name, [])
                  if self._tool._matching(saved, e["x"], data) is None]
         return sorted(saved + found, key=lambda e: e["x"])
@@ -648,8 +658,12 @@ class EventToolTab(SelectionRunTab):
                 found = None
             if found is not None:
                 event = self._as_event(found)
-                self._add_found(data, event)
                 self._search_x = tool.next_search_x(data, event["x"])
+                saved = self._saved_match(data, event["x"])
+                if saved is not None:  # already in the subfolder: shown as it is there
+                    event = saved
+                else:
+                    self._add_found(data, event)
                 self._show_event(event)
                 return event
             if not (self._option("search_advance") and self._step_trace("next")):
@@ -731,8 +745,11 @@ class EventToolTab(SelectionRunTab):
             if math.isfinite(event["amp"]):
                 units = data.yscale.units or ""
                 text += f", amp {event['amp']:.4g}" + (f" {units}" if units else "")
-        if event.get("saved") and self._run_folder is not None:
-            text += f" ({self._run_folder.name})"
+        folder = self._saved_folder()
+        if event.get("saved") and folder is not None:
+            text += f", {'saved' if event['accepted'] else 'rejected'} in {folder.name}"
+        elif self.reviewed() is not None:
+            text += ", not saved"
         return text
 
     def details_text(self) -> str:
@@ -761,6 +778,7 @@ class EventToolTab(SelectionRunTab):
         for button in (self.first_button, self.previous_button, self.find_button,
                        self.next_button, self.last_button):
             button.setEnabled(has)
+        self._update_edit_buttons()
         self.ranges_changed.emit()
         self.levels_changed.emit()
         self.marks_changed.emit()
@@ -833,15 +851,17 @@ class EventToolTab(SelectionRunTab):
         marks: list[PlotMark] = []
         events = self.events(data)
         shown_x = self._shown["x"] if self._shown is not None else None
-        for saved in (True, False):
-            chosen = [e for e in events if e.get("saved") == saved and e["x"] != shown_x
+        # Saved (green), rejected (grey, #662), found and not saved (red);
+        # click one to show it
+        for key, label in (("saved", "events saved"), ("rejected", "events rejected"),
+                           ("found", "events found")):
+            chosen = [e for e in events if self._kind(e) == key and e["x"] != shown_x
                       and math.isfinite(e["y"])]
             if chosen:
                 marks.append(PlotMark(
                     "points", [e["x"] for e in chosen], [e["y"] for e in chosen],
-                    self.SAVED_COLOR if saved else self.MARK_COLOR,
-                    label="events saved" if saved else "events found", filled=saved,
-                    size=7))
+                    self._kind_color(key), label=label, filled=key != "found", size=7,
+                    key=key))
         x = self._guide_x()
         if not math.isfinite(x):
             return marks
@@ -877,7 +897,7 @@ class EventToolTab(SelectionRunTab):
                                               width=1))
             # The crossing: red (found) or green (saved); the onset and peak
             # as their limits, cyan; filled if saved
-            crossing = self.SAVED_COLOR if event.get("saved") else self.MARK_COLOR
+            crossing = self._kind_color(self._kind(event))
             for key, y_key, label, color in (
                     ("x", "y", "event crossing", crossing),
                     ("onset", "onset_y", "event onset", self.LIMIT_COLOR),
@@ -887,6 +907,534 @@ class EventToolTab(SelectionRunTab):
                                           label=label, filled=bool(event.get("saved")),
                                           size=11))
         return marks
+
+    # --- Edit an Event subfolder (#662), as Spike1's and Fit1's ------------------
+
+    def _build_edit_row(self, layout: QtWidgets.QVBoxLayout) -> None:
+        """Edit, the subfolder and its ⋯, and the subfolder's kind."""
+        row = QtWidgets.QHBoxLayout()
+        self.review_box = QtWidgets.QCheckBox("Edit", self)
+        self.review_box.setToolTip(
+            "Edit an Event subfolder: Save, Reject or Delete the event shown (Find "
+            "next, < >); click an event on the Plot to show it; right-click for more")
+        row.addWidget(self.review_box)
+        self.review_combo = QtWidgets.QComboBox(self)
+        self.review_combo.setPlaceholderText("Subfolder")  # none chosen yet
+        self.review_combo.setObjectName("eventReviewFolder")
+        self.review_combo.setToolTip(
+            "Edit an Event subfolder made by Run or ⋯ New Subfolder (empty, to "
+            "detect events by hand); its run's settings are applied above")
+        row.addWidget(self.review_combo)
+        menu = QtWidgets.QMenu("Subfolder", self)
+        menu.setToolTipsVisible(True)
+        self.new_subfolder_action = menu.addAction("New Subfolder…")
+        self.new_subfolder_action.setToolTip(
+            "A new empty Event subfolder for the selection, to detect events by hand")
+        menu.addSeparator()
+        self.rename_subfolder_action = menu.addAction("Rename…")
+        self.rename_subfolder_action.setToolTip("Rename the subfolder (its name keeps Event_)")
+        self.copy_subfolder_action = menu.addAction("Copy…")
+        self.copy_subfolder_action.setToolTip("Copy the subfolder")
+        self.notes_subfolder_action = menu.addAction("Notes…")
+        self.notes_subfolder_action.setToolTip(
+            "Show, add, edit, delete the subfolder's notes")
+        self.delete_subfolder_action = menu.addAction("Delete…")
+        self.delete_subfolder_action.setToolTip("Delete the subfolder and its data")
+        menu.addSeparator()
+        self.browse_subfolder_action = menu.addAction("Show in Browser")
+        self.browse_subfolder_action.setToolTip("Show the subfolder in the browser")
+        menu.aboutToShow.connect(self._update_subfolder_actions)
+        self.new_subfolder_action.triggered.connect(lambda: self.new_subfolder(ask=True))
+        self.rename_subfolder_action.triggered.connect(lambda: self.rename_subfolder())
+        self.copy_subfolder_action.triggered.connect(lambda: self.copy_subfolder())
+        self.notes_subfolder_action.triggered.connect(lambda: self.subfolder_notes())
+        self.delete_subfolder_action.triggered.connect(lambda: self.delete_subfolder())
+        self.browse_subfolder_action.triggered.connect(lambda: self.subfolder_in_browser())
+        self.subfolder_menu = menu
+        self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
+        row.addWidget(self.subfolder_menu_button)
+        self.subfolder_kind_label = QtWidgets.QLabel("", self)  # Run or Manual
+        self.subfolder_kind_label.setEnabled(False)  # grey: a note
+        row.addWidget(self.subfolder_kind_label)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.review_box.toggled.connect(self._on_review_toggled)
+        self.review_combo.currentIndexChanged.connect(self._on_review_folder_changed)
+
+    def _build_edit_buttons(self, layout: QtWidgets.QVBoxLayout) -> None:
+        """Save, Reject, Delete: a row of their own, shown with Edit on."""
+        self.edit_buttons_row = QtWidgets.QWidget(self)
+        row = QtWidgets.QHBoxLayout(self.edit_buttons_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.save_button = QtWidgets.QPushButton("Save", self.edit_buttons_row)
+        self.save_button.setToolTip(
+            "Save the event shown in the subfolder (green); a rejected one is moved "
+            "to the event table")
+        self.reject_button = QtWidgets.QPushButton("Reject", self.edit_buttons_row)
+        self.reject_button.setToolTip(
+            "Reject the event shown: into the subfolder's rejection table (grey); a "
+            "rejected one shown is deleted from it, as iNM")
+        self.delete_button = QtWidgets.QPushButton("Delete", self.edit_buttons_row)
+        self.delete_button.setToolTip(
+            "Delete the event shown from the subfolder (either table); or press "
+            "Delete on the Plot")
+        for button in (self.save_button, self.reject_button, self.delete_button):
+            button.setAutoDefault(False)
+            row.addWidget(button)
+        row.addStretch(1)
+        layout.addWidget(self.edit_buttons_row)
+        self.save_button.clicked.connect(lambda _checked=False: self.save_shown())
+        self.reject_button.clicked.connect(lambda _checked=False: self.reject_shown())
+        self.delete_button.clicked.connect(lambda _checked=False: self.delete_shown())
+
+    def reviewed(self):
+        """The Event subfolder edited, or None (Edit off)."""
+        if not self.review_box.isChecked():
+            return None
+        folder, name = self._folder(), self.review_combo.currentData()
+        if folder is None or name is None:
+            return None
+        return folder.toolfolders.get(name)
+
+    def _saved_folder(self):
+        """The subfolder whose events are drawn as saved: the one edited,
+        else the last run's."""
+        reviewed = self.reviewed()
+        return reviewed if reviewed is not None else self._run_folder
+
+    def _refresh_review_combo(self, select: str | None = None) -> None:
+        """List the folder's Event subfolders, keeping the one chosen (else
+        *select*, else the newest)."""
+        if not hasattr(self, "review_combo"):
+            return  # still being built
+        prefix = NMToolEvent.TOOLFOLDER_PREFIX
+        folder = self._folder()
+        names = ([n for n in folder.toolfolders.keys() if n.startswith(prefix)]
+                 if folder is not None else [])
+        previous = self.review_combo.currentData()
+        gone = False
+        if folder is not self._review_folder:
+            previous = None  # another folder's
+        elif previous is not None and previous not in names:
+            previous = next((n for n in names
+                             if folder.toolfolders.get(n) is self._edited), None)
+            gone = previous is None  # deleted
+        self._review_folder = folder
+        chosen = select if select in names else previous if previous in names else (
+            None if gone else names[-1] if names else None)
+        self.review_combo.blockSignals(True)
+        self.review_combo.clear()
+        for name in names:
+            self.review_combo.addItem(name, name)
+        fit_names_width(self.review_combo, names, prefix)
+        self.review_combo.setCurrentIndex(names.index(chosen) if chosen else -1)
+        self._edited = folder.toolfolders.get(chosen) if chosen else None
+        self.review_combo.blockSignals(False)
+        self.review_box.setEnabled(folder is not None)
+        if (folder is None or (gone and chosen is None)) and self.review_box.isChecked():
+            self.review_box.setChecked(False)
+        if chosen != previous and self.review_box.isChecked():
+            self._apply_run_settings()
+        self._enable_edit()
+        self._after_change()
+
+    def review(self, name: str) -> None:
+        """Edit Event subfolder *name* (e.g. Event2's, from step 4)."""
+        self._refresh_review_combo(select=name)
+        index = self.review_combo.findData(name)
+        if index < 0:
+            return
+        self.review_combo.setCurrentIndex(index)
+        self.review_box.setChecked(True)
+
+    def _enable_edit(self) -> None:
+        on = self.review_box.isChecked() and self.review_box.isEnabled()
+        self.review_combo.setEnabled(on)
+        self.subfolder_menu_button.setEnabled(on)
+        self.subfolder_kind_label.setText(self._subfolder_kind(self.review_combo.currentData()))
+        self.edit_buttons_row.setVisible(on)
+        self._update_edit_buttons()
+        self._lock_run()
+
+    def _subfolder_kind(self, name: str | None) -> str:
+        """"Manual" (made by New Subfolder…), "Run", or "" (none)."""
+        folder = self._folder()
+        toolfolder = folder.toolfolders.get(name) if folder is not None and name else None
+        if toolfolder is None:
+            return ""
+        try:
+            return "Manual" if self._tool.run_settings(toolfolder)["manual"] else "Run"
+        except ValueError:
+            return ""
+
+    def _on_review_toggled(self, on: bool) -> None:
+        if on:
+            self._apply_run_settings()
+        self._shown = None
+        self._enable_edit()
+        self._after_change()
+        if on and self.review_combo.count() == 0 and self._folder() is not None:
+            self._offer_new_subfolder()
+
+    def _on_review_folder_changed(self, _index: int) -> None:
+        name = self.review_combo.currentData()
+        folder = self._folder()
+        self._edited = folder.toolfolders.get(name) if folder and name else None
+        self._shown = None
+        if name is not None and not self.review_box.isChecked():
+            self.review_box.setChecked(True)  # chosen: edited
+            return
+        if self.review_box.isChecked():
+            self._apply_run_settings()
+        self._enable_edit()
+        self._after_change()
+
+    def _apply_run_settings(self) -> None:
+        """The subfolder's run settings (its note), in the tool and here (a
+        command each that changes), so Find next finds events as its run
+        did (as Spike1's Edit)."""
+        reviewed = self.reviewed()
+        if reviewed is None:
+            return
+        try:
+            settings = self._tool.run_settings(reviewed)
+        except ValueError as error:
+            self.show_warning(str(error))
+            return
+        if settings["algorithm"] not in dict(EVENT_ALGORITHMS):
+            self.show_warning(f"{reviewed.name}: its run's algorithm "
+                              f"({settings['algorithm']}) isn't one of Event1's")
+            return
+        tool, changed = self._tool, False
+        for key, value in settings.items():
+            if key == "manual" or getattr(tool, key) == value:
+                continue
+            setattr(tool, key, value)
+            changed = True
+        if changed:
+            self._found.clear()
+            self._keep_config()
+        self._load_controls()
+
+    def _offer_new_subfolder(self) -> None:
+        """Edit on, no Event subfolders yet: offer to make one (Cancel: Edit off)."""
+        if self._scope_runs() is not None:
+            self.set_status("No Event subfolders: choose one channel, Epoch Set or "
+                            "Group, then ⋯ › New Subfolder…")
+            return
+        if self.new_subfolder(ask=True) is None:
+            self.review_box.setChecked(False)
+
+    def new_subfolder(self, ask: bool = False) -> str | None:
+        """⋯ › New Subfolder…: an empty Event subfolder for the strip's
+        selection (nm.event.new_results), edited. With *ask*, what it makes
+        is shown first, to OK. Its name, or None."""
+        try:
+            if not self._save_controls():
+                raise RuntimeError(self.warnings[-1] if self.warnings else "Check the settings")
+            if self._scope_runs() is not None:
+                raise RuntimeError("New Subfolder… makes one subfolder: choose one channel, "
+                                   "Epoch Set or Group")
+            targets = self._selected_targets()
+            if not targets:
+                raise RuntimeError("Nothing selected")
+            source, args = self._run_selection_args(targets, self.selection)
+            n = len(targets)
+            if ask and not self._confirm(
+                    "New Subfolder", "Make a new empty Event subfolder to detect events "
+                    f"by hand?\n\n{getattr(source, 'name', source)} "
+                    f"({n} trace{'s' * (n != 1)})"):
+                return None
+            toolfolder = self._tool.new_results(source, **args)
+        except (RuntimeError, ValueError) as error:
+            self.show_warning(str(error))
+            return None
+        if toolfolder is None:
+            return None
+        self.results_changed.emit()
+        self._refresh_review_combo(select=toolfolder.name)
+        self.review_box.setChecked(True)
+        self._refresh_review_combo(select=toolfolder.name)
+        self.set_status(f"{toolfolder.name}: empty, to detect events by hand")
+        return toolfolder.name
+
+    def _confirm(self, title: str, text: str) -> bool:
+        """Ask first (replaced in tests); OK is the default."""
+        answer = QtWidgets.QMessageBox.question(
+            self, title, text,
+            QtWidgets.QMessageBox.StandardButton.Ok | QtWidgets.QMessageBox.StandardButton.Cancel,
+            QtWidgets.QMessageBox.StandardButton.Ok)
+        return answer == QtWidgets.QMessageBox.StandardButton.Ok
+
+    # The Subfolder ⋯ menu: the app's folder actions, for the one edited
+
+    _folder_actions = None
+
+    def set_folder_actions(self, actions) -> None:
+        self._folder_actions = actions
+
+    def bind_selection_model(self, model: Any) -> None:
+        super().bind_selection_model(model)
+        model.selection_changed.connect(lambda *_a: self._refresh_review_combo())
+        self._refresh_review_combo()
+
+    def _update_subfolder_actions(self) -> None:
+        chosen = self.reviewed() is not None
+        shared = chosen and self._folder_actions is not None
+        self.new_subfolder_action.setEnabled(True)
+        for action in (self.rename_subfolder_action, self.copy_subfolder_action,
+                       self.delete_subfolder_action, self.browse_subfolder_action):
+            action.setEnabled(shared)
+        self.notes_subfolder_action.setEnabled(chosen)
+
+    def _after_subfolder_change(self) -> None:
+        self.results_changed.emit()
+        self._refresh_review_combo()
+
+    def rename_subfolder(self) -> str | None:
+        """Rename… (the strip's prompt, on the subfolder edited); still edited."""
+        reviewed = self.reviewed()
+        if reviewed is None or self._folder_actions is None:
+            return None
+        name = self._folder_actions.rename_subfolder(reviewed)
+        self._after_subfolder_change()  # followed (_edited)
+        return name
+
+    def copy_subfolder(self) -> str | None:
+        """Copy… (the strip's prompt, on the subfolder edited); the original
+        still edited."""
+        reviewed = self.reviewed()
+        if reviewed is None or self._folder_actions is None:
+            return None
+        name = self._folder_actions.duplicate_subfolder(reviewed)
+        self._after_subfolder_change()
+        return name
+
+    def delete_subfolder(self) -> bool:
+        """Delete… (the strip's prompt, on the subfolder edited); if it's
+        deleted, Edit is turned off."""
+        reviewed, folder = self.reviewed(), self._folder()
+        if reviewed is None or self._folder_actions is None:
+            return False
+        name = reviewed.name
+        self._folder_actions.delete_subfolder(reviewed)
+        if self._run_folder is reviewed and name not in folder.toolfolders:
+            self._run_folder = None
+        self._after_subfolder_change()
+        return name not in folder.toolfolders
+
+    def subfolder_notes(self) -> None:
+        reviewed, folder = self.reviewed(), self._folder()
+        if reviewed is None or folder is None:
+            return
+        names = [n for n in folder.toolfolders.keys()
+                 if n.startswith(NMToolEvent.TOOLFOLDER_PREFIX)]
+        folders = folder.toolfolders
+        choices = NotesChoices(
+            "Folder", names, reviewed.name,
+            lambda name: (folders[name].notes, notes_owner(folders[name])))
+        self._open_notes(reviewed.notes, notes_owner(reviewed), choices)
+
+    def _open_notes(self, notes, owner: str, choices=None) -> None:
+        """The Notes window (replaced in tests)."""
+        NotesDialog(notes, owner, self, choices).exec()
+
+    def subfolder_in_browser(self) -> None:
+        reviewed = self.reviewed()
+        if reviewed is not None and self._folder_actions is not None:
+            self._folder_actions.subfolder_in_browser(reviewed)
+
+    # Save, Reject, Delete: the event shown
+
+    @staticmethod
+    def _stored(data):
+        """The data array itself, for *data* as plotted (a transformed copy,
+        with its name and folder): the commands name it."""
+        stored = getattr(getattr(data, "_parent", None), "data", {}).get(data.name)
+        return stored if stored is not None else data
+
+    def _edit_target(self):
+        """(subfolder, data, event shown), or None (with a warning) if one's missing."""
+        reviewed, data, event = self.reviewed(), self._trace, self._shown
+        if reviewed is None:
+            self.show_warning("Turn Edit on and choose a subfolder")
+            return None
+        if data is None or event is None:
+            self.show_warning("No event shown: Find next, or < >")
+            return None
+        return reviewed, self._stored(data), event
+
+    def _after_edit(self, x: float, find_next_option: str) -> None:
+        """An event saved, rejected or deleted: the Plot and the tables; then
+        Find next (as iNM, an option), else the event at *x* shown again."""
+        self.results_changed.emit()
+        if self._option(find_next_option):
+            self._shown = None
+            self.find_next()
+            return
+        match = self._saved_match(self._trace, x)
+        self._shown = match
+        self._after_change()
+
+    def _saved_match(self, data, x: float) -> dict | None:
+        """The subfolder's event at *x* (within the uniqueness window), or None."""
+        saved = self._saved_events(data)
+        index = self._tool._matching(saved, x, data) if saved else None
+        return saved[index] if index is not None else None
+
+    def save_shown(self) -> dict | None:
+        """Save: the event shown, in the subfolder (nm.event.save_event)."""
+        target = self._edit_target()
+        if target is None:
+            return None
+        reviewed, data, event = target
+        try:
+            saved = self._tool.save_event(reviewed, data, event["x"])
+        except ValueError as error:
+            self.show_warning(f"Not saved: {error}")
+            return None
+        self.set_status(f"{data.name}: event at {self._x_text(saved['x'])} saved")
+        self._after_edit(saved["x"], "find_next_after_saving")
+        return saved
+
+    def reject_shown(self) -> dict | None:
+        """Reject: the event shown, into the rejection table (a rejected one
+        shown: deleted from it), nm.event.reject_event."""
+        target = self._edit_target()
+        if target is None:
+            return None
+        reviewed, data, event = target
+        try:
+            rejected = self._tool.reject_event(reviewed, data, event["x"])
+        except ValueError as error:
+            self.show_warning(f"Not rejected: {error}")
+            return None
+        what = "rejected" if rejected is not None else "deleted (it was rejected)"
+        self.set_status(f"{data.name}: event at {self._x_text(event['x'])} {what}")
+        self._after_edit(event["x"], "find_next_after_deleting")
+        return rejected
+
+    def delete_shown(self) -> bool:
+        """Delete: the event shown, from the subfolder (nm.event.delete_event)."""
+        target = self._edit_target()
+        if target is None:
+            return False
+        reviewed, data, event = target
+        if not event.get("saved"):
+            self.show_warning("The event shown isn't saved: nothing to delete")
+            return False
+        try:
+            deleted = self._tool.delete_event(reviewed, data, event["x"])
+        except ValueError as error:
+            self.show_warning(str(error))
+            return False
+        if deleted:
+            self.set_status(f"{data.name}: event at {self._x_text(event['x'])} deleted")
+            self._after_edit(event["x"], "find_next_after_deleting")
+        return deleted
+
+    def _update_edit_buttons(self) -> None:
+        if not hasattr(self, "save_button"):
+            return
+        ready = self.reviewed() is not None and self._shown is not None
+        saved = ready and bool(self._shown.get("saved"))
+        self.save_button.setEnabled(ready and not (saved and self._shown["accepted"]))
+        self.reject_button.setEnabled(ready)
+        self.delete_button.setEnabled(saved)
+
+    # On the Plot: click an event to show it; right-click; Delete
+
+    def mark_clicked(self, key: str, xs: list[float], add: bool) -> None:
+        """An event clicked (saved, rejected or found): shown."""
+        if key not in ("saved", "rejected", "found") or not xs or self._trace is None:
+            return
+        events = self.events()
+        near = [e for e in events if abs(e["x"] - xs[0]) <= 1e-9 * max(1.0, abs(xs[0]))]
+        if near:
+            self._search_x = self._tool.next_search_x(self._trace, near[0]["x"])
+            self._show_event(near[0])
+
+    def box_select_enabled(self) -> bool:
+        return False  # a drag pans the Plot, as usual
+
+    def delete_selected(self) -> bool:
+        """The Delete key on the Plot: the event shown, deleted (Edit on)."""
+        if self.reviewed() is None or self._shown is None or not self._shown.get("saved"):
+            return False
+        return self.delete_shown()
+
+    def plot_menu_actions(self, x: float, y: float, px: float, py: float) -> list:
+        """Right-click on the Plot, with Edit on: the event under the mouse,
+        shown, saved, rejected or deleted; or Save Event Here (the event at
+        or after the click)."""
+        reviewed, data = self.reviewed(), self._trace
+        if reviewed is None or data is None:
+            return []
+        near = None
+        events = [e for e in self.events() if math.isfinite(e["y"])]
+        if events and px and py:
+            distance = [math.hypot((e["x"] - x) / px, (e["y"] - y) / py) for e in events]
+            index = int(np.argmin(distance))
+            if distance[index] <= 8:  # pixels: on its mark
+                near = events[index]
+        actions = []
+
+        def action(text: str, tip: str, slot) -> None:
+            item = QtGui.QAction(text, self)
+            item.setToolTip(tip)
+            item.triggered.connect(lambda _checked=False: slot())
+            actions.append(item)
+
+        if near is not None:
+            at = self._x_text(near["x"])
+
+            def show_then(method):
+                def slot():
+                    self._show_event(near)
+                    if method is not None:
+                        method()
+                return slot
+
+            if not (near.get("saved") and near["accepted"]):
+                action(f"Save Event at {at}", "Save it in the subfolder",
+                       show_then(self.save_shown))
+            action(f"Reject Event at {at}", "Into the subfolder's rejection table (a "
+                   "rejected one: deleted from it)", show_then(self.reject_shown))
+            if near.get("saved"):
+                action(f"Delete Event at {at}", "Delete it from the subfolder",
+                       show_then(self.delete_shown))
+        else:
+            action("Save Event Here", "Save the event at or after here in the subfolder",
+                   lambda at=x: self.save_event_at(at))
+        self._menu_actions = actions  # kept while the menu shows
+        return actions
+
+    def save_event_at(self, x: float) -> dict | None:
+        """Save Event Here: the event at or after *x*, saved (Edit on)."""
+        reviewed, data = self.reviewed(), self._trace
+        if reviewed is None or data is None:
+            return None
+        try:
+            saved = self._tool.save_event(reviewed, self._stored(data), x)
+        except ValueError as error:
+            self.show_warning(f"Not saved: {error}")
+            return None
+        self._search_x = self._tool.next_search_x(data, saved["x"])
+        self.results_changed.emit()
+        self._shown = self._saved_match(data, saved["x"])
+        self._after_change()
+        return saved
+
+    @staticmethod
+    def _kind(event: dict) -> str:
+        """"saved", "rejected" (both in the subfolder) or "found" (not saved)."""
+        if not event.get("saved"):
+            return "found"
+        return "saved" if event["accepted"] else "rejected"
+
+    def _kind_color(self, kind: str) -> str:
+        return {"saved": self.SAVED_COLOR, "rejected": self.REJECTED_COLOR}.get(
+            kind, self.MARK_COLOR)
 
     # --- Run -------------------------------------------------------------------
 
@@ -903,6 +1451,8 @@ class EventToolTab(SelectionRunTab):
         self._run_folder = self._tool.toolfolder
         self._shown = None
         self.results_changed.emit()
+        if self._run_folder is not None:  # the newest, to edit
+            self._refresh_review_combo(select=self._run_folder.name)
         self._after_change()
 
     def run_folder(self):
@@ -927,6 +1477,12 @@ class EventToolTab(SelectionRunTab):
         "search_advance": ("Find next: advance to the next epoch",
                            "At the end of a trace, Find next goes on to the next one "
                            "and searches from its X begin"),
+        "find_next_after_saving": ("Edit: Find next after Save",
+                                   "With Edit on: after Save, find the next event (as "
+                                   "iNM)"),
+        "find_next_after_deleting": ("Edit: Find next after Reject or Delete",
+                                     "With Edit on: after Reject or Delete, find the "
+                                     "next event (as iNM)"),
         "review_advance": ("< >: advance to the next epoch",
                            "Past a trace's first or last event, < > go on to the "
                            "previous or next trace's"),
@@ -952,7 +1508,8 @@ class EventToolTab(SelectionRunTab):
     }
     _CHOICE_OPTIONS: dict = {}  # (key: (label, tip, {value: shown}))
     # Kept in the tool's config only (the tool has no property)
-    _VIEW_OPTIONS = ("search_advance", "review_advance", "view_width", "view_fraction")
+    _VIEW_OPTIONS = ("search_advance", "review_advance", "view_width", "view_fraction",
+                     "find_next_after_saving", "find_next_after_deleting")
 
     def _option_value(self, key: str):
         if key in self._VIEW_OPTIONS:

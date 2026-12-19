@@ -210,7 +210,10 @@ def test_reject_then_save_and_delete(run):
                            "['Event_Record_A_All_0'], nm.folders['Demo'].data['RecordA1'], "
                            "%s)" % ("%.12g" % x0[4]))
     notes = [str(n["note"]) for n in tf.notes]
-    assert "RecordA1 rejected event at %g" % x0[4] in notes
+    # One note per trace edited, kept up to date (#662): A1's event
+    # rejected then saved back; A0's deleted
+    assert notes[1:] == ["RecordA1 edited: 2 saved, 0 rejected (1 save, 1 rejection)",
+                         "RecordA0 edited: 2 saved, 0 rejected (1 delete)"]
 
 
 def test_rejecting_a_rejection_deletes_it(run):
@@ -491,3 +494,56 @@ def test_suggest_level():
     assert tool.suggest_level(flat) is None
     tool.level = level
     assert tool.level_given
+
+
+def test_run_settings_from_the_note():
+    """#662: a subfolder's run settings, from its note (Event1's Edit applies them)."""
+    import numpy as np
+    from pyneuromatic.core.nm_manager import NMManager
+    nm = NMManager(quiet=True)
+    folder = nm.folders.new("Demo")
+    folder.data.new("D0", nparray=np.zeros(100), xscale={"delta": 0.1})
+    ev = nm.event
+    ev.polarity, ev.threshold, ev.baseline_avg = "negative", 7.5, 3.0
+    ev.peak_search = False
+    ev.xbgn, ev.xend, ev.refractory = 1.0, 9.0, 0.5
+    ev.run_selection(folder, data="D0")
+    settings = ev.run_settings(ev.toolfolder)
+    assert settings == {
+        "algorithm": "threshold", "polarity": "negative", "threshold": 7.5,
+        "manual": False, "baseline_avg": 3.0, "baseline_dt": 2.0,
+        "onset_search": True, "onset_avg": 0.5, "onset_nstdv": 1.0, "onset_limit": 2.0,
+        "peak_search": False, "xbgn": 1.0, "xend": 9.0, "refractory": 0.5}
+    ev.algorithm, ev.level = "level", -3.0
+    ev.xbgn = -np.inf
+    manual = ev.new_results(folder, data="D0")
+    settings = ev.run_settings(manual)
+    assert (settings["algorithm"], settings["level"], settings["manual"],
+            settings["xbgn"]) == ("level", -3.0, True, -np.inf)
+    folder.toolfolders.new("Empty")
+    with pytest.raises(ValueError):
+        ev.run_settings(folder.toolfolders["Empty"])
+
+
+def test_save_and_reject_the_event_at_x():
+    """#662: save_event / reject_event at an event's own crossing act on it,
+    not the next (a Threshold search starts baseline_dt before x)."""
+    import numpy as np
+    from pyneuromatic.core.nm_manager import NMManager
+    nm = NMManager(quiet=True)
+    folder = nm.folders.new("Demo")
+    x = np.arange(2000) * 0.1
+    y = np.random.default_rng(0).normal(0, 0.2, x.size)
+    for t0 in (30, 90):
+        t = x - t0
+        y += np.where(t > 0, -20 * (np.exp(-t / 5) - np.exp(-t / 0.5)), 0)
+    data = folder.data.new("D0", nparray=y, xscale={"delta": 0.1})
+    ev = nm.event
+    ev.polarity, ev.threshold = "negative", 5.0
+    tf = ev.new_results(folder, data="D0")
+    first = ev.find_next_event(data, 0.0)["t_event"]
+    assert ev.save_event(tf, data, first)["x"] == pytest.approx(first)
+    second = ev.find_next_event(data, first + 1)["t_event"]
+    assert ev.reject_event(tf, data, second)["x"] == pytest.approx(second)
+    assert [round(e["x"]) for e in ev.table(tf)] == [30]
+    assert [round(e["x"]) for e in ev.table(tf, rejected=True)] == [90]

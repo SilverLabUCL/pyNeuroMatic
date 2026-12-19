@@ -287,7 +287,7 @@ def test_run_then_step_through_its_events(app):
     assert peak.color == EventToolTab.LIMIT_COLOR and peak.filled
     saved, = _marks(app, "events saved")
     assert len(saved.x) == 2
-    assert tab.info_label.text().endswith(f"({folder.name})")
+    assert tab.info_label.text().endswith(f", saved in {folder.name}")  # #662
     for _ in range(3):
         event = tab.step_event("next")
     assert _epoch(app) == "RecordA1" and round(event["x"], 1) == 60.2
@@ -296,7 +296,8 @@ def test_run_then_step_through_its_events(app):
 def test_settings_event_page(app):
     tab = app.event
     options = {o[0]: o for o in tab.config_options()}
-    assert set(options) == {"refractory", "overwrite", "results_all_epochs", "save_rejected",
+    assert set(options) == {"refractory", "find_next_after_saving",
+                            "find_next_after_deleting", "overwrite", "results_all_epochs", "save_rejected",
                             "search_slope", "search_advance", "review_advance",
                             "search_skip", "uniqueness_window", "view_width",
                             "view_fraction"}
