@@ -75,7 +75,7 @@ def test_after_a_run_event2_and_its_raster(app):
     assert tab.mode_tabs.currentWidget() is tab.event2  # the decision in #666
     panel = tab.event2
     assert panel.toolfolder() is tf
-    assert panel.selected_array() == "EV_amp"
+    assert panel.selected_array() == "EV_x"
     assert app.plot_widget.tool_page("Event") is tab.plot_view
     title = tab.plot_view.plot_widget.getPlotItem().titleLabel.text
     assert title == f"{tf.name}: raster"
@@ -88,14 +88,14 @@ def test_after_a_run_event2_and_its_raster(app):
 def test_the_array_list_by_table(app):
     tf = _run(app)
     panel = app.event.event2
-    events = ["EV_x", "EV_onset", "EV_peak", "EV_amp", "EV_epoch"]
+    events = ["EV_x", "EV_onset", "EV_peak", "EV_epoch"]  # no amplitude (#668)
     rejected = ["EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch"]
     rows = ["EV_count", "EV_reject_count", "EV_rate"]
     assert _arrays(panel) == events + rejected + rows  # the shorter set
     # Settings › Event: every column
     app.event.set_config_option("table_all_columns", True)
-    assert _arrays(panel)[:9] == ["EV_" + c for c in (
-        "x", "y", "onset", "onset_y", "peak", "peak_y", "base", "amp", "epoch")]
+    assert _arrays(panel)[:8] == ["EV_" + c for c in (
+        "x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch")]
     assert app.manager.event.config.table_all_columns
     assert tf.name == panel.toolfolder().name
 
@@ -103,10 +103,10 @@ def test_the_array_list_by_table(app):
 def test_plot_an_event_column_against_the_event_number(app):
     tf = _run(app)
     panel = app.event.event2
-    panel.select_array("EV_amp")
+    panel.select_array("EV_peak")
     title, y, x, xlabel, ylabel, style = panel.selected_plot()
     assert x is None and xlabel == "event"  # the event number (#666)
-    assert len(y) == 6 and ylabel == "EV_amp (pA)"
+    assert len(y) == 6 and ylabel == "EV_peak (ms)"
     assert not panel.plot_x_menu.menuAction().isEnabled()
     # A row array: against its epochs (Plot x: epoch), or the row index
     panel.select_array("EV_count")
@@ -122,13 +122,13 @@ def test_the_tables(app):
     panel = app.event.event2
     tables = panel.tables
     assert app.table_panel.tool_page("Event") is tables
-    panel.select_array("EV_amp")  # Events: a row per event
-    assert tables.columns == ["EV_x", "EV_onset", "EV_peak", "EV_amp", "EV_epoch"]
-    headers = [tables.arrays_table.horizontalHeaderItem(c).text() for c in range(5)]
-    assert headers == ["time", "onset", "peak", "amp", "epoch"]
+    panel.select_array("EV_peak")  # Events: a row per event
+    assert tables.columns == ["EV_x", "EV_onset", "EV_peak", "EV_epoch"]
+    headers = [tables.arrays_table.horizontalHeaderItem(c).text() for c in range(4)]
+    assert headers == ["time", "onset", "peak", "epoch"]
     assert tables.arrays_table.rowCount() == 6
-    assert tables.arrays_table.item(3, 4).text() == "1"  # an epoch: whole
-    assert tables.selected_array() == "EV_amp"
+    assert tables.arrays_table.item(3, 3).text() == "1"  # an epoch: whole
+    assert tables.selected_array() == "EV_peak"
     panel.select_array("EV_rate")  # Epochs: a row per epoch, by data name
     assert tables.columns == ["EV_count", "EV_reject_count", "EV_rate"]
     rows = [tables.arrays_table.verticalHeaderItem(r).text() for r in range(3)]
@@ -137,20 +137,21 @@ def test_the_tables(app):
     panel.select_array("EVR_x")  # Rejected: none
     assert tables.columns[0] == "EVR_x" and tables.arrays_table.rowCount() == 0
     # The decimals: Settings › Event
-    panel.select_array("EV_amp")
+    panel.select_array("EV_peak")
     app.event.set_config_option("decimals", 1)
     assert app.manager.settings.event_decimals == 1
-    text = tables.arrays_table.item(0, 3).text()
-    assert text.startswith("-1") and len(text.split(".")[1]) == 1
+    text = tables.arrays_table.item(0, 2).text()  # a peak's time, e.g. 31.3
+    assert len(text.split(".")[1]) == 1
 
 
 def test_the_results_box(app):
     tf = _run(app)
     panel = app.event.event2
-    panel.select_array("EV_amp")
+    panel.select_array("EV_peak")
     first = panel.details.toPlainText().splitlines()[0]
-    assert first.startswith("3 epochs, 6 events (0 rejected), mean amp -1")
-    assert " pA, mean rate " in first and first.endswith(" Hz")
+    # No amplitude (#668); the epochs with events instead
+    assert first.startswith("3 epochs (3 with events), 6 events (0 rejected), mean rate ")
+    assert first.endswith(" Hz") and "amp" not in first
     assert any(line.startswith("NMEvent:") for line in panel.details.toPlainText().splitlines())
 
 

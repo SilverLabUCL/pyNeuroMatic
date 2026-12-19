@@ -74,7 +74,7 @@ class EventToolTab(SelectionRunTab):
     """Event1: set up event detection, step through the events, and run it."""
 
     RUN_TIP = ("Find the events of each selected trace and save them in an "
-               "Event subfolder: an event table (EV_x, EV_amp...) and a "
+               "Event subfolder: an event table (EV_x, EV_peak...) and a "
                "rejection table (EVR_). Esc or Progress Cancel stops the run")
 
     # The baseline orange (and Threshold's dashed step from it), deeper than
@@ -635,7 +635,7 @@ class EventToolTab(SelectionRunTab):
             if tool.row_of(folder, data) is None:
                 return []
             accepted = [dict(e, accepted=True, saved=True) for e in tool.events_of(folder, data)]
-            rejected = [dict(e, accepted=False, saved=True, base=math.nan, amp=math.nan)
+            rejected = [dict(e, accepted=False, saved=True, base=math.nan)
                         for e in tool.events_of(folder, data, rejected=True)]
         except (KeyError, ValueError):
             return []
@@ -660,7 +660,7 @@ class EventToolTab(SelectionRunTab):
         return {"x": float(found["t_event"]), "y": value(found["y"]),
                 "onset": value(found["t_onset"]), "onset_y": value(found["onset_y"]),
                 "peak": value(found["t_peak"]), "peak_y": value(found["peak_y"]),
-                "base": value(found["base"]), "amp": value(found["amp"]),
+                "base": value(found["base"]),
                 "accepted": bool(found["accepted"]), "saved": False}
 
     def _add_found(self, data, event: dict) -> None:
@@ -777,7 +777,8 @@ class EventToolTab(SelectionRunTab):
         return f"{x:g}" + (f" {units}" if units else "")
 
     def info_text(self) -> str:
-        """What's shown, e.g. "RecordA3: event 4 at 152.3 ms, amp -11.6 pA"."""
+        """What's shown, e.g. "RecordA3: event 4 at 152.3 ms, peak -12.1 pA"
+        (its peak's y; no amplitude, #668)."""
         data, event = self._trace, self._shown
         if data is None:
             return ""
@@ -792,9 +793,9 @@ class EventToolTab(SelectionRunTab):
             accepted = [e["x"] for e in self.events() if e["accepted"]]
             number = accepted.index(event["x"]) + 1 if event["x"] in accepted else 1
             text = f"{data.name}: event {number} at {x}"
-            if math.isfinite(event["amp"]):
+            if math.isfinite(event["peak_y"]):
                 units = data.yscale.units or ""
-                text += f", amp {event['amp']:.4g}" + (f" {units}" if units else "")
+                text += f", peak {event['peak_y']:.4g}" + (f" {units}" if units else "")
         folder = self._saved_folder()
         if event.get("saved") and folder is not None:
             text += f", {'saved' if event['accepted'] else 'rejected'} in {folder.name}"
@@ -814,7 +815,6 @@ class EventToolTab(SelectionRunTab):
             else:
                 lines.append(f"{label:<9} not found")
         lines.append(f"{'baseline':<9} {event['base']:.6g}")
-        lines.append(f"{'amp':<9} {event['amp']:.6g}")
         return "\n".join(lines)
 
     def _after_change(self, info: str | None = None) -> None:
@@ -1614,7 +1614,7 @@ class EventToolTab(SelectionRunTab):
         "table_all_columns": ("Event2: all event table columns",
                               "Event2's Events and Rejected tables: every column "
                               "(each time's y, the baseline), else time, onset, "
-                              "peak, amplitude and epoch"),
+                              "peak and epoch"),
         "review_advance": ("< >: advance to the next epoch",
                            "Past a trace's first or last event, < > go on to the "
                            "previous or next trace's"),

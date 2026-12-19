@@ -126,7 +126,9 @@ def test_find_next_in_order_and_the_search_time(app):
         seen.append(round(event["x"], 1))
         assert tab.search_start() == pytest.approx(event["x"] + 5 * 0.1)  # the skip
     assert seen == [30.2, 90.2, 150.2]
-    assert tab.info_label.text().startswith("RecordA0: event 3 at 150.2 ms, amp -13.")
+    # The peak's y (no amplitude, #668)
+    assert tab.info_label.text().startswith("RecordA0: event 3 at 150.2 ms, peak -1")
+    assert "amp" not in tab.info_label.text() and "amp" not in tab.details.toPlainText()
     assert tab.info_label.text().endswith(" pA")
     assert _epoch(app) == "RecordA0"
 

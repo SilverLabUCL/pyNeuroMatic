@@ -693,7 +693,7 @@ class TestNMToolEventOutputArrays(unittest.TestCase):
 
     def test_the_tables_and_rows(self):
         tf = self._subfolder(_make_epsc_data(event_times_ms=[30.0], amplitude=-100.0))
-        for name in ("EV_x", "EV_onset", "EV_peak", "EV_base", "EV_amp", "EV_epoch",
+        for name in ("EV_x", "EV_onset", "EV_peak", "EV_base", "EV_epoch",
                      "EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch",
                      "EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
                      "EV_data_names"):
