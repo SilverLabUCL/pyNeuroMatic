@@ -309,3 +309,147 @@ def test_event_baseline():
     assert event_baseline(data, 30.0, 1.0, 2.0) == pytest.approx(0.0, abs=0.2)
     assert event_baseline(data, 30.0, 0.0, 2.0) == pytest.approx(0.0, abs=0.5)
     assert math.isnan(event_baseline(data, -100.0, 1.0, 2.0))
+
+
+# --- As Igor's Event tab (#658) -------------------------------------------------
+
+def test_igors_defaults_and_settings():
+    config = NMToolEventConfig()
+    assert (config.onset_avg, config.peak_avg, config.peak_limit) == (0.5, 0.5, 3.0)
+    assert (config.search_slope, config.uniqueness_window, config.search_skip,
+            config.save_rejected) == (True, 0.02, 5, True)
+    nm = NMManager(quiet=True, command_history=True)
+    nm.tool_add("event")
+    ev = nm.event
+    assert (ev.onset_avg, ev.peak_avg, ev.peak_limit) == (0.5, 0.5, 3.0)
+    assert ev.search_slope and ev.uniqueness_window == 0.02 and ev.search_skip == 5
+    nm.command_history.clear()
+    ev.search_slope = False
+    ev.uniqueness_window = 0.5
+    ev.search_skip = 10
+    ev.save_rejected = False
+    assert [e["command"] for e in nm.command_history.buffer] == [
+        "nm.event.search_slope = False", "nm.event.uniqueness_window = 0.5",
+        "nm.event.search_skip = 10", "nm.event.save_rejected = False"]
+    for name, bad, error in (("search_slope", 1, TypeError),
+                             ("uniqueness_window", -1.0, ValueError),
+                             ("search_skip", 1.5, TypeError),
+                             ("search_skip", -1, ValueError)):
+        with pytest.raises(error):
+            setattr(ev, name, bad)
+    config.algorithm = "level"  # in the config's choices too
+
+
+def test_y_values():
+    nm, folder, series = _demo()
+    ev = nm.event
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    data = series.channels["A"].data[0]
+    x = np.arange(N) * DT
+    for row in range(3):
+        for t, y in (("EV_x", "EV_y"), ("EV_onset", "EV_onset_y"), ("EV_peak", "EV_peak_y")):
+            expected = np.interp(_col(tf, t)[row], x, data.nparray)
+            assert _col(tf, y)[row] == pytest.approx(expected)
+    assert _col(tf, "EV_y")[0] < -5.0 + 0.3  # past the 5 pA threshold, below baseline
+    np.testing.assert_allclose(_col(tf, "EV_peak_y") - _col(tf, "EV_base"), _col(tf, "EV_amp"))
+    assert tf.data["EV_y"].yscale.units == "pA"
+    # Not searched: NaN
+    ev.peak_search = False
+    ev.run_selection(series, channel="A", epochs="all")
+    assert np.isnan(_col(ev.toolfolder, "EV_peak_y")).all()
+    assert np.isfinite(_col(ev.toolfolder, "EV_y")).all()
+
+
+def test_y_values_in_the_rejections_and_kept_in_step():
+    nm, folder, series = _demo()
+    ev = nm.event
+    ev.peak_limit = 0.05  # every event rejected: no peak
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    assert np.isfinite(_col(tf, "EVR_y")).all() and np.isfinite(_col(tf, "EVR_onset_y")).all()
+    assert np.isnan(_col(tf, "EVR_peak_y")).all()
+    data = series.channels["A"].data[0]
+    x0 = float(_col(tf, "EVR_x")[0])
+    onset_y = float(_col(tf, "EVR_onset_y")[0])
+    ev.save_event(tf, data, x0)  # moved to the events as it was (no peak)
+    assert _col(tf, "EV_x")[0] == pytest.approx(x0)
+    assert _col(tf, "EV_onset_y")[0] == pytest.approx(onset_y)
+    assert np.isnan(_col(tf, "EV_peak_y")[0])
+    ev.reject_event(tf, data, x0)  # back: its y values with it
+    assert _col(tf, "EVR_x")[0] == pytest.approx(x0)
+    assert _col(tf, "EVR_onset_y")[0] == pytest.approx(onset_y)
+    assert len(_col(tf, "EV_y")) == 0
+
+
+def test_search_slope():
+    """An event with no rise (a step down, then decaying back) crosses the
+    threshold off the event's slope: not detected with search_slope on."""
+    nm, folder, series = _demo()
+    data = series.channels["A"].data[0]
+    y = np.random.default_rng(1).normal(0, 0.05, N)
+    y[1000:] += -20.0 * np.exp(-np.arange(N - 1000) * DT / 3.0)
+    data.nparray = y
+    ev = nm.event
+    ev.onset_search = ev.peak_search = False
+    ev.run_selection(series, channel="A", epochs="E0")
+    assert len(_col(ev.toolfolder, "EV_x")) == 0
+    ev.search_slope = False
+    ev.run_selection(series, channel="A", epochs="E0")
+    assert len(_col(ev.toolfolder, "EV_x")) == 1
+    # Events with a rise: found either way
+    ev.search_slope = True
+    ev.run_selection(series, channel="A", epochs="E1")
+    assert len(_col(ev.toolfolder, "EV_x")) == 2
+
+
+def test_uniqueness_window():
+    nm, folder, series = _demo()
+    ev = nm.event
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    data = series.channels["A"].data[0]
+    x = float(_col(tf, "EV_x")[1])
+    # Saving it again (found from just before): the same event, replaced
+    ev.save_event(tf, data, x - 0.5)
+    assert list(_col(tf, "EV_count")) == [3, 2]
+    # Reject and delete find an event within the window
+    ev.uniqueness_window = 0.3
+    ev.reject_event(tf, data, x + 0.25)
+    assert list(_col(tf, "EV_count")) == [2, 2]
+    assert ev.delete_event(tf, data, x - 0.25)
+    assert list(_col(tf, "EV_reject_count")) == [0, 0]
+    # Outside it: nothing found
+    assert not ev.delete_event(tf, data, float(_col(tf, "EV_x")[0]) + 0.5)
+    # A window of 0: half a sample interval
+    ev.uniqueness_window = 0.0
+    assert not ev.delete_event(tf, data, float(_col(tf, "EV_x")[0]) + DT)
+    assert ev.delete_event(tf, data, float(_col(tf, "EV_x")[0]) + DT / 4)
+
+
+def test_search_skip_and_find_next():
+    """next_search_x: past the event by the skip; Find next from there finds
+    the following event, not the same one."""
+    nm, folder, series = _demo()
+    ev = nm.event
+    data = series.channels["A"].data[0]
+    first = ev.find_next_event(data, 0.0)
+    after = ev.next_search_x(data, first["t_event"])
+    assert after == pytest.approx(first["t_event"] + 5 * DT)
+    second = ev.find_next_event(data, after)
+    assert second["t_event"] == pytest.approx(90.0, abs=1.0)
+    assert {"y", "onset_y", "peak_y"} <= set(first)
+    assert first["peak_y"] == pytest.approx(first["base"] + first["amp"])
+    ev.search_skip = 0  # at least a point
+    assert ev.next_search_x(data, 30.0) == pytest.approx(30.0 + DT)
+
+
+def test_save_rejected_off():
+    nm, folder, series = _demo()
+    ev = nm.event
+    ev.peak_limit = 0.05  # every event rejected
+    ev.save_rejected = False
+    ev.run_selection(series, channel="A", epochs="all")
+    tf = ev.toolfolder
+    assert len(_col(tf, "EVR_x")) == 0 and len(_col(tf, "EV_x")) == 0
+    assert list(_col(tf, "EV_reject_count")) == [0, 0]

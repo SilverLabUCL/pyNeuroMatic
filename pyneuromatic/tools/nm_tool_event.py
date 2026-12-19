@@ -54,15 +54,33 @@ def _none(value):
 
 
 def _y_at(data: NMData, x: float) -> float:
-    """*data*'s value at *x* (its nearest point); NaN outside it."""
-    index = data.get_xindex(x) if hasattr(data, "get_xindex") else None
-    if index is None:
-        delta = data.xscale.delta or 1.0
-        index = int(round((x - (data.xscale.start or 0.0)) / delta))
+    """*data*'s value at *x*, between its points interpolated (#658: a
+    threshold crossing falls between samples); NaN outside it."""
     array = data.nparray
-    if array is None or index is None or not 0 <= index < len(array):
+    if array is None or array.size == 0 or x is None or not math.isfinite(x):
         return math.nan
-    return float(array[index])
+    y = np.asarray(array, dtype=float)
+    if data.xarray is not None:
+        xs = np.asarray(data.xarray, dtype=float)
+        if xs.size != y.size or not xs[0] <= x <= xs[-1]:
+            return math.nan
+        return float(np.interp(x, xs, y))
+    start = float(data.xscale.start or 0.0)
+    delta = float(data.xscale.delta or 1.0)
+    position = (x - start) / delta
+    if not -1e-9 <= position <= y.size - 1 + 1e-9:
+        return math.nan
+    i = min(max(int(math.floor(position)), 0), y.size - 1)
+    j = min(i + 1, y.size - 1)
+    fraction = position - i
+    return float(y[i] + (y[j] - y[i]) * fraction)
+
+
+def _with_y(data: NMData, event: dict) -> dict:
+    """*event* with the data's values at its crossing, onset and peak (#658),
+    NaN where a time isn't known."""
+    return dict(event, y=_y_at(data, event["x"]),
+                onset_y=_y_at(data, event["onset"]), peak_y=_y_at(data, event["peak"]))
 
 
 def event_baseline(data: NMData, x: float, avg: float, dt: float) -> float:
@@ -95,7 +113,8 @@ def _rate_units(xunits: str | None) -> tuple[float, str | None]:
     return 1.0, ("1/%s" % xunits if xunits else None)
 
 
-_COLUMN_LABELS = {"x": "Time", "onset": "Onset", "peak": "Peak", "base": "Baseline",
+_COLUMN_LABELS = {"x": "Time", "y": "Crossing", "onset": "Onset", "onset_y": "Onset",
+                  "peak": "Peak", "peak_y": "Peak", "base": "Baseline",
                   "amp": "Amplitude", "epoch": "Epoch"}
 
 
@@ -105,7 +124,7 @@ def _write_table(folder, prefix: str, columns, rows: list[dict], xunits: str,
     a row each; times in *xunits*, the baseline and amplitude in *yunits*."""
     for column in columns:
         units = (xunits if column in ("x", "onset", "peak") else
-                 yunits if column in ("base", "amp") else None)
+                 yunits if column in ("y", "onset_y", "peak_y", "base", "amp") else None)
         values = np.array([row[column] for row in rows], dtype=float)
         array = folder.data.get(prefix + column)
         if array is None:
@@ -137,18 +156,27 @@ class NMToolEventConfig(NMToolConfig):
             zeros before matching. Detected times are shifted forward by this
             amount to recover the true event onset. Default 0.0.
         onset_search: If True, search backward for event onset. Default True.
-        onset_avg: Onset window size (x-units). Default 1.0.
+        onset_avg: Onset window size (x-units). Default 0.5 (Igor's, #658).
         onset_nstdv: Onset N×stdv. Default 1.0.
         onset_limit: Max backward onset search (x-units). Default 2.0.
         peak_search: If True, search forward for event peak. Default True.
-        peak_avg: Peak window size (x-units). Default 1.0.
+        peak_avg: Peak window size (x-units). Default 0.5 (Igor's, #658).
         peak_nstdv: Peak N×stdv. Default 1.0.
-        peak_limit: Max forward peak search (x-units). Default 4.0.
+        peak_limit: Max forward peak search (x-units). Default 3.0 (Igor's, #658).
         refractory: Minimum inter-event interval (x-units). Default 0.0.
         xbgn: Search start (x-units). Default ``-inf``.
         xend: Search end (x-units). Default ``+inf``.
         max_events: Stop after this many accepted events per epoch. 0 means
             no limit (default). Useful for debugging and GUI use.
+        search_slope: Threshold and Nstdv: a crossing counts only on the
+            event's slope (Igor's SearchSlope, #658). Default True.
+        uniqueness_window: An event within this (x units) of one already
+            saved is the same event (Igor's UniquenessWindow, #658): saving
+            replaces it; reject and delete find it. Default 0.02.
+        search_skip: After an event, the next search starts this many
+            points past its crossing (Igor's SearchSkip, #658). Default 5.
+        save_rejected: A run keeps the rejection table (Igor's SaveRejected,
+            #658). Default True.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -162,7 +190,7 @@ class NMToolEventConfig(NMToolConfig):
     _TOML_TYPE = "event_config"
     _schema = {
         "algorithm":          {"type": str,   "default": "threshold",
-                               "choices": ["threshold", "nstdv", "template"]},
+                               "choices": ["threshold", "nstdv", "level", "template"]},
         "polarity":           {"type": str,   "default": "positive",
                                "choices": ["negative", "positive"]},
         "threshold":          {"type": float, "default": 10.0,  "min": 0.0},
@@ -172,13 +200,13 @@ class NMToolEventConfig(NMToolConfig):
         "criterion_threshold": {"type": float, "default": 4.0,   "min": 0.0},
         "template_baseline":  {"type": float, "default": 0.0,   "min": 0.0},
         "onset_search":       {"type": bool,  "default": True},
-        "onset_avg":          {"type": float, "default": 1.0,   "min": 0.0},
+        "onset_avg":          {"type": float, "default": 0.5,   "min": 0.0},  # #658
         "onset_nstdv":        {"type": float, "default": 1.0,   "min": 0.0},
         "onset_limit":        {"type": float, "default": 2.0,   "min": 0.0},
         "peak_search":        {"type": bool,  "default": True},
-        "peak_avg":           {"type": float, "default": 1.0,   "min": 0.0},
+        "peak_avg":           {"type": float, "default": 0.5,   "min": 0.0},  # #658
         "peak_nstdv":         {"type": float, "default": 1.0,   "min": 0.0},
-        "peak_limit":         {"type": float, "default": 4.0,   "min": 0.0},
+        "peak_limit":         {"type": float, "default": 3.0,   "min": 0.0},  # #658
         "refractory":         {"type": float, "default": 0.0,   "min": 0.0},
         "xbgn":                 {"type": float, "default": -math.inf},
         "xend":                 {"type": float, "default":  math.inf},
@@ -186,6 +214,11 @@ class NMToolEventConfig(NMToolConfig):
         "level":              {"type": float, "default": 0.0},  # #656
         "overwrite":          {"type": bool,  "default": False},  # #656 (was True)
         "results_all_epochs": {"type": bool,  "default": False},
+        # As Igor's Event tab (#658)
+        "search_slope":       {"type": bool,  "default": True},
+        "uniqueness_window":  {"type": float, "default": 0.02,  "min": 0.0},
+        "search_skip":        {"type": int,   "default": 5,     "min": 0},
+        "save_rejected":      {"type": bool,  "default": True},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -232,13 +265,15 @@ class NMToolEvent(NMTool):
             zeros before matching. Detected times are shifted forward by this
             amount to recover the true event onset. Default 0.0.
         onset_search: Enable onset refinement. Default True.
-        onset_avg: Onset window (x-units). Default 1.0.
+        onset_avg: Onset window (x-units). Default 0.5.
         onset_nstdv: Onset N×stdv. Default 1.0.
         onset_limit: Max backward onset search (x-units). Default 2.0.
         peak_search: Enable peak refinement. Default True.
-        peak_avg: Peak window (x-units). Default 1.0.
+        peak_avg: Peak window (x-units). Default 0.5.
         peak_nstdv: Peak N×stdv. Default 1.0.
-        peak_limit: Max forward peak search (x-units). Default 4.0.
+        peak_limit: Max forward peak search (x-units). Default 3.0.
+        search_slope, uniqueness_window, search_skip, save_rejected: as
+            Igor's Event tab (#658), see :class:`NMToolEventConfig`.
         refractory: Minimum inter-event interval (x-units). Default 0.0.
         xbgn: Search start (x-units). Default ``-inf``.
         xend: Search end (x-units). Default ``+inf``.
@@ -248,8 +283,9 @@ class NMToolEvent(NMTool):
 
     TOOLFOLDER_PREFIX = "Event_"  # its results subfolders (#656)
     # The event table and the rejection table (#656): their columns
-    EVENT_COLUMNS = ("x", "onset", "peak", "base", "amp", "epoch")
-    REJECT_COLUMNS = ("x", "onset", "peak", "epoch")
+    # Each time with its data value (#658): EV_x, EV_y, EV_onset, EV_onset_y...
+    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "amp", "epoch")
+    REJECT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "epoch")
     ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
                   "EV_data_names")
 
@@ -264,26 +300,31 @@ class NMToolEvent(NMTool):
         self._results_to_cache   = self._config.results_to_cache
         self._results_to_numpy   = self._config.results_to_numpy
 
-        self.__algorithm:     str   = "threshold"
-        self.__polarity:      str   = "positive"
-        self.__threshold:     float = 10.0
-        self.__nstdv:         float = 4.0
-        self.__baseline_avg:  float = 4.0
-        self.__baseline_dt:   float = 2.0
+        c = self._config  # the defaults, in one place (#658)
+        self.__algorithm:     str   = c.algorithm
+        self.__polarity:      str   = c.polarity
+        self.__threshold:     float = c.threshold
+        self.__nstdv:         float = c.nstdv
+        self.__baseline_avg:  float = c.baseline_avg
+        self.__baseline_dt:   float = c.baseline_dt
         self.__template:          np.ndarray | None = None
-        self.__criterion_threshold: float = 4.0
-        self.__template_baseline:   float = 0.0
-        self.__onset_search:  bool  = True
-        self.__onset_avg:     float = 1.0
-        self.__onset_nstdv:   float = 1.0
-        self.__onset_limit:   float = 2.0
-        self.__peak_search:   bool  = True
-        self.__peak_avg:      float = 1.0
-        self.__peak_nstdv:    float = 1.0
-        self.__peak_limit:    float = 4.0
-        self.__refractory:    float = 0.0
-        self.__max_events:    int   = 0
-        self.__level:         float = self._config.level  # #656
+        self.__criterion_threshold: float = c.criterion_threshold
+        self.__template_baseline:   float = c.template_baseline
+        self.__onset_search:  bool  = c.onset_search
+        self.__onset_avg:     float = c.onset_avg
+        self.__onset_nstdv:   float = c.onset_nstdv
+        self.__onset_limit:   float = c.onset_limit
+        self.__peak_search:   bool  = c.peak_search
+        self.__peak_avg:      float = c.peak_avg
+        self.__peak_nstdv:    float = c.peak_nstdv
+        self.__peak_limit:    float = c.peak_limit
+        self.__refractory:    float = c.refractory
+        self.__max_events:    int   = c.max_events
+        self.__level:         float = c.level  # #656
+        self.__search_slope:  bool  = c.search_slope  # #658
+        self.__uniqueness_window: float = c.uniqueness_window
+        self.__search_skip:   int   = c.search_skip
+        self.__save_rejected: bool  = c.save_rejected
 
         self._xbgn = self._config.xbgn
         self._xend = self._config.xend
@@ -782,6 +823,71 @@ class NMToolEvent(NMTool):
             raise TypeError(nmu.type_error_str(value, "results_all_epochs", "bool"))
         self._results_all_epochs = value
 
+    # As Igor's Event tab (#658): each recorded as a command
+
+    def _set_option(self, name: str, value, kind, check=None) -> None:
+        if kind is bool:
+            ok = isinstance(value, bool)
+        elif kind is int:
+            ok = isinstance(value, int) and not isinstance(value, bool)
+        else:
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if not ok:
+            raise TypeError(nmu.type_error_str(value, name, kind.__name__))
+        value = kind(value)
+        if check is not None and not check(value):
+            raise ValueError("%s: %r" % (name, value))
+        setattr(self, "_NMToolEvent__" + name, value)
+        nmch.add_nm_command("%s.%s = %r" % (self._name, name, value))
+
+    @property
+    def search_slope(self) -> bool:
+        """Threshold and Nstdv: a crossing counts only on the event's slope."""
+        return self.__search_slope
+
+    @search_slope.setter
+    @nmch.records_command
+    def search_slope(self, value: bool) -> None:
+        self._set_option("search_slope", value, bool)
+
+    @property
+    def uniqueness_window(self) -> float:
+        """An event within this (x units) of a saved one is the same event."""
+        return self.__uniqueness_window
+
+    @uniqueness_window.setter
+    @nmch.records_command
+    def uniqueness_window(self, value: float) -> None:
+        self._set_option("uniqueness_window", value, float,
+                         lambda v: math.isfinite(v) and v >= 0)
+
+    @property
+    def search_skip(self) -> int:
+        """Points past an event's crossing the next search starts at."""
+        return self.__search_skip
+
+    @search_skip.setter
+    @nmch.records_command
+    def search_skip(self, value: int) -> None:
+        self._set_option("search_skip", value, int, lambda v: v >= 0)
+
+    @property
+    def save_rejected(self) -> bool:
+        """A run keeps the rejection table."""
+        return self.__save_rejected
+
+    @save_rejected.setter
+    @nmch.records_command
+    def save_rejected(self, value: bool) -> None:
+        self._set_option("save_rejected", value, bool)
+
+    def next_search_x(self, data: NMData, event_x: float) -> float:
+        """Where the search after an event at *event_x* starts (#658): the
+        search skip's points past it (at least one), so Find next doesn't
+        find the same event again."""
+        delta = abs(float(data.xscale.delta or 1.0))
+        return float(event_x) + max(self.__search_skip, 1) * delta
+
     def _detection_value(self) -> float:
         """Return the active detection value for the current algorithm."""
         if self.__algorithm == "nstdv":
@@ -847,6 +953,8 @@ class NMToolEvent(NMTool):
         else:
             events, rejects, criterion = self._detect(data, self._xbgn, self._xend,
                                                       self.__max_events)
+            if not self.__save_rejected:  # Igor's SaveRejected off (#658)
+                rejects = []
         self._events.append(events)
         self._rejects.append(rejects)
         self._match_criterion.append(criterion)
@@ -886,10 +994,11 @@ class NMToolEvent(NMTool):
             peak_limit=self.__peak_limit,
             max_events=max_events,
             match_criterion=self._get_match_criterion(data),
+            search_slope=self.__search_slope,
         )
         events = [self._event(data, x, onset, peak) for x, onset, peak in zip(
             res["detect_times"], res["onset_times"], res["peak_times"])]
-        rejects = [{"x": float(x), "onset": _nan(onset), "peak": _nan(peak)}
+        rejects = [_with_y(data, {"x": float(x), "onset": _nan(onset), "peak": _nan(peak)})
                    for x, onset, peak in zip(res["reject_times"],
                                              res["reject_onset_times"],
                                              res["reject_peak_times"])]
@@ -907,8 +1016,8 @@ class NMToolEvent(NMTool):
         if math.isfinite(peak) and math.isfinite(base):
             y = _y_at(data, peak)
             amp = y - base if math.isfinite(y) else math.nan
-        return {"x": float(x), "onset": _nan(onset), "peak": peak,
-                "base": base, "amp": amp}
+        return _with_y(data, {"x": float(x), "onset": _nan(onset), "peak": peak,
+                              "base": base, "amp": amp})
 
     def discard_last(self) -> None:
         """Drop the events of the data array :meth:`run` just analysed (an
@@ -1124,7 +1233,8 @@ class NMToolEvent(NMTool):
         Returns:
             Dict with keys ``"t_event"``, ``"t_onset"`` and ``"t_peak"``
             (float or None), ``"base"`` and ``"amp"`` (float, NaN if not
-            found; #656), ``"accepted"`` (bool) and ``"match_criterion"``
+            found; #656), ``"y"``, ``"onset_y"``, ``"peak_y"`` (the data at
+            each, NaN if not found; #658), ``"accepted"`` (bool) and ``"match_criterion"``
             (np.ndarray or None for template). None if no event is found.
         """
         if data.nparray is None:
@@ -1147,6 +1257,9 @@ class NMToolEvent(NMTool):
             "t_peak": _none(event["peak"]),
             "base": event["base"],
             "amp": event["amp"],
+            "y": event["y"],  # the data at each (#658), NaN if not found
+            "onset_y": event["onset_y"],
+            "peak_y": event["peak_y"],
             "accepted": accepted,
             "match_criterion": criterion,
         }
@@ -1271,15 +1384,15 @@ class NMToolEvent(NMTool):
             updated[row] = value
             array.nparray = updated
 
-    @staticmethod
-    def _matching(events: list[dict], x: float, data: NMData) -> int | None:
-        """The index of the event at *x* in *events* (within half a sample
-        interval), or None."""
-        tolerance = abs(float(data.xscale.delta or 1.0)) / 2
-        for index, event in enumerate(events):
-            if abs(event["x"] - x) <= tolerance:
-                return index
-        return None
+    def _matching(self, events: list[dict], x: float, data: NMData) -> int | None:
+        """The index of the event at *x* in *events*: the nearest within the
+        uniqueness window (#658; 0: half a sample interval), or None."""
+        tolerance = self.__uniqueness_window
+        if tolerance <= 0:
+            tolerance = abs(float(data.xscale.delta or 1.0)) / 2
+        near = [(abs(e["x"] - x), i) for i, e in enumerate(events)
+                if abs(e["x"] - x) <= tolerance]
+        return min(near)[1] if near else None
 
     @nmch.records_command
     def new_results(
@@ -1329,7 +1442,8 @@ class NMToolEvent(NMTool):
         """Save an event of *data* in *toolfolder*'s event table (#656): a
         rejected one at *x* is moved there; else the next one the search
         reaches from *x* (:meth:`find_next_event`, the tool's settings, the
-        data as plotted), accepted or not. A note says so, e.g. "RecordA3
+        data as plotted), accepted or not; one saved within the uniqueness
+        window of it is the same event, replaced (#658). A note says so, e.g. "RecordA3
         saved event at 12.5". One command, e.g.::
 
             nm.event.save_event(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
@@ -1356,8 +1470,9 @@ class NMToolEvent(NMTool):
                 raise ValueError("no event in %s at or after %g" % (data.name, x))
             event = self._event(plotted, found["t_event"], found["t_onset"],
                                 found["t_peak"])
-            if self._matching(events, event["x"], data) is not None:
-                return event  # saved already
+            saved = self._matching(events, event["x"], data)
+            if saved is not None:  # the same event (#658): replaced
+                events.pop(saved)
             reject = self._matching(rejects, event["x"], data)
             if reject is not None:
                 rejects.pop(reject)
@@ -1389,7 +1504,7 @@ class NMToolEvent(NMTool):
         result: dict | None
         if index is not None:  # saved: moved to the rejections
             e = events.pop(index)
-            result = {"x": e["x"], "onset": e["onset"], "peak": e["peak"]}
+            result = {k: e[k] for k in ("x", "y", "onset", "onset_y", "peak", "peak_y")}
             rejects.append(result)
             note = "%s rejected event at %g" % (data.name, e["x"])
         elif (index := self._matching(rejects, x, data)) is not None:  # deleted
@@ -1400,8 +1515,9 @@ class NMToolEvent(NMTool):
             found = self.find_next_event(self.as_plotted(data), x)
             if found is None:
                 raise ValueError("no event in %s at or after %g" % (data.name, x))
-            result = {"x": found["t_event"], "onset": _nan(found["t_onset"]),
-                      "peak": _nan(found["t_peak"])}
+            result = _with_y(self.as_plotted(data), {
+                "x": found["t_event"], "onset": _nan(found["t_onset"]),
+                "peak": _nan(found["t_peak"])})
             if self._matching(rejects, result["x"], data) is None:
                 saved = self._matching(events, result["x"], data)
                 if saved is not None:
