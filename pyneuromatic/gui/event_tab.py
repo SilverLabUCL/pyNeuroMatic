@@ -32,6 +32,8 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 import pyneuromatic.core.nm_command_history as nmch
 from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.gui.context_views import ValuesPlot
+from pyneuromatic.gui.event2_view import Event2Panel
 from pyneuromatic.gui.notes_view import NotesChoices, NotesDialog, notes_owner
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
@@ -109,6 +111,10 @@ class EventToolTab(SelectionRunTab):
         self.use_tabs_for_parameters(self.mode_tabs)
         self.event1_page = QtWidgets.QWidget(self.mode_tabs)
         self.mode_tabs.addTab(self.event1_page, "Event1")
+        # Event2: an Event subfolder's results (#666)
+        self.event2 = Event2Panel(manager, tool, self.mode_tabs)
+        self.event2.tables.all_columns = bool(tool.config.table_all_columns)
+        self.mode_tabs.addTab(self.event2, "Event2")
         layout = QtWidgets.QVBoxLayout(self.event1_page)
         layout.setContentsMargins(6, 8, 6, 8)
         layout.setSpacing(4)
@@ -163,6 +169,15 @@ class EventToolTab(SelectionRunTab):
         self.xend_edit = self._number_edit("eventXend", "Where the search ends")
         self.xend_edit.setPlaceholderText("inf")
         row.addWidget(self.xend_edit)
+        # Reset (#666): the detection settings above back to their defaults
+        self.reset_button = QtWidgets.QPushButton("Reset", self)
+        self.reset_button.setAutoDefault(False)
+        self.reset_button.setToolTip(
+            "Reset the settings above to their defaults (asks first); the "
+            "Settings › Event preferences are kept")
+        self.reset_button.clicked.connect(lambda _checked=False: self.reset_settings())
+        row.addSpacing(8)
+        row.addWidget(self.reset_button)
         row.addStretch(1)
         layout.addLayout(row)
         self._build_edit_row(layout)  # Edit, the subfolder and its ⋯ (#662)
@@ -227,6 +242,20 @@ class EventToolTab(SelectionRunTab):
         self.last_button.clicked.connect(lambda _checked=False: self.step_event("last"))
         self._load_controls()
         self._refresh_review_combo()
+
+        # In the app window: Event2's plots and its tables (#666), as Spike2's
+        self.plot_view = ValuesPlot(empty_title="Use Plot or Raster in Event2")
+        self.table_view = self.event2.tables
+        self.event2.results_changed.connect(self.results_changed)
+        # A subfolder renamed, copied or deleted in Event2: Event1's list too
+        self.event2.results_changed.connect(lambda: self._refresh_review_combo())
+        self.event2.plot_requested.connect(self._show_plot_values)
+        self.event2.table_requested.connect(lambda: self.view_requested.emit("table"))
+        self.event2.review_requested.connect(self.edit_in_event1)
+        self.event2.array_changed.connect(self._plot_selected_array)
+        self.mode_tabs.currentChanged.connect(self._on_mode_tab_changed)
+        self.run_finished.connect(self._on_run_finished)
+        self._plot_selected_array()
 
     @property
     def event_tool(self) -> NMToolEvent:
@@ -419,6 +448,24 @@ class EventToolTab(SelectionRunTab):
             self._keep_config()
         self._load_controls()
 
+    def reset_settings(self, ask: bool = True) -> bool:
+        """Reset (#666): the detection settings back to their defaults
+        (nm.event.reset(), one command), asked first. True if reset."""
+        if ask and not self._confirm(
+                "Reset", "Reset Event1's settings to their defaults?\n\nPolarity, "
+                "algorithm and its value, baseline, onset, peak, and X begin / X "
+                "end. The Settings › Event preferences are kept."):
+            return False
+        self._tool.reset()
+        self._keep_config()
+        self._found.clear()  # found with other settings
+        if self._shown is not None and not self._shown.get("saved"):
+            self._shown = None
+        self._suggest_first_level()
+        self._load_controls()
+        self.set_status("Event1's settings reset to their defaults")
+        return True
+
     def tool_shown(self) -> None:
         if self._suggest_first_level():
             self._load_controls()
@@ -442,6 +489,7 @@ class EventToolTab(SelectionRunTab):
 
     def refresh(self) -> None:
         self._load_controls()  # e.g. set by a command
+        self.event2.refresh()
         folder = self._folder()
         if self._run_folder is not None and (
                 folder is None or self._run_folder not in list(folder.toolfolders.values())):
@@ -463,6 +511,8 @@ class EventToolTab(SelectionRunTab):
     def set_settings(self, settings: Any) -> None:
         super().set_settings(settings)
         self._load_config()
+        self.event2.tables.decimals = self.decimals()  # Settings › Event (#666)
+        self.event2.set_all_columns(bool(self._tool.config.table_all_columns))
 
     def _load_config(self) -> None:
         """The settings saved last session, set in the tool (not commands)."""
@@ -941,6 +991,8 @@ class EventToolTab(SelectionRunTab):
         self.delete_subfolder_action = menu.addAction("Delete…")
         self.delete_subfolder_action.setToolTip("Delete the subfolder and its data")
         menu.addSeparator()
+        self.event2_subfolder_action = menu.addAction("Show in Event2")
+        self.event2_subfolder_action.setToolTip("Show the subfolder in Event2 (#666)")
         self.browse_subfolder_action = menu.addAction("Show in Browser")
         self.browse_subfolder_action.setToolTip("Show the subfolder in the browser")
         menu.aboutToShow.connect(self._update_subfolder_actions)
@@ -950,6 +1002,7 @@ class EventToolTab(SelectionRunTab):
         self.notes_subfolder_action.triggered.connect(lambda: self.subfolder_notes())
         self.delete_subfolder_action.triggered.connect(lambda: self.delete_subfolder())
         self.browse_subfolder_action.triggered.connect(lambda: self.subfolder_in_browser())
+        self.event2_subfolder_action.triggered.connect(lambda: self.show_in_event2())
         self.subfolder_menu = menu
         self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
         row.addWidget(self.subfolder_menu_button)
@@ -1151,7 +1204,7 @@ class EventToolTab(SelectionRunTab):
             return None
         if toolfolder is None:
             return None
-        self.results_changed.emit()
+        self._results_changed()
         self._refresh_review_combo(select=toolfolder.name)
         self.review_box.setChecked(True)
         self._refresh_review_combo(select=toolfolder.name)
@@ -1172,9 +1225,11 @@ class EventToolTab(SelectionRunTab):
 
     def set_folder_actions(self, actions) -> None:
         self._folder_actions = actions
+        self.event2.set_folder_actions(actions)  # its Folder ⋯
 
     def bind_selection_model(self, model: Any) -> None:
         super().bind_selection_model(model)
+        self.event2.bind_selection_model(model)
         model.selection_changed.connect(lambda *_a: self._refresh_review_combo())
         self._refresh_review_combo()
 
@@ -1186,9 +1241,16 @@ class EventToolTab(SelectionRunTab):
                        self.delete_subfolder_action, self.browse_subfolder_action):
             action.setEnabled(shared)
         self.notes_subfolder_action.setEnabled(chosen)
+        self.event2_subfolder_action.setEnabled(chosen)
+
+    def _results_changed(self) -> None:
+        """A subfolder's results changed (an edit, a run, a subfolder made,
+        renamed or deleted): Event2 shows them again, and tells the window
+        (its results_changed, relayed)."""
+        self.event2.reload()
 
     def _after_subfolder_change(self) -> None:
-        self.results_changed.emit()
+        self._results_changed()
         self._refresh_review_combo()
 
     def rename_subfolder(self) -> str | None:
@@ -1267,7 +1329,7 @@ class EventToolTab(SelectionRunTab):
     def _after_edit(self, x: float, find_next_option: str) -> None:
         """An event saved, rejected or deleted: the Plot and the tables; then
         Find next (as iNM, an option), else the event at *x* shown again."""
-        self.results_changed.emit()
+        self._results_changed()
         if self._option(find_next_option):
             self._shown = None
             self.find_next()
@@ -1420,7 +1482,7 @@ class EventToolTab(SelectionRunTab):
             self.show_warning(f"Not saved: {error}")
             return None
         self._search_x = self._tool.next_search_x(data, saved["x"])
-        self.results_changed.emit()
+        self._results_changed()
         self._shown = self._saved_match(data, saved["x"])
         self._after_change()
         return saved
@@ -1447,13 +1509,79 @@ class EventToolTab(SelectionRunTab):
             self.show_warning("No events found")
 
     def show_run_results(self) -> None:
-        """< > now step through the run's events (green)."""
+        """The run's subfolder in Event2, and its raster in the Plot (#666);
+        in Event1, < > step through its events (green)."""
         self._run_folder = self._tool.toolfolder
         self._shown = None
-        self.results_changed.emit()
+        self.event2.show_toolfolder(self._run_folder)  # results_changed, relayed
+        values = self.event2.raster_plot()
+        if values is not None:
+            self.plot_view.show_values(*values)
         if self._run_folder is not None:  # the newest, to edit
             self._refresh_review_combo(select=self._run_folder.name)
         self._after_change()
+
+    # --- Event2 (#666) -------------------------------------------------------
+
+    view_label = "Event2"
+    NO_RESULTS_TITLE = "No Event2 results yet: Run in Event1"
+
+    def _on_run_finished(self, succeeded: bool) -> None:
+        # Saved results are viewed in Event2: its raster (the decision in #666)
+        if succeeded and self._tool.toolfolder is not None:
+            self.mode_tabs.setCurrentWidget(self.event2)
+            self.view_requested.emit("plot")
+
+    def _on_mode_tab_changed(self, _index: int) -> None:
+        # Run (and its Progress) belong to Event1
+        event1 = self.mode_tabs.currentWidget() is not self.event2
+        self.run_row.setVisible(event1)
+        self.display_row.setVisible(event1 and self._settings is not None)
+        self.view_requested.emit(self.preferred_view())
+
+    def preferred_view(self) -> str:
+        return "tool" if self.mode_tabs.currentWidget() is self.event2 else "channel"
+
+    def lists_view(self) -> bool:
+        return True  # Event2's tab, to switch to (saying so, without results)
+
+    def has_results(self) -> bool:
+        return self.event2.has_results()
+
+    def _plot_selected_array(self) -> None:
+        """Draw the array chosen in Event2 (the panel shown doesn't change)."""
+        values = self.event2.selected_plot()
+        if values is None:
+            self.plot_view.clear(None if self.has_results() else self.NO_RESULTS_TITLE)
+        else:
+            self.plot_view.show_values(*values)
+
+    def _show_plot_values(self, title, y, x, xlabel, ylabel, style) -> None:
+        """An Event2 plot (Plot, Raster), in the Plot panel."""
+        self.plot_view.show_values(title, y, x, xlabel, ylabel, style)
+        self.view_requested.emit("plot")
+
+    def edit_in_event1(self, name: str) -> None:
+        """Event2's Folder ⋯ › Edit in Event1…: the subfolder edited in Event1."""
+        self.review(name)
+        self.mode_tabs.setCurrentWidget(self.event1_page)
+
+    def show_in_event2(self) -> None:
+        """Event1's Subfolder ⋯ › Show in Event2: the subfolder edited."""
+        reviewed = self.reviewed()
+        if reviewed is not None:
+            self.event2.show_toolfolder(reviewed)
+            self.mode_tabs.setCurrentWidget(self.event2)
+
+    def decimals(self) -> int:
+        """Decimal places of Event2's values (Settings: event_decimals)."""
+        return getattr(self._settings, "event_decimals", 3)
+
+    def apply_settings(self) -> None:
+        super().apply_settings()  # the Display control
+        self.event2.tables.decimals = self.decimals()  # Event2's own tables
+        self.event2.reload()
+
 
     def run_folder(self):
         return self._run_folder
@@ -1483,6 +1611,10 @@ class EventToolTab(SelectionRunTab):
         "find_next_after_deleting": ("Edit: Find next after Reject or Delete",
                                      "With Edit on: after Reject or Delete, find the "
                                      "next event (as iNM)"),
+        "table_all_columns": ("Event2: all event table columns",
+                              "Event2's Events and Rejected tables: every column "
+                              "(each time's y, the baseline), else time, onset, "
+                              "peak, amplitude and epoch"),
         "review_advance": ("< >: advance to the next epoch",
                            "Past a trace's first or last event, < > go on to the "
                            "previous or next trace's"),
@@ -1509,7 +1641,8 @@ class EventToolTab(SelectionRunTab):
     _CHOICE_OPTIONS: dict = {}  # (key: (label, tip, {value: shown}))
     # Kept in the tool's config only (the tool has no property)
     _VIEW_OPTIONS = ("search_advance", "review_advance", "view_width", "view_fraction",
-                     "find_next_after_saving", "find_next_after_deleting")
+                     "find_next_after_saving", "find_next_after_deleting",
+                     "table_all_columns")
 
     def _option_value(self, key: str):
         if key in self._VIEW_OPTIONS:
@@ -1524,10 +1657,21 @@ class EventToolTab(SelectionRunTab):
             options.append((key, label, self._option_value(key), tip, limits))
         for key, (label, tip, choices) in self._CHOICE_OPTIONS.items():
             options.append((key, label, self._option_value(key), tip, dict(choices)))
+        if self._settings is not None:  # how values show: the app's settings
+            spec = self._settings._schema["event_decimals"]
+            options.append((
+                "decimals", "Decimals displayed", self.decimals(),
+                "Decimal places of the values in Event2's tables and Results "
+                "(copying keeps them all)", (spec["min"], spec["max"])))
         return options
 
     def set_config_option(self, key: str, value: Any) -> None:
         """Set an option from Settings › Event (kept between sessions)."""
+        if key == "decimals":  # how values show (settings, not the tool's)
+            self._settings.event_decimals = int(value)
+            self._settings.save_user()  # only if loaded from the user's file
+            self.apply_settings()
+            return
         if (key not in self._BOOL_OPTIONS and key not in self._NUMBER_OPTIONS
                 and key not in self._CHOICE_OPTIONS):
             raise KeyError(f"Event has no option {key!r}")
@@ -1543,6 +1687,8 @@ class EventToolTab(SelectionRunTab):
         if key in ("search_slope", "refractory"):
             self._found.clear()  # found with other settings
             self._after_change()
+        if key == "table_all_columns":
+            self.event2.set_all_columns(bool(value))
 
 
 __all__ = ["EVENT_ALGORITHMS", "EVENT_POLARITIES", "EventToolTab"]

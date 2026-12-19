@@ -180,7 +180,8 @@ class NMToolEventConfig(NMToolConfig):
             suggested), so Event1 doesn't suggest one (#659). Default False.
         polarity: ``"positive"`` (upward deflections, default) or
             ``"negative"`` (downward deflections).
-        threshold: Threshold amplitude above baseline (algorithm="threshold"). Default 10.0.
+        threshold: Threshold amplitude above baseline (algorithm="threshold").
+            Default 1.0 (#666; was 10).
         nstdv: N×stdv above baseline (algorithm="nstdv"). Default 4.0.
         baseline_avg: Baseline averaging window (x-units, threshold/nstdv).
             Default 4.0.
@@ -225,6 +226,9 @@ class NMToolEventConfig(NMToolConfig):
             (iNM FindNextAfterSaving). Default True.
         find_next_after_deleting: Event1's Edit: after Reject or Delete,
             Find next (iNM FindNextAfterDeleting). Default True.
+        table_all_columns: Event2's event and rejection tables (#666): every
+            column (each time's y, the baseline), else time, onset, peak,
+            amplitude and epoch. Default False.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -241,7 +245,7 @@ class NMToolEventConfig(NMToolConfig):
                                "choices": ["threshold", "nstdv", "level", "template"]},
         "polarity":           {"type": str,   "default": "positive",
                                "choices": ["negative", "positive"]},
-        "threshold":          {"type": float, "default": 10.0,  "min": 0.0},
+        "threshold":          {"type": float, "default": 1.0,   "min": 0.0},  # #666
         "nstdv":              {"type": float, "default": 4.0,   "min": 0.0},
         "baseline_avg":       {"type": float, "default": 4.0,   "min": 0.0},
         "baseline_dt":        {"type": float, "default": 2.0,   "min": 0.0},
@@ -276,6 +280,8 @@ class NMToolEventConfig(NMToolConfig):
         # Event1's Edit (#662), as iNM's FindNextAfterSaving / ...Deleting
         "find_next_after_saving":   {"type": bool, "default": True},
         "find_next_after_deleting": {"type": bool, "default": True},
+        # Event2's tables (#666): every column, else the shorter set
+        "table_all_columns":  {"type": bool,  "default": False},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -309,7 +315,7 @@ class NMToolEvent(NMTool):
             ``"level"`` (#656), or ``"template"``.
         level: The y level of ``"level"`` detection. Default 0.0.
         polarity: ``"positive"`` (default) or ``"negative"``.
-        threshold: Amplitude threshold above baseline (algorithm="threshold"). Default 10.0.
+        threshold: Amplitude threshold above baseline (algorithm="threshold"). Default 1.0.
         nstdv: N×stdv threshold above baseline (algorithm="nstdv"). Default 4.0.
         baseline_avg: Baseline window size (x-units). Default 4.0.
         baseline_dt: Detection window after t0 (x-units). Default 2.0.
@@ -973,6 +979,29 @@ class NMToolEvent(NMTool):
     def save_rejected(self, value: bool) -> None:
         self._set_option("save_rejected", value, bool)
 
+    # What reset() resets: Event1's detection settings (not its Settings ›
+    # Event preferences, e.g. refractory, search skip)
+    RESET_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline_avg",
+                  "baseline_dt", "onset_search", "onset_avg", "onset_nstdv", "onset_limit",
+                  "peak_search", "peak_avg", "peak_nstdv", "peak_limit")
+
+    @nmch.records_command
+    def reset(self) -> None:
+        """Reset the detection settings to their defaults (#666): the
+        algorithm, polarity, threshold, nstdv, level (not given, so Event1
+        suggests one again), baseline, onset and peak searches, and X
+        begin / X end. The preferences (e.g. refractory, search skip,
+        uniqueness window) are kept. One command::
+
+            nm.event.reset()
+        """
+        defaults = NMToolEventConfig()
+        for key in self.RESET_KEYS:
+            setattr(self, "_NMToolEvent__" + key, getattr(defaults, key))
+        self._level_given = False
+        self._xbgn, self._xend = defaults.xbgn, defaults.xend
+        nmch.add_nm_command("%s.reset()" % self._name)
+
     def next_search_x(self, data: NMData, event_x: float) -> float:
         """Where the search after an event at *event_x* starts (#658): the
         search skip's points past it (at least one), so Find next doesn't
@@ -1007,6 +1036,8 @@ class NMToolEvent(NMTool):
             )
         self._events: list[list[dict]] = []   # each epoch's accepted events
         self._rejects: list[list[dict]] = []  # and rejected ones
+        # How many were rejected, kept or not (Save rejected off, #666)
+        self._reject_counts: list[int] = []
         self._match_criterion = []
         self._epoch_names = []
         self._epoch_numbers: list[int | None] = []
@@ -1047,8 +1078,11 @@ class NMToolEvent(NMTool):
         else:
             events, rejects, criterion = self._detect(data, self._xbgn, self._xend,
                                                       self.__max_events)
-            if not self.__save_rejected:  # iNM SaveRejected off (#658)
-                rejects = []
+        # Counted in EV_reject_count, kept or not (#666): Save rejected off
+        # leaves out the rejection table, not the count (iNM SaveRejected, #658)
+        self._reject_counts.append(len(rejects))
+        if not self.__save_rejected:
+            rejects = []
         self._events.append(events)
         self._rejects.append(rejects)
         self._match_criterion.append(criterion)
@@ -1119,7 +1153,8 @@ class NMToolEvent(NMTool):
         if not getattr(self, "_last_added", False):
             return
         self._last_added = False
-        for values in (self._events, self._rejects, self._match_criterion,
+        for values in (self._events, self._rejects, self._reject_counts,
+                       self._match_criterion,
                        self._epoch_names, self._epoch_numbers, self._positions,
                        self._durations):
             if values:
@@ -1266,7 +1301,7 @@ class NMToolEvent(NMTool):
         factor, rate_units = _rate_units(xunits)
         rows = {
             "EV_count": [float(len(es)) for es in self._events],
-            "EV_reject_count": [float(len(rs)) for rs in self._rejects],
+            "EV_reject_count": [float(n) for n in self._reject_counts],
             "EV_rate": [len(es) / d * factor if math.isfinite(d) and d > 0 else math.nan
                         for es, d in zip(self._events, self._durations)],
         }
@@ -1302,8 +1337,8 @@ class NMToolEvent(NMTool):
 
     def _write_results_to_history(self) -> None:
         """Print event counts to the history log."""
-        for name, es, rs in zip(self._epoch_names, self._events, self._rejects):
-            nmh.history("event: %s: %d accepted, %d rejected" % (name, len(es), len(rs)))
+        for name, es, n in zip(self._epoch_names, self._events, self._reject_counts):
+            nmh.history("event: %s: %d accepted, %d rejected" % (name, len(es), n))
 
     # ------------------------------------------------------------------
     # Interactive (GUI) primitive

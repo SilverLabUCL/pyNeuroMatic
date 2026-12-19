@@ -92,6 +92,8 @@ class NMSettings(NMToolConfig):
             tables and Stats2's Array list (#496).
         spike_decimals: Decimal places of the spike times shown (Spike1's
             Results).
+        event_decimals: Decimal places of the values in Event2's tables and
+            Results (#666).
     """
 
     _TOML_TYPE = "nm_settings"
@@ -121,6 +123,8 @@ class NMSettings(NMToolConfig):
         "stats_detail_arrays": {"type": bool, "default": False},
         # Spike times shown
         "spike_decimals": {"type": int, "default": 3, "min": 0, "max": 10},
+        # Event values shown (Event2's tables and Results, #666)
+        "event_decimals": {"type": int, "default": 3, "min": 0, "max": 10},
     }
 
     def __init__(self) -> None:

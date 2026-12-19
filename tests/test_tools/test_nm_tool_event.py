@@ -130,7 +130,7 @@ class TestNMToolEventDefaults(unittest.TestCase):
         self.assertEqual(self.tool.polarity, "positive")
 
     def test_threshold_default(self):
-        self.assertEqual(self.tool.threshold, 10.0)
+        self.assertEqual(self.tool.threshold, 1.0)  # #666
 
     def test_nstdv_default(self):
         self.assertEqual(self.tool.nstdv, 4.0)
@@ -1102,7 +1102,7 @@ class TestNMToolEventConfig(unittest.TestCase):
         cfg = NMToolEventConfig()
         self.assertEqual(cfg.algorithm, "threshold")
         self.assertEqual(cfg.polarity, "positive")
-        self.assertEqual(cfg.threshold, 10.0)
+        self.assertEqual(cfg.threshold, 1.0)
         self.assertTrue(cfg.onset_search)
         self.assertTrue(cfg.peak_search)
 
