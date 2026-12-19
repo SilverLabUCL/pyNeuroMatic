@@ -840,6 +840,7 @@ def find_events_sliding_baseline(
     xbgn: float | None = None,
     xend: float | None = None,
     max_events: int = 0,
+    slope: bool = False,
 ) -> list[float]:
     """Detect events using a sliding baseline (Kudoh & Taguchi 2002).
 
@@ -871,6 +872,10 @@ def find_events_sliding_baseline(
         xend: Search end (x-units). Default None (end of array).
         max_events: Stop after finding this many events. 0 means no limit
             (default).
+        slope: A crossing counts only on the event's slope (#658, Igor's
+            SearchSlope): the data falling through it (negative events) or
+            rising (positive), its points before and after it on either
+            side; else the search moves on a point. Default False.
 
     Returns:
         List of detected event x-times (floats).
@@ -966,6 +971,13 @@ def find_events_sliding_baseline(
         det_level = (y_avg - det_offset) if neg else (y_avg + det_offset)
         y_det = yf[det_idx]
         crossed = (y_det < det_level) if neg else (y_det > det_level)
+        if crossed and slope:  # on the event's slope (#658)
+            if det_idx < 1 or det_idx + 1 >= n:
+                crossed = False
+            elif neg:
+                crossed = yf[det_idx - 1] > y_det > yf[det_idx + 1]
+            else:
+                crossed = yf[det_idx - 1] < y_det < yf[det_idx + 1]
 
         if crossed:
             events.append(xstart + det_idx * xdelta)

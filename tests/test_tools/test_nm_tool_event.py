@@ -82,6 +82,15 @@ def _make_targets(data_list: list, folder: NMFolder | None = None) -> list:
     ]
 
 
+def _tool() -> NMToolEvent:
+    """A tool for these tests' events, which jump to their size in one point
+    (no rise): slope-limited detection (#658, on by default) off, as it
+    needs a rise."""
+    tool = NMToolEvent()
+    tool.search_slope = False
+    return tool
+
+
 def _col(tf, name: str, column: str = "x", rejected: bool = False):
     """Array *name*'s events in subfolder *tf* (#656): column *column* of the
     event table (EV_), or of the rejection table (EVR_), for its epoch's
@@ -142,7 +151,7 @@ class TestNMToolEventDefaults(unittest.TestCase):
         self.assertTrue(self.tool.onset_search)
 
     def test_onset_avg_default(self):
-        self.assertEqual(self.tool.onset_avg, 1.0)
+        self.assertEqual(self.tool.onset_avg, 0.5)
 
     def test_onset_nstdv_default(self):
         self.assertEqual(self.tool.onset_nstdv, 1.0)
@@ -154,13 +163,13 @@ class TestNMToolEventDefaults(unittest.TestCase):
         self.assertTrue(self.tool.peak_search)
 
     def test_peak_avg_default(self):
-        self.assertEqual(self.tool.peak_avg, 1.0)
+        self.assertEqual(self.tool.peak_avg, 0.5)
 
     def test_peak_nstdv_default(self):
         self.assertEqual(self.tool.peak_nstdv, 1.0)
 
     def test_peak_limit_default(self):
-        self.assertEqual(self.tool.peak_limit, 4.0)
+        self.assertEqual(self.tool.peak_limit, 3.0)
 
     def test_refractory_default(self):
         self.assertEqual(self.tool.refractory, 0.0)
@@ -189,7 +198,7 @@ class TestNMToolEventDefaults(unittest.TestCase):
 class TestNMToolEventProperties(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
 
     # algorithm
     def test_algorithm_accepts_valid(self):
@@ -347,7 +356,7 @@ class TestNMToolEventDetectionThreshold(unittest.TestCase):
     """Threshold < Baseline algorithm detects events at known times."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0          # detect deflections > 30 pA below baseline
@@ -401,7 +410,7 @@ class TestNMToolEventDetectionNstdv(unittest.TestCase):
     """Nstdv < Baseline algorithm detects large events."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "nstdv"
         self.tool.polarity = "negative"
         self.tool.nstdv = 3.0
@@ -456,7 +465,7 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
     """Template matching stores EV_template and EV_Match_ arrays."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "template"
         self.tool.polarity = "negative"
         self.tool.criterion_threshold = 4.0   # Clements & Bekkers 1997 typical value
@@ -566,7 +575,7 @@ class TestNMToolEventOnsetSearch(unittest.TestCase):
     """Onset search: failed onset → event moved to EV_reject_."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -614,7 +623,7 @@ class TestNMToolEventPeakSearch(unittest.TestCase):
     """Peak search: failed peak → event moved to EV_reject_."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -665,7 +674,7 @@ class TestNMToolEventOutputArrays(unittest.TestCase):
     rejection table and a row per epoch analysed."""
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -736,7 +745,7 @@ class TestNMToolEventOutputArrays(unittest.TestCase):
 class TestNMToolEventCounts(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -780,7 +789,7 @@ class TestNMToolEventCounts(unittest.TestCase):
 class TestNMToolEventPolarity(unittest.TestCase):
 
     def test_positive_polarity_detects_upward_events(self):
-        tool = NMToolEvent()
+        tool = _tool()
         tool.algorithm = "threshold"
         tool.polarity = "positive"
         tool.threshold = 30.0
@@ -799,7 +808,7 @@ class TestNMToolEventPolarity(unittest.TestCase):
         self.assertGreater(len(ev.nparray), 0)
 
     def test_positive_polarity_misses_negative_events(self):
-        tool = NMToolEvent()
+        tool = _tool()
         tool.algorithm = "threshold"
         tool.polarity = "positive"
         tool.threshold = 30.0
@@ -826,7 +835,7 @@ class TestNMToolEventPolarity(unittest.TestCase):
 class TestNMToolEventSearchLimits(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -867,7 +876,7 @@ class TestNMToolEventSearchLimits(unittest.TestCase):
 class TestNMToolEventRefractory(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -912,7 +921,7 @@ class TestNMToolEventRefractory(unittest.TestCase):
 class TestNMToolEventMaxEvents(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -975,7 +984,7 @@ class TestNMToolEventMaxEvents(unittest.TestCase):
 class TestNMToolEventFindNext(unittest.TestCase):
 
     def setUp(self):
-        self.tool = NMToolEvent()
+        self.tool = _tool()
         self.tool.algorithm = "threshold"
         self.tool.polarity = "negative"
         self.tool.threshold = 30.0
@@ -1019,7 +1028,7 @@ class TestNMToolEventFindNext(unittest.TestCase):
 class TestNMToolEventResultsToCache(unittest.TestCase):
 
     def test_results_saved_to_cache(self):
-        tool = NMToolEvent()
+        tool = _tool()
         tool.algorithm = "threshold"
         tool.polarity = "negative"
         tool.threshold = 30.0
@@ -1044,7 +1053,7 @@ class TestNMToolEventResultsToCache(unittest.TestCase):
 class TestNMToolEventOverwrite(unittest.TestCase):
 
     def test_overwrite_true_reuses_toolfolder(self):
-        tool = NMToolEvent()
+        tool = _tool()
         tool.algorithm = "threshold"
         tool.polarity = "negative"
         tool.threshold = 30.0
@@ -1063,7 +1072,7 @@ class TestNMToolEventOverwrite(unittest.TestCase):
         self.assertEqual(n_before, n_after)
 
     def test_overwrite_false_creates_new_toolfolder(self):
-        tool = NMToolEvent()
+        tool = _tool()
         tool.algorithm = "threshold"
         tool.polarity = "negative"
         tool.threshold = 30.0

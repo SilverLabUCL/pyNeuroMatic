@@ -218,6 +218,7 @@ def find_events_nmdata(
     peak_limit: float = 10.0,
     max_events: int = 0,
     match_criterion: np.ndarray | None = None,
+    search_slope: bool = False,
 ) -> dict:
     """Find spontaneous events in an NMData array.
 
@@ -264,6 +265,9 @@ def find_events_nmdata(
         peak_limit: Max forward search distance (x-units).
         max_events: Stop after this many accepted events. 0 means no limit
             (default).
+        search_slope: Threshold and Nstdv: a crossing counts only on the
+            event's slope (#658, Igor's SearchSlope; Level's always is).
+            Default False.
         match_criterion: Pre-computed template criterion array (template algorithm
             only). When provided, ``match_template()`` is skipped. Pass the
             cached result of a prior call to avoid recomputing for long
@@ -360,6 +364,7 @@ def find_events_nmdata(
             xbgn=xbgn,
             xend=xend,
             max_events=max_events,
+            slope=search_slope,
         )
 
     for t_event in candidate_times:
