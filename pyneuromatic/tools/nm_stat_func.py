@@ -27,12 +27,12 @@ import pyneuromatic.core.nm_utilities as nmu
 
 FUNC_NAMES_BASIC = (
     "median",       # np.median
-    "mean",         # np.mean (Igor: "avg")
+    "mean",         # np.mean
     "mean+var",
     "mean+std",
     "mean+sem",
     "var",          # np.var
-    "std",          # np.std (Igor: "sdev")
+    "std",          # np.std
     "sem",
     "rms",
     "sum",          # np.sum
@@ -41,10 +41,10 @@ FUNC_NAMES_BASIC = (
     "slope",
     "value@xbgn",
     "value@xend",
-    "count",        # np.size (Igor: "numpnts")
+    "count",        # np.size
     "count_nans",
     "count_infs",
-    # TODO: add "onset" — Igor version requires sigmoid curve fit
+    # TODO: add "onset" — requires sigmoid curve fit, as in iNM
 )
 
 # Basic functions whose value is a point or average on the trace, so its

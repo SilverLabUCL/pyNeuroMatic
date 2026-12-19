@@ -213,7 +213,7 @@ class NMConductanceNMDA(NMConductance):
         ``1 / (1 + mg_conc × exp(−0.062 V) / 3.57)``
         Default: ``mg_conc=1.0 mM``.
     ``"gc_schwartz_2012"``
-        Multi-exponential fit (fixed constants from Igor NeuroMatic source).
+        Multi-exponential fit (fixed constants from iNM source).
 
     Default ``e_rev = 0.0 mV``.
     """

@@ -258,9 +258,9 @@ class NMToolSpikeConfig(NMToolConfig):
             analysed), as Stats' option (#529). Defaults to False: one row
             per analysed epoch.
         waveforms_to: Where Waveforms… saves a run's waveforms (#654):
-            ``"subfolder"`` (default), the run's subfolder, with it; or
+            ``"subfolder"`` (default), the run's subfolder; or
             ``"folder"`` (#617), as a data series of the folder,
-            run-numbered (SPK1_...), to analyse with its data.
+            run-numbered (SPK1_...), to analyse further.
         auto_detect: Spike1's Edit mode (#602): a trace with no spikes saved
             shows its threshold crossings (unsaved, for Save) as it's
             plotted. Default False.
@@ -668,7 +668,7 @@ class NMToolSpike(NMTool):
         """The length of *data*'s x range searched: its x range within xbgn
         to xend (NaN if unknown). Its x range is its points × sample
         interval: from its first point's x to one interval past its last
-        (Igor's leftx to rightx), so e.g. 100 points at 1 ms are 100 ms;
+        (iNM leftx to rightx), so e.g. 100 points at 1 ms are 100 ms;
         with an x array, the last interval is its last two points'."""
         size = data.nparray.size
         if size == 0:

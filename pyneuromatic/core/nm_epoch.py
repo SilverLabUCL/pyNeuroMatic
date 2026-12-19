@@ -36,7 +36,7 @@ import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.core.nm_sets import EXCLUDE_SET  # with the sets' order (#503)
 
 # Epoch sets every data series starts with. Epochs in EXCLUDE_SET are left
-# out of every run (as in Igor NeuroMatic's SetX).
+# out of every run (as iNM SetX).
 DEFAULT_EPOCH_SETS = ("Set0", "Set1", EXCLUDE_SET)  # numbered from 0, like groups
 
 

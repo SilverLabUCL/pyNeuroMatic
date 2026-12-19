@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Version 0.0.1 Notes
 
 This is the initial development release of pyNeuroMatic, a Python implementation 
-of the NeuroMatic toolkit originally developed for Igor Pro.
+of the NeuroMatic toolkit originally developed for Igor Pro, referred to as iNeuroMatic (iNM).
 
 **Key Features:**
 - Modern Python packaging structure
@@ -68,7 +68,7 @@ of the NeuroMatic toolkit originally developed for Igor Pro.
 - GUI implementation is in progress
 - Not yet published to PyPI
 - Documentation is minimal
-- Some advanced features from Igor version not yet implemented
+- Some advanced features from iNM not yet implemented
 
 **Installation:**
 ```bash
@@ -83,8 +83,8 @@ pip install -e ".[dev]"
 ```
 
 **Migration from Igor:**
-The Python implementation maintains conceptual compatibility with the Igor 
-version but uses Python idioms and modern packaging practices.
+The Python implementation maintains conceptual compatibility with iNM 
+but uses Python idioms and modern packaging practices.
 
 ---
 

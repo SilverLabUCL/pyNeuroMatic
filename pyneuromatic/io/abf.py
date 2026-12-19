@@ -8,7 +8,7 @@ Part of pyNeuroMatic, a Python implementation of NeuroMatic for analyzing,
 acquiring and simulating electrophysiology data.
 
 References:
-    - NeuroMatic Igor import: NM_ImportPclamp.ipf
+    - iNM import: NM_ImportPclamp.ipf
     - pyabf library: https://github.com/swharden/pyABF
 """
 from __future__ import annotations

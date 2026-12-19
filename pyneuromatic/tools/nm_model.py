@@ -589,7 +589,7 @@ class NMModelIAF(NMModel):
     ``"euler"`` — forward Euler: V(t+dt) = V(t) + dV/dt · dt.  Simple but
     accumulates O(dt) error per step (ISI error ≈ 0.1 ms at dt = 0.025 ms).
 
-    Default conductance matches the Igor NeuroMatic IAF reference cell:
+    Default conductance matches the iNM IAF reference cell:
         Leak  g = 0.9 nS total / SA ≈ 0.002865 nS/µm²,  E = −80 mV
         (0.9 nS absorbs the tonic-GABA contribution; split out when GABA is added.)
 

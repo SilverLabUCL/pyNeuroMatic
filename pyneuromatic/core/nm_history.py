@@ -3,8 +3,7 @@
 Centralized history logging for pyNeuroMatic.
 
 Provides NMHistory, a wrapper around Python's logging module that maintains
-an in-memory history buffer and colorama-colored console output, analogous
-to Igor Pro's history command window.
+an in-memory history buffer and colorama-colored console output.
 
 Part of pyNeuroMatic, a Python implementation of NeuroMatic for analyzing,
 acquiring and simulating electrophysiology data.

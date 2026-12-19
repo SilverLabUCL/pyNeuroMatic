@@ -231,9 +231,8 @@ def find_events_nmdata(
         data: NMData containing the y-values and x-scale.
         algorithm: Detection algorithm — ``"threshold"``, ``"nstdv"``,
             ``"level"`` (a simple level crossing, on a falling slope for
-            negative events or a rising one for positive, as Igor's
-            FindLevels /EDGE; *value* is the level, #656) or
-            ``"template"``.
+            negative events or a rising one for positive;
+            *value* is the level, #656) or ``"template"``.
         polarity: ``"negative"`` or ``"positive"``.
         value: Threshold magnitude (threshold/nstdv algorithms).
             Ignored for template algorithm.
@@ -266,7 +265,7 @@ def find_events_nmdata(
         max_events: Stop after this many accepted events. 0 means no limit
             (default).
         search_slope: Threshold and Nstdv: a crossing counts only on the
-            event's slope (#658, Igor's SearchSlope; Level's always is).
+            event's slope (#658, iNM SearchSlope; Level's always is).
             Default False.
         match_criterion: Pre-computed template criterion array (template algorithm
             only). When provided, ``match_template()`` is skipped. Pass the

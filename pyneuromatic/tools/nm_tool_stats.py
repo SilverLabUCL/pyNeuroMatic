@@ -987,7 +987,7 @@ class NMToolStats2:
         and returns a result array plus success/failure counts.  Optionally
         creates epoch sets from the passing and failing epochs.
 
-        This mirrors the Igor NeuroMatic ``NMStatsInequality()`` function.
+        This mirrors iNM ``NMStatsInequality()`` function.
 
         Args:
             toolfolder: NMToolFolder containing the ST_ array.
@@ -1195,9 +1195,9 @@ class NMToolStats2:
 
         Determines whether two distributions of ST_ results are significantly
         different.  NaN and Inf values are excluded before testing, matching
-        the Igor ``NMKSTest()`` behaviour of removing NaNs before sorting.
+        iNM ``NMKSTest()`` behaviour of removing NaNs before sorting.
 
-        This mirrors the Igor NeuroMatic ``NMKSTest()`` function
+        This mirrors iNM ``NMKSTest()`` function
         (``NM_StatsTabKolmogorov.ipf``), originally written by Dr. Angus
         Silver (UCL) based on *Numerical Recipes*.
 
@@ -1286,7 +1286,7 @@ class NMToolStats2:
         possible window down to ``min_window``, stopping as soon as the
         largest stable window is identified.
 
-        This mirrors the Igor NeuroMatic ``NMStabilityRankOrderTest()``
+        This mirrors iNM ``NMStabilityRankOrderTest()``
         function (``NM_StatsTabStability.ipf``, pass 1 only), originally
         written by Dr. Angus Silver and Simon Mitchell (UCL), based on
         *Numerical Recipes in C*.

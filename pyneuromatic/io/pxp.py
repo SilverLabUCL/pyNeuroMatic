@@ -8,7 +8,7 @@ Part of pyNeuroMatic, a Python implementation of NeuroMatic for analyzing,
 acquiring and simulating electrophysiology data.
 
 References:
-    - NeuroMatic Igor: https://github.com/SilverLabUCL/NeuroMatic
+    - NeuroMatic: https://github.com/SilverLabUCL/NeuroMatic
     - igor2 library: https://github.com/AFM-analysis/igor2
 """
 from __future__ import annotations
