@@ -90,18 +90,50 @@ def event_baseline(data: NMData, x: float, avg: float, dt: float) -> float:
     array = data.nparray
     if array is None or array.size == 0:
         return math.nan
+    if avg <= 0:
+        return _y_at(data, x - dt)
+    window = _baseline_window(data, x, avg, dt)
+    return float(window.mean()) if window.size else math.nan
+
+
+def _baseline_window(data: NMData, x: float, avg: float, dt: float) -> np.ndarray:
+    """*data*'s finite values in the baseline window of an event at *x*:
+    *avg* wide, centred *dt* before it."""
+    array = data.nparray
     start = data.xscale.start or 0.0
     delta = data.xscale.delta or 1.0
     t0 = x - dt
-    if avg <= 0:
-        return _y_at(data, t0)
     i0 = max(int(math.ceil((t0 - avg / 2 - start) / delta - 1e-9)), 0)
     i1 = min(int(math.floor((t0 + avg / 2 - start) / delta + 1e-9)), array.size - 1)
     if i1 < i0:
-        return math.nan
+        return np.array([], dtype=float)
     window = np.asarray(array[i0:i1 + 1], dtype=float)
-    window = window[np.isfinite(window)]
-    return float(window.mean()) if window.size else math.nan
+    return window[np.isfinite(window)]
+
+
+def _values_in(data: NMData, xbgn: float, xend: float) -> np.ndarray:
+    """*data*'s finite values from *xbgn* to *xend*."""
+    y = getattr(data, "nparray", None)
+    if y is None or not isinstance(y, np.ndarray) or y.size == 0:
+        return np.array([], dtype=float)
+    y = np.asarray(y, dtype=float)
+    if xbgn > -math.inf or xend < math.inf:
+        if data.xarray is not None:
+            x = np.asarray(data.xarray, dtype=float)[:y.size]
+        else:
+            x = (data.xscale.start or 0.0) + (data.xscale.delta or 1.0) * np.arange(y.size)
+        y = y[:x.size][(x >= min(xbgn, xend)) & (x <= max(xbgn, xend))]
+    return y[np.isfinite(y)]
+
+
+def trace_noise(data: NMData, xbgn: float = -math.inf, xend: float = math.inf) -> float:
+    """*data*'s noise SD from *xbgn* to *xend*, for a suggested level
+    (#659): the median absolute deviation from the median / 0.6745 (the SD
+    of Gaussian noise; brief events barely move it). NaN if no values."""
+    y = _values_in(data, xbgn, xend)
+    if y.size == 0:
+        return math.nan
+    return float(np.median(np.abs(y - np.median(y)))) / 0.6745
 
 
 def _rate_units(xunits: str | None) -> tuple[float, str | None]:
@@ -142,7 +174,10 @@ class NMToolEventConfig(NMToolConfig):
             fixed amplitude, default), ``"nstdv"`` (sliding baseline,
             N×stdv), ``"level"`` (a level crossing on the event's slope,
             #656), or ``"template"`` (Clements & Bekkers 1997).
-        level: The y level of ``"level"`` detection (signed). Default 0.0.
+        level: The y level of ``"level"`` detection (signed). Default 0.0;
+            Event1 suggests one from the trace until one is given (#659).
+        level_given: A level was set (by a script, typed, dragged or
+            suggested), so Event1 doesn't suggest one (#659). Default False.
         polarity: ``"positive"`` (upward deflections, default) or
             ``"negative"`` (downward deflections).
         threshold: Threshold amplitude above baseline (algorithm="threshold"). Default 10.0.
@@ -156,27 +191,36 @@ class NMToolEventConfig(NMToolConfig):
             zeros before matching. Detected times are shifted forward by this
             amount to recover the true event onset. Default 0.0.
         onset_search: If True, search backward for event onset. Default True.
-        onset_avg: Onset window size (x-units). Default 0.5 (Igor's, #658).
+        onset_avg: Onset window size (x-units). Default 0.5 (iNM, #658).
         onset_nstdv: Onset N×stdv. Default 1.0.
         onset_limit: Max backward onset search (x-units). Default 2.0.
         peak_search: If True, search forward for event peak. Default True.
-        peak_avg: Peak window size (x-units). Default 0.5 (Igor's, #658).
+        peak_avg: Peak window size (x-units). Default 0.5 (iNM, #658).
         peak_nstdv: Peak N×stdv. Default 1.0.
-        peak_limit: Max forward peak search (x-units). Default 3.0 (Igor's, #658).
+        peak_limit: Max forward peak search (x-units). Default 3.0 (iNM, #658).
         refractory: Minimum inter-event interval (x-units). Default 0.0.
         xbgn: Search start (x-units). Default ``-inf``.
         xend: Search end (x-units). Default ``+inf``.
         max_events: Stop after this many accepted events per epoch. 0 means
             no limit (default). Useful for debugging and GUI use.
         search_slope: Threshold and Nstdv: a crossing counts only on the
-            event's slope (Igor's SearchSlope, #658). Default True.
+            event's slope (iNM SearchSlope, #658). Default True.
         uniqueness_window: An event within this (x units) of one already
-            saved is the same event (Igor's UniquenessWindow, #658): saving
+            saved is the same event (iNM UniquenessWindow, #658): saving
             replaces it; reject and delete find it. Default 0.02.
         search_skip: After an event, the next search starts this many
-            points past its crossing (Igor's SearchSkip, #658). Default 5.
-        save_rejected: A run keeps the rejection table (Igor's SaveRejected,
+            points past its crossing (iNM SearchSkip, #658). Default 5.
+        save_rejected: A run keeps the rejection table (iNM SaveRejected,
             #658). Default True.
+        view_width: Event1 (#659): the Plot's x view around the event
+            shown (iNM DsplyWin; 0: the whole trace). Default 50.
+        view_fraction: Event1: where the event sits across the view
+            (iNM DsplyFraction). Default 0.5 (centred).
+        search_advance: Event1's Find next: at the end of a trace, go on to
+            the next one (iNM SearchWaveAdvance). Default True.
+        review_advance: Event1's < >: past a trace's first or last event,
+            go on to the previous or next trace's (iNM
+            ReviewWaveAdvance). Default True.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -212,13 +256,19 @@ class NMToolEventConfig(NMToolConfig):
         "xend":                 {"type": float, "default":  math.inf},
         "max_events":         {"type": int,   "default": 0,        "min": 0},
         "level":              {"type": float, "default": 0.0},  # #656
+        "level_given":        {"type": bool,  "default": False},  # #659
         "overwrite":          {"type": bool,  "default": False},  # #656 (was True)
         "results_all_epochs": {"type": bool,  "default": False},
-        # As Igor's Event tab (#658)
+        # As iNM Event tab (#658)
         "search_slope":       {"type": bool,  "default": True},
         "uniqueness_window":  {"type": float, "default": 0.02,  "min": 0.0},
         "search_skip":        {"type": int,   "default": 5,     "min": 0},
         "save_rejected":      {"type": bool,  "default": True},
+        # Event1's stepping and its view of the Plot (#659), as iNM
+        "view_width":         {"type": float, "default": 50.0,  "min": 0.0},
+        "view_fraction":      {"type": float, "default": 0.5,   "min": 0.0, "max": 1.0},
+        "search_advance":     {"type": bool,  "default": True},
+        "review_advance":     {"type": bool,  "default": True},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -273,7 +323,7 @@ class NMToolEvent(NMTool):
         peak_nstdv: Peak N×stdv. Default 1.0.
         peak_limit: Max forward peak search (x-units). Default 3.0.
         search_slope, uniqueness_window, search_skip, save_rejected: as
-            Igor's Event tab (#658), see :class:`NMToolEventConfig`.
+            iNM Event tab (#658), see :class:`NMToolEventConfig`.
         refractory: Minimum inter-event interval (x-units). Default 0.0.
         xbgn: Search start (x-units). Default ``-inf``.
         xend: Search end (x-units). Default ``+inf``.
@@ -321,6 +371,7 @@ class NMToolEvent(NMTool):
         self.__refractory:    float = c.refractory
         self.__max_events:    int   = c.max_events
         self.__level:         float = c.level  # #656
+        self._level_given = False  # set by a script, typed, dragged or suggested (#659)
         self.__search_slope:  bool  = c.search_slope  # #658
         self.__uniqueness_window: float = c.uniqueness_window
         self.__search_skip:   int   = c.search_skip
@@ -809,7 +860,41 @@ class NMToolEvent(NMTool):
         if not math.isfinite(value):
             raise ValueError("level: %r" % value)
         self.__level = float(value)
+        self._level_given = True
         nmch.add_nm_command("%s.level = %r" % (self._name, self.__level))
+
+    @property
+    def level_given(self) -> bool:
+        """A level was set (by a script, typed, dragged or suggested): else
+        the default 0, which suits few traces, and Event1 suggests one (#659)."""
+        return self._level_given
+
+    # Suggest a level this many noise SDs from the baseline (#659)
+    SUGGEST_NOISE_FACTOR = 5.0
+
+    def suggest_level(self, data: NMData, polarity: str | None = None,
+                      xbgn: float | None = None, xend: float | None = None) -> float | None:
+        """A level for *data*'s events (#659), not set: the baseline (the
+        median) + 5 × noise (the median absolute deviation / 0.6745), below
+        it for negative events; just outside the noise, so small events are
+        found too. Within *xbgn* to *xend* (default: the tool's), rounded to
+        3 significant figures of its distance from the baseline. None if
+        *data* is flat (or has no values)."""
+        polarity = self.__polarity if polarity is None else polarity
+        if polarity not in _VALID_POLARITIES:
+            raise ValueError("polarity: %r" % polarity)
+        lo = self._xbgn if xbgn is None else xbgn
+        hi = self._xend if xend is None else xend
+        y = _values_in(data, lo, hi)
+        if y.size == 0:
+            return None
+        baseline = float(np.median(y))
+        distance = self.SUGGEST_NOISE_FACTOR * trace_noise(data, lo, hi)
+        if not distance > 0:
+            return None  # flat: no events nor noise
+        level = baseline - distance if polarity == "negative" else baseline + distance
+        digits = 2 - int(math.floor(math.log10(distance)))
+        return float(round(level, digits))
 
     @property
     def results_all_epochs(self) -> bool:
@@ -823,7 +908,7 @@ class NMToolEvent(NMTool):
             raise TypeError(nmu.type_error_str(value, "results_all_epochs", "bool"))
         self._results_all_epochs = value
 
-    # As Igor's Event tab (#658): each recorded as a command
+    # As iNM Event tab (#658): each recorded as a command
 
     def _set_option(self, name: str, value, kind, check=None) -> None:
         if kind is bool:
@@ -884,9 +969,11 @@ class NMToolEvent(NMTool):
     def next_search_x(self, data: NMData, event_x: float) -> float:
         """Where the search after an event at *event_x* starts (#658): the
         search skip's points past it (at least one), so Find next doesn't
-        find the same event again."""
+        find the same event again; or the refractory period past it, if
+        that's further (#659), so Find next finds the events a run would."""
         delta = abs(float(data.xscale.delta or 1.0))
-        return float(event_x) + max(self.__search_skip, 1) * delta
+        return float(event_x) + max(max(self.__search_skip, 1) * delta,
+                                    self.__refractory)
 
     def _detection_value(self) -> float:
         """Return the active detection value for the current algorithm."""
@@ -953,7 +1040,7 @@ class NMToolEvent(NMTool):
         else:
             events, rejects, criterion = self._detect(data, self._xbgn, self._xend,
                                                       self.__max_events)
-            if not self.__save_rejected:  # Igor's SaveRejected off (#658)
+            if not self.__save_rejected:  # iNM SaveRejected off (#658)
                 rejects = []
         self._events.append(events)
         self._rejects.append(rejects)
@@ -1486,7 +1573,7 @@ class NMToolEvent(NMTool):
     def reject_event(self, toolfolder: NMToolFolder, data: NMData, x: float) -> dict | None:
         """Reject an event of *data* in *toolfolder* (#656): a saved one at
         *x* is moved to the rejection table; a rejected one at *x* is
-        deleted (as Igor's Reject of a rejection); else the next one the
+        deleted (as iNM Reject of a rejection); else the next one the
         search reaches from *x* is added to the rejections. A note says so.
         One command.
 

@@ -120,7 +120,7 @@ def test_data_replaces_it(qtbot):
     assert window.plot_widget.rendered_trace_count == 1
 
 
-@pytest.mark.parametrize("start", ["Main", "Stats", "Fit", "Spike", "Home"])
+@pytest.mark.parametrize("start", ["Main", "Stats", "Fit", "Spike", "Event", "Home"])
 def test_start_with(qtbot, start):
     """Settings › General › Start with: the panel pyNM opens on."""
     manager = NMManager(quiet=True)
@@ -140,7 +140,7 @@ def test_start_with_in_settings(qtbot):
     qtbot.addWidget(dialog)
     combo = dialog.start_tool_combo
     assert [combo.itemText(i) for i in range(combo.count())] == [
-        "Home", "Main", "Stats", "Fit", "Spike"]
+        "Home", "Main", "Stats", "Fit", "Spike", "Event"]
     assert combo.currentData() == "Home"
     combo.setCurrentIndex(combo.findData("Fit"))
     assert manager.settings.start_tool == "Fit"

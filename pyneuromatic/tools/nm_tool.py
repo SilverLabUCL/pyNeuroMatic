@@ -693,7 +693,7 @@ class NMTool:
         batches: list[tuple[list[dict[str, NMObject]], dict | None]],
     ) -> list[tuple[dict, NMToolFolder | None]]:
         """Run the tool once per batch, in turn (e.g. once per epoch set or
-        group, as Igor NeuroMatic's "All Sets" / "All Groups").
+        group, as iNM "All Sets" / "All Groups").
 
         Each batch is ``(targets, run_keys)``; each run is a full
         :meth:`run_all`, so it saves its results under its own subfolder,

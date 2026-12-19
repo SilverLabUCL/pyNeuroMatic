@@ -781,7 +781,7 @@ class NMMainOpRedimension(NMMainOp):
     """Change the number of points in each selected array (in-place).
 
     Truncates when ``n_points`` < current length; pads with ``fill`` when
-    ``n_points`` > current length.  Equivalent to Igor's ``Redimension/N=``.
+    ``n_points`` > current length.
 
     Parameters:
         n_points: New number of points (>= 1).  Default 0 means no change.

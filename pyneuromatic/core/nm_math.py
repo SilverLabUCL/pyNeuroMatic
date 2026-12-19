@@ -635,7 +635,7 @@ def find_level_crossings(
                      samples is still detected even if NaN values lie
                      between them; the two bounding non-NaN samples and
                      their x positions are used to linearly interpolate
-                     the crossing x location (Igor Pro behaviour).
+                     the crossing x location.
                      If False, a NaN sample acts as ``False`` in the
                      ``y > ylevel`` comparison, which silently blocks
                      detection of crossings that span a NaN gap.
@@ -719,7 +719,7 @@ def find_level_crossings(
     x_low  = min(xbgn, xend)
     x_high = max(xbgn, xend)
 
-    # NaN compaction (Igor Pro behaviour): remove NaN samples but keep their
+    # NaN compaction: remove NaN samples but keep their
     # x positions so that a crossing between two non-NaN samples separated by
     # a NaN gap is still detected via linear interpolation of their x values.
     orig_indices = None  # maps compact index → original yarray index
@@ -872,8 +872,8 @@ def find_events_sliding_baseline(
         xend: Search end (x-units). Default None (end of array).
         max_events: Stop after finding this many events. 0 means no limit
             (default).
-        slope: A crossing counts only on the event's slope (#658, Igor's
-            SearchSlope): the data falling through it (negative events) or
+        slope: A crossing counts only on the event's slope (#658):
+            the data falling through it (negative events) or
             rising (positive), its points before and after it on either
             side; else the search moves on a point. Default False.
 
@@ -1901,10 +1901,10 @@ def ks_test(
 ) -> dict:
     """Two-sample Kolmogorov-Smirnov test on two 1-D arrays.
 
-    NaN and Inf values are excluded before testing, matching the Igor
+    NaN and Inf values are excluded before testing, matching iNM
     ``NMKSTest()`` behaviour of removing NaNs before sorting.
 
-    This mirrors the Igor NeuroMatic ``NMKSTest()`` function
+    This mirrors iNM ``NMKSTest()`` function
     (``NM_StatsTabKolmogorov.ipf``), originally written by Dr. Angus
     Silver (UCL) based on *Numerical Recipes*, but now uses 
     ``scipy.stats.ks_2samp`` for p-value calculation.
@@ -1980,7 +1980,7 @@ def stability_test(
     and their array indices. Searches from the largest possible window down to
     ``min_window``, stopping as soon as the largest stable window is found.
 
-    This mirrors the Igor NeuroMatic ``NMStabilityRankOrderTest()`` function
+    This mirrors the iNM ``NMStabilityRankOrderTest()`` function
     (``NM_StatsTabStability.ipf``, pass 1 only), originally written by
     Dr. Angus Silver and Simon Mitchell (UCL), based on *Numerical Recipes in C*,
     but now uses ``scipy.stats.spearmanr`` for p-value calculation.
@@ -2108,7 +2108,7 @@ def match_template(
     criterion crosses a threshold (Clements & Bekkers suggest ±4 for synaptic
     events).
 
-    Ports the core algorithm from the Igor XOP ``MatchTemplate.cpp``
+    Ports the core algorithm from iNM XOP ``MatchTemplate.cpp``
     (``DoWave`` function).
 
     Reference:
@@ -2130,7 +2130,7 @@ def match_template(
         template: 1-D numpy array representing a single-event waveform.
             Must have at least 2 points and be no longer than *data*.
         circular: If True, windows wrap circularly at the end of *data*
-            (equivalent to the ``/C`` flag in the Igor XOP).  The number of
+            (equivalent to the ``/C`` flag in iNM XOP).  The number of
             active positions equals ``len(data)``.  If False (default), only
             positions ``0`` to ``len(data) - len(template)`` are computed;
             the remaining tail is set to zero.

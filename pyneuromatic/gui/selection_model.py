@@ -18,8 +18,8 @@ from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 from pyneuromatic.core.nm_group import group_name
 
 
-# Built-in Epoch Set choice (not a stored set): every epoch (Igor
-# NeuroMatic's "All"). The blank choice (None) is the current epoch, as
+# Built-in Epoch Set choice (not a stored set): every epoch (iNM
+# "All"). The blank choice (None) is the current epoch, as
 # blank Data Set is the current array (#444).
 ALL_EPOCHS = "All"
 BUILTIN_EPOCH_SETS = (ALL_EPOCHS,)
@@ -28,7 +28,7 @@ BUILTIN_EPOCH_SETS = (ALL_EPOCHS,)
 CURRENT_EPOCH = "Current Epoch"
 RESERVED_EPOCH_SET_NAMES = (ALL_EPOCHS, CURRENT_EPOCH)
 
-# Run once per set or per group (Igor NeuroMatic's "All Sets" / "All Groups").
+# Run once per set or per group (iNM "All Sets" / "All Groups").
 # Elsewhere (Table, stepping, counts) they mean the union of the sets
 # (SetX left out) or of the groups.
 ALL_SETS = "All Sets"

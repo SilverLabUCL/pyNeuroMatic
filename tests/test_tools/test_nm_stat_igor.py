@@ -70,12 +70,12 @@ _S_TAU = 20.0   # ms, half-sine duration (peak at T0 + TAU/2 = 20 ms)
 _S_AMP = 1.0    # amplitude (y-units)
 _S_N   = 2001   # points: t = 0 to 40 ms inclusive
 
-# Level-crossing times (ylevel = AMP/2).  Igor NM reference values.
+# Level-crossing times (ylevel = AMP/2).  iNM reference values.
 # Analytical: T0 + TAU/π * arcsin(0.5) = 10 + 10/3 ≈ 13.333 ms (level+)
 #             T0 + TAU - TAU/π * arcsin(0.5) = 30 - 10/3 ≈ 26.667 ms (level-)
 _S_YLEVEL            = _S_AMP / 2.0   # = 0.5
-_S_LEVEL_PLUS_X_IGOR  = 13.333337     # Igor NM result (ms)
-_S_LEVEL_MINUS_X_IGOR = 26.666662     # Igor NM result (ms)
+_S_LEVEL_PLUS_X_IGOR  = 13.333337     # iNM result (ms)
+_S_LEVEL_MINUS_X_IGOR = 26.666662     # iNM result (ms)
 
 # Rise/fall time percentages.
 # risetime:  p0=10 (lower), p1=90 (higher) — p0 < p1 required
@@ -87,17 +87,17 @@ _S_P0_FALL = 90.0   # % (NOTE: p0 > p1 for falltime)
 _S_P1_FALL = 10.0   # %
 _S_P0_DECAY = 36.79   # % (Igor's rounded 1/e default; exact = nmsf.DECAY_TIME_DEFAULT_PCT)
 
-# Rise/fall time and slope.  Igor NM reference values.
+# Rise/fall time and slope.  iNM reference values.
 # Analytical rise time: TAU/π * (arcsin(0.9) - arcsin(0.1)) ≈ 6.491 ms
 # Analytical slope: (0.8 * AMP) / risetime ≈ 0.123 /ms (endpoint formula)
 # Regression slope differs because np.polyfit fits all points in the window.
-_S_RISETIME_IGOR  = 6.491004    # Igor NM result (ms); fall time is identical (symmetric)
-_S_RISESLOPE_IGOR = 0.12547222  # Igor NM regression slope (positive, rising edge)
+_S_RISETIME_IGOR  = 6.491004    # iNM result (ms); fall time is identical (symmetric)
+_S_RISESLOPE_IGOR = 0.12547222  # iNM regression slope (positive, rising edge)
 
-_S_DECAYTIME_IGOR = 7.6015363   # Igor NM decay-time result for p1=36.79% (1/e)
+_S_DECAYTIME_IGOR = 7.6015363   # iNM decay-time result for p1=36.79% (1/e)
 
 # FWHM = 2*TAU/3 (exact for half-sine, p0=p1=50%) ≈ 13.333 ms
-_S_FWHM_IGOR = 13.333325        # Igor NM result (ms)
+_S_FWHM_IGOR = 13.333325        # iNM result (ms)
 
 # NMStatWin win-dict base shared by all rise/fall/FWHM tests
 _S_WIN_BASE = {
@@ -291,7 +291,7 @@ class TestIgorLevelCrossings(unittest.TestCase):
 
 
 class TestIgorRiseTime(unittest.TestCase):
-    """Compare rise-time stat against Igor NeuroMatic results for RecordA0."""
+    """Compare rise-time stat against iNM for RecordA0."""
 
     # TODO: add Igor rise-time results here
 
@@ -300,7 +300,7 @@ class TestIgorRiseTime(unittest.TestCase):
 
 
 class TestIgorFallTime(unittest.TestCase):
-    """Compare fall-time stat against Igor NeuroMatic results for RecordA0."""
+    """Compare fall-time stat against iNM for RecordA0."""
 
     # TODO: add Igor fall-time results here
 
@@ -309,7 +309,7 @@ class TestIgorFallTime(unittest.TestCase):
 
 
 class TestIgorFWHM(unittest.TestCase):
-    """Compare FWHM stat against Igor NeuroMatic results for RecordA0."""
+    """Compare FWHM stat against iNM for RecordA0."""
 
     # TODO: add Igor FWHM results here
 
@@ -521,7 +521,7 @@ class TestSineWaveDecayTime(unittest.TestCase):
         return w.compute(_SINE_DATA)
 
     def test_decaytime_delta_x(self):
-        # Time from peak to 36.79% (≈1/e) level ≈ 7.6015 ms (Igor NM value)
+        # Time from peak to 36.79% (≈1/e) level ≈ 7.6015 ms (iNM value)
         results = self._compute({"name": "decaytime+", "p0": _S_P0_DECAY})
         r = _dx_result(results)
         self.assertAlmostEqual(r["dx"], _S_DECAYTIME_IGOR, places=3)

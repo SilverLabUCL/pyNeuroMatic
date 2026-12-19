@@ -47,6 +47,7 @@ class PlotMark:
     size: int = 9  # points: symbol size (pixels)
     outline: str | None = None  # points: their edge, if not *color*
     key: str = ""  # points: clickable, the tool told (mark_clicked) (#602)
+    width: float | None = None  # lines: pixels, if not the default (e.g. 1: thin, #659)
 
     def __post_init__(self) -> None:
         if self.kind not in ("line", "points", "residuals"):
@@ -116,7 +117,8 @@ class MarkOverlay(QtCore.QObject):
         self._draw_residuals([m for m in marks if m.kind == "residuals"], pane)
         for mark in (m for m in marks if m.kind != "residuals"):
             # A solid level stands out over a noisy trace; a dashed one is a guide
-            pen = pg.mkPen(mark.color, width=1.5 if mark.dashed else 2.5,
+            width = mark.width if mark.width is not None else (1.5 if mark.dashed else 2.5)
+            pen = pg.mkPen(mark.color, width=width,
                            style=QtCore.Qt.PenStyle.DashLine if mark.dashed
                            else QtCore.Qt.PenStyle.SolidLine)
             if mark.kind == "points":

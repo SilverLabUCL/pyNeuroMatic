@@ -169,7 +169,7 @@ class InfoPanel(QtWidgets.QScrollArea):
         self.title_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        # Data arrays: their details, or basic statistics (as in Igor's browser)
+        # Data arrays: their details, or basic statistics
         self.details_button = QtWidgets.QToolButton(self._body)
         self.details_button.setText("Details")
         self.details_button.setToolTip("Points, type, scales, data series and sets")
@@ -516,7 +516,7 @@ class InfoPanel(QtWidgets.QScrollArea):
         return data.xscale.start + data.xscale.delta * numpy.arange(n)
 
     def _show_data_stats(self, data: NMData) -> None:
-        """Basic statistics, as Igor's WaveStats (NaNs ignored)."""
+        """Basic statistics (NaNs ignored)."""
         array = data.nparray
         if array is None or array.size == 0:
             self._add_row("Stats", "No data")
@@ -541,7 +541,7 @@ class InfoPanel(QtWidgets.QScrollArea):
         for label, value, find in (("Min", stats["min"], numpy.nanargmin),
                                    ("Max", stats["max"], numpy.nanargmax)):
             text = _value_text(value, yunits)
-            if array.ndim == 1:  # where it is, like Igor's V_minloc / V_maxloc
+            if array.ndim == 1:  # where it is
                 text += f" at {self._x_at(data, int(find(values)))}"
             self._add_row(label, text)
 

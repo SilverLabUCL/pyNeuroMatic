@@ -4,11 +4,11 @@ Axograph file format reader.
 
 Supports Axograph X files (.axgx) and classic Axograph files (.axgd).
 
-Part of pyNeuroMatic, a Python implementation of NeuroMatic for analyzing,
+Part of pyNeuroMatic, a Python implementation of NeuroMatic (iNM) for analyzing,
 acquiring and simulating electrophysiology data.
 
 References:
-    - NeuroMatic Igor import: NM_ImportAxograph.ipf
+    - iNM import: NM_ImportAxograph.ipf
     - axographio Python library
 """
 from __future__ import annotations

@@ -187,7 +187,7 @@ def test_app_window_builds_shell(qtbot, nm):
     assert win.context_panel.currentWidget() is win.plot_widget
     assert win.plot_widget.view_tabs is win.table_panel.view_tabs is win.view_tabs
     assert isinstance(win.browser_widget, FolderBrowserWidget)
-    assert win.tool_rail.tool_names() == ["Home", "Main", "Stats", "Fit", "Spike"]  # #592
+    assert win.tool_rail.tool_names() == ["Home", "Main", "Stats", "Fit", "Spike", "Event"]  # #592, #659
     assert win.tool_workspace.currentWidget() is win.home_panel  # Start with: Home
     win.show()
     qtbot.waitUntil(lambda: win.workspace_splitter.width() > 0)
