@@ -1,7 +1,7 @@
 """Event2: the Event tool's saved results (#666), on the shared results panel.
 
 Choose an Event subfolder (Folder) and an array in it (Array): an event
-table column (EV_x, EV_amp...: a row per event), a rejection table column
+table column (EV_x, EV_peak...: a row per event), a rejection table column
 (EVR_...), or a row array (EV_count, EV_reject_count, EV_rate: a row per
 epoch). Array ⋯ › Plot plots the chosen array: an event or rejection
 column against the event number, a row array against its epochs (Plot x:
@@ -29,13 +29,13 @@ TABLE_EVENTS, TABLE_REJECTED, TABLE_EPOCHS = "events", "rejected", "epochs"
 
 # Each table's columns: the shorter set (the decision in #666), or all
 # (Settings › Event › "Event2: all event table columns", with each time's y)
-SHORT_EVENT_COLUMNS = ("x", "onset", "peak", "amp", "epoch")
+SHORT_EVENT_COLUMNS = ("x", "onset", "peak", "epoch")  # no amplitude (#668)
 SHORT_REJECT_COLUMNS = ("x", "onset", "peak", "epoch")
 EVENT_ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate")
 
 # Column headers (the array names less their prefix, but clearer)
 _HEADERS = {"x": "time", "y": "time y", "onset": "onset", "onset_y": "onset y",
-            "peak": "peak", "peak_y": "peak y", "base": "baseline", "amp": "amp",
+            "peak": "peak", "peak_y": "peak y", "base": "baseline",
             "epoch": "epoch", "count": "count", "reject_count": "rejected",
             "rate": "rate"}
 
@@ -234,7 +234,7 @@ class Event2Panel(ResultsPanel):
 
     def default_array(self) -> str | None:
         names = self._array_names()
-        for name in ("EV_amp", "EV_count"):
+        for name in ("EV_x", "EV_count"):
             if name in names:
                 return name
         return names[0] if names else None
@@ -307,8 +307,8 @@ class Event2Panel(ResultsPanel):
             self.details.setPlainText(text)
 
     def summary_text(self, toolfolder: NMToolFolder) -> str:
-        """The subfolder in a line, e.g. "3 epochs, 42 events (5 rejected),
-        mean amp -11.6 pA, mean rate 21.0 Hz"."""
+        """The subfolder in a line, e.g. "3 epochs (2 with events), 42 events
+        (5 rejected), mean rate 21.0 Hz"; no amplitude (#668)."""
         def values(name):
             data = toolfolder.data.get(name)
             if data is None or data.nparray is None:
@@ -317,16 +317,15 @@ class Event2Panel(ResultsPanel):
 
         counts, _ = values("EV_count")
         rejects, _ = values("EV_reject_count")
-        amps, amp_units = values("EV_amp")
         rates, rate_units = values("EV_rate")
         n_epochs = int(np.isfinite(counts).sum())
+        with_events = int((np.nan_to_num(counts) > 0).sum())
         n = int(np.nansum(counts)) if counts.size else 0
         n_rejected = int(np.nansum(rejects)) if rejects.size else 0
-        parts = [f"{n_epochs} epoch{'s' * (n_epochs != 1)}",
+        parts = [f"{n_epochs} epoch{'s' * (n_epochs != 1)} ({with_events} with events)",
                  f"{n} event{'s' * (n != 1)} ({n_rejected} rejected)"]
         text = self.tables._value_text
-        for label, array, units in (("mean amp", amps, amp_units),
-                                    ("mean rate", rates, rate_units)):
+        for label, array, units in (("mean rate", rates, rate_units),):
             finite = array[np.isfinite(array)]
             if finite.size:
                 parts.append(f"{label} {text(float(finite.mean()))}"

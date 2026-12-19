@@ -147,16 +147,16 @@ def _rate_units(xunits: str | None) -> tuple[float, str | None]:
 
 _COLUMN_LABELS = {"x": "Time", "y": "Crossing", "onset": "Onset", "onset_y": "Onset",
                   "peak": "Peak", "peak_y": "Peak", "base": "Baseline",
-                  "amp": "Amplitude", "epoch": "Epoch"}
+                  "epoch": "Epoch"}
 
 
 def _write_table(folder, prefix: str, columns, rows: list[dict], xunits: str,
                  yunits: str) -> None:
     """Table *prefix* (EV_, EVR_) of *rows* in *folder*: an array per column,
-    a row each; times in *xunits*, the baseline and amplitude in *yunits*."""
+    a row each; times in *xunits*, the y values and baseline in *yunits*."""
     for column in columns:
         units = (xunits if column in ("x", "onset", "peak") else
-                 yunits if column in ("y", "onset_y", "peak_y", "base", "amp") else None)
+                 yunits if column in ("y", "onset_y", "peak_y", "base") else None)
         values = np.array([row[column] for row in rows], dtype=float)
         array = folder.data.get(prefix + column)
         if array is None:
@@ -227,8 +227,8 @@ class NMToolEventConfig(NMToolConfig):
         find_next_after_deleting: Event1's Edit: after Reject or Delete,
             Find next (iNM FindNextAfterDeleting). Default True.
         table_all_columns: Event2's event and rejection tables (#666): every
-            column (each time's y, the baseline), else time, onset, peak,
-            amplitude and epoch. Default False.
+            column (each time's y, the baseline), else time, onset, peak and
+            epoch. Default False.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -298,8 +298,10 @@ class NMToolEvent(NMTool):
     After a run (``nm.event.run_selection(...)``), the events are saved in a
     new Event subfolder (e.g. ``Event_Record_A_All_0``, #656) as an event
     table, a row per event: ``EV_x`` (the threshold crossing), ``EV_onset``,
-    ``EV_peak``, ``EV_base`` (the baseline average), ``EV_amp`` (the peak's
-    value less the baseline) and ``EV_epoch``; the events rejected (an
+    ``EV_peak``, ``EV_base`` (the baseline average), each time's y
+    (``EV_y``, ``EV_onset_y``, ``EV_peak_y``) and ``EV_epoch``; no amplitude
+    (#668: none is right for every event; measure the events' waveforms in
+    Stats); the events rejected (an
     onset or peak not found) in a rejection table, ``EVR_x``, ``EVR_onset``,
     ``EVR_peak``, ``EVR_epoch``; and a row per epoch analysed: ``EV_count``,
     ``EV_reject_count``, ``EV_rate``, ``EV_epoch_num``, ``EV_data_names``.
@@ -347,7 +349,9 @@ class NMToolEvent(NMTool):
     TOOLFOLDER_PREFIX = "Event_"  # its results subfolders (#656)
     # The event table and the rejection table (#656): their columns
     # Each time with its data value (#658): EV_x, EV_y, EV_onset, EV_onset_y...
-    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "amp", "epoch")
+    # No amplitude (#668): no one measure suits every event (a baseline on an
+    # earlier event's decay, a noisy onset); the events' waveforms in Stats
+    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch")
     REJECT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "epoch")
     ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
                   "EV_data_names")
@@ -1053,7 +1057,7 @@ class NMToolEvent(NMTool):
     def run(self) -> bool:
         """Find events in the current NMData array, as plotted (its channel's
         filters and transforms, as Spike and Stats): each accepted event's
-        x, onset, peak, baseline and amplitude, and the rejected ones (an
+        x, onset, peak and baseline (and their y values), and the rejected ones (an
         onset or peak not found).
 
         Returns:
@@ -1098,7 +1102,7 @@ class NMToolEvent(NMTool):
                 max_events: int = 0) -> tuple[list[dict], list[dict], np.ndarray | None]:
         """*data*'s events from *xbgn* to *xend* with the tool's settings:
         (accepted, rejected, match criterion); each event a dict of x,
-        onset, peak (NaN if not searched or found), base and amp."""
+        onset, peak (NaN if not searched or found) and base."""
         res = find_events_nmdata(
             data,
             algorithm=self.__algorithm,
@@ -1136,16 +1140,10 @@ class NMToolEvent(NMTool):
         """An accepted event at *x*: its onset and peak (NaN if not searched
         or found), its baseline (the average over the baseline window,
         baseline_avg wide, centred baseline_dt before *x*; the point there,
-        if 0) and amplitude (the data at its peak less its baseline; NaN
-        without a peak), #656."""
+        if 0), #656, and each time's y (#658). No amplitude (#668)."""
         base = event_baseline(data, x, self.__baseline_avg, self.__baseline_dt)
-        peak = _nan(peak)
-        amp = math.nan
-        if math.isfinite(peak) and math.isfinite(base):
-            y = _y_at(data, peak)
-            amp = y - base if math.isfinite(y) else math.nan
-        return _with_y(data, {"x": float(x), "onset": _nan(onset), "peak": peak,
-                              "base": base, "amp": amp})
+        return _with_y(data, {"x": float(x), "onset": _nan(onset), "peak": _nan(peak),
+                              "base": base})
 
     def discard_last(self) -> None:
         """Drop the events of the data array :meth:`run` just analysed (an
@@ -1267,7 +1265,7 @@ class NMToolEvent(NMTool):
     def _write_results_to_numpy(self) -> NMToolFolder | None:
         """The run's subfolder (``Event_{series}_{channel}_{epochs}_N``,
         #656): its note (how the run was made), the event table (``EV_x``,
-        ``EV_onset``, ``EV_peak``, ``EV_base``, ``EV_amp``, ``EV_epoch``:
+        ``EV_onset``, ``EV_peak``, ``EV_base``, each time's y, ``EV_epoch``:
         a row per event, in epoch then time order), the rejection table
         (``EVR_x``, ``EVR_onset``, ``EVR_peak``, ``EVR_epoch``) and a row per
         epoch analysed: ``EV_count``, ``EV_reject_count``, ``EV_rate``
@@ -1361,8 +1359,8 @@ class NMToolEvent(NMTool):
 
         Returns:
             Dict with keys ``"t_event"``, ``"t_onset"`` and ``"t_peak"``
-            (float or None), ``"base"`` and ``"amp"`` (float, NaN if not
-            found; #656), ``"y"``, ``"onset_y"``, ``"peak_y"`` (the data at
+            (float or None), ``"base"`` (float, NaN if not found; #656;
+            no amplitude, #668), ``"y"``, ``"onset_y"``, ``"peak_y"`` (the data at
             each, NaN if not found; #658), ``"accepted"`` (bool) and ``"match_criterion"``
             (np.ndarray or None for template). None if no event is found.
         """
@@ -1377,7 +1375,7 @@ class NMToolEvent(NMTool):
         if first is None:
             return None
         event, accepted = first
-        if not accepted:  # its baseline and amplitude, as an accepted one's
+        if not accepted:  # its baseline, as an accepted one's
             event = self._event(data, event["x"], _none(event["onset"]),
                                 _none(event["peak"]))
         return {
@@ -1385,7 +1383,6 @@ class NMToolEvent(NMTool):
             "t_onset": _none(event["onset"]),
             "t_peak": _none(event["peak"]),
             "base": event["base"],
-            "amp": event["amp"],
             "y": event["y"],  # the data at each (#658), NaN if not found
             "onset_y": event["onset_y"],
             "peak_y": event["peak_y"],

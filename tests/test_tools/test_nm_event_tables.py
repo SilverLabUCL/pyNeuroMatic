@@ -1,6 +1,7 @@
 """The Event tool's core, as Spike's and Fit's (#656): run_selection into an
 Event subfolder (Event_Record_A_All_0) with a run note; an event table (EV_x,
-EV_onset, EV_peak, EV_base, EV_amp, EV_epoch), a rejection table (EVR_) and a
+EV_onset, EV_peak, EV_base, each time's y, EV_epoch; no amplitude, #668), a
+rejection table (EVR_) and a
 row per epoch (EV_count, EV_reject_count, EV_rate, EV_epoch_num,
 EV_data_names); save_event, reject_event, delete_event and new_results, each
 one command; Level detection; Overwrite off by default."""
@@ -89,8 +90,11 @@ def test_a_run_on_a_data_series():
         assert _col(tf, "EV_onset")[row] == pytest.approx(t0, abs=0.6)
         assert _col(tf, "EV_peak")[row] == pytest.approx(t0 + T_PEAK, abs=0.5)
         assert _col(tf, "EV_base")[row] == pytest.approx(0.0, abs=0.3)
-        assert _col(tf, "EV_amp")[row] == pytest.approx(-SIZE * PEAK, abs=0.8)
-    assert tf.data["EV_x"].yscale.units == "ms" and tf.data["EV_amp"].yscale.units == "pA"
+        # The peak's y less the baseline: the event's size here (isolated)
+        assert (_col(tf, "EV_peak_y")[row] - _col(tf, "EV_base")[row]
+                == pytest.approx(-SIZE * PEAK, abs=0.8))
+    assert tf.data["EV_x"].yscale.units == "ms" and tf.data["EV_peak_y"].yscale.units == "pA"
+    assert "EV_amp" not in tf.data  # no amplitude (#668)
     # A row per epoch
     assert list(_col(tf, "EV_count")) == [3, 2]
     assert list(_col(tf, "EV_reject_count")) == [0, 0]
@@ -116,7 +120,7 @@ def test_onset_and_peak_not_searched():
     nm.event.run_selection(series, channel="A", epochs="all")
     tf = nm.event.toolfolder
     assert np.isnan(_col(tf, "EV_onset")).all() and np.isnan(_col(tf, "EV_peak")).all()
-    assert np.isnan(_col(tf, "EV_amp")).all()  # no peak, no amplitude
+    assert np.isnan(_col(tf, "EV_peak_y")).all()  # no peak, no peak y
     assert np.isfinite(_col(tf, "EV_base")).all()
 
 
@@ -165,7 +169,7 @@ def test_recorded_commands_run_again():
     for command in commands:
         exec(command, {"nm": other})
     again = other_folder.toolfolders[tf.name]
-    for name in ("EV_x", "EV_amp", "EVR_x", "EV_count", "EV_reject_count"):
+    for name in ("EV_x", "EV_peak_y", "EVR_x", "EV_count", "EV_reject_count"):
         np.testing.assert_allclose(_col(again, name), _col(tf, name))
 
 
@@ -263,11 +267,12 @@ def test_find_next_event_the_first_reached():
     data = series.channels["A"].data[0]
     found = ev.find_next_event(data, 0.0)
     assert found["accepted"] and found["t_event"] == pytest.approx(30.0, abs=1.0)
-    assert found["amp"] == pytest.approx(-SIZE * PEAK, abs=0.8)
+    assert found["peak_y"] - found["base"] == pytest.approx(-SIZE * PEAK, abs=0.8)
+    assert "amp" not in found  # no amplitude (#668)
     ev.peak_limit = 0.05  # none accepted now: the first, rejected
     found = ev.find_next_event(data, 50.0)
     assert not found["accepted"] and found["t_event"] == pytest.approx(90.0, abs=1.0)
-    assert found["t_peak"] is None and math.isnan(found["amp"])
+    assert found["t_peak"] is None and math.isnan(found["peak_y"])
     assert ev.find_next_event(data, 195.0) is None
 
 
@@ -355,7 +360,6 @@ def test_y_values():
             expected = np.interp(_col(tf, t)[row], x, data.nparray)
             assert _col(tf, y)[row] == pytest.approx(expected)
     assert _col(tf, "EV_y")[0] < -5.0 + 0.3  # past the 5 pA threshold, below baseline
-    np.testing.assert_allclose(_col(tf, "EV_peak_y") - _col(tf, "EV_base"), _col(tf, "EV_amp"))
     assert tf.data["EV_y"].yscale.units == "pA"
     # Not searched: NaN
     ev.peak_search = False
@@ -442,7 +446,6 @@ def test_search_skip_and_find_next():
     second = ev.find_next_event(data, after)
     assert second["t_event"] == pytest.approx(90.0, abs=1.0)
     assert {"y", "onset_y", "peak_y"} <= set(first)
-    assert first["peak_y"] == pytest.approx(first["base"] + first["amp"])
     ev.search_skip = 0  # at least a point
     assert ev.next_search_x(data, 30.0) == pytest.approx(30.0 + DT)
 
@@ -616,4 +619,5 @@ def test_rejected_for_its_onset_still_has_its_peak():
     data = series.channels["A"].data[0]
     found = ev.find_next_event(data, 0.0)  # the same in Find next
     assert not found["accepted"] and found["t_onset"] is None
-    assert found["t_peak"] is not None and math.isfinite(found["amp"])
+    assert found["t_peak"] is not None and math.isfinite(found["peak_y"])
+
