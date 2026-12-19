@@ -61,8 +61,8 @@ def window(qtbot, monkeypatch):
 
 
 def test_every_tool_tab_is_registered_from_the_list(window):
-    assert window.tool_names == ["Home", "Main", "Stats", "Fit", "Spike"]  # Home: not a tool
-    assert list(window.tool_tabs) == ["Main", "Stats", "Fit", "Spike"]
+    assert window.tool_names == ["Home", "Main", "Stats", "Fit", "Spike", "Event"]  # Home: not a tool
+    assert list(window.tool_tabs) == ["Main", "Stats", "Fit", "Spike", "Event"]
     for name, tab in window.tool_tabs.items():
         assert window.tool_workspace.indexOf(tab) == window.tool_rail.index_for_name(name)
 
@@ -107,7 +107,7 @@ def test_view_requested_shows_the_view(window):
 def test_settings_page_and_button(window):
     full = window.tool_tabs["Spike"]
     dialog = window.settings_dialog()
-    assert dialog.page_titles() == ["General", "Plot", "Table", "Stats", "Fit", "Spike"]
+    assert dialog.page_titles() == ["General", "Plot", "Table", "Stats", "Fit", "Spike", "Event"]
     dialog.tool_checkboxes["Spike"]["option"].setChecked(True)
     assert full.option is True
 

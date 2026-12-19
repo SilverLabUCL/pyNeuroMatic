@@ -10,6 +10,7 @@ from __future__ import annotations
 import bisect
 import ctypes
 import ctypes.util
+import math
 import sys
 from math import sin
 from pathlib import Path
@@ -73,6 +74,7 @@ from pyneuromatic.gui.tier_actions import (
 from pyneuromatic.gui.stats_tab import StatsToolTab
 from pyneuromatic.gui.fit_tab import FitToolTab
 from pyneuromatic.gui.home_panel import LOGO_RED, HomePanel, simulated_ampa
+from pyneuromatic.gui.event_tab import EventToolTab
 from pyneuromatic.gui.spike_tab import SpikeToolTab
 from pyneuromatic.gui.main_tab import MainToolTab
 from pyneuromatic.gui.tool_tab import ToolTabWidget
@@ -92,7 +94,7 @@ APP_NAME = "pyNeuroMatic"
 # window registers each the same way: see ToolTabWidget and _register_tool_tab.
 HOME = "Home"  # the rail's first panel, not a tool (#592)
 TOOL_TABS = {"Main": MainToolTab, "Stats": StatsToolTab, "Fit": FitToolTab,
-             "Spike": SpikeToolTab}
+             "Spike": SpikeToolTab, "Event": EventToolTab}
 
 
 ICONS = Path(__file__).resolve().parent / "icons"
@@ -996,6 +998,30 @@ class PlotPanel(QtWidgets.QWidget):
         """Fit the axes to the plotted data again (after zooming or panning)."""
         if self.plot_widget is not None:
             self.plot_widget.enableAutoRange()
+
+    def show_x_view(self, xbgn: float, xend: float) -> None:
+        """Show x from *xbgn* to *xend*, y fitted to the trace shown there
+        (e.g. Event1's view around an event, #659); not a range (e.g. a
+        width of 0): the whole trace."""
+        if self.plot_widget is None:
+            return
+        if not (math.isfinite(xbgn) and math.isfinite(xend) and xend > xbgn):
+            self.plot_widget.enableAutoRange()
+            return
+        view = self.plot_widget.getPlotItem().getViewBox()
+        view.setXRange(xbgn, xend, padding=0)
+        data = self.shown_trace
+        if data is None or data.nparray is None or data.nparray.size == 0:
+            return
+        x = np.asarray(self._x_values(data), dtype=float)
+        y = np.asarray(data.nparray, dtype=float)
+        inside = (x >= xbgn) & (x <= xend) & np.isfinite(y)
+        if not inside.any():
+            return
+        low, high = float(y[inside].min()), float(y[inside].max())
+        if high == low:
+            low, high = low - 1.0, high + 1.0
+        view.setYRange(low, high, padding=0.05)
 
     # --- stepping -------------------------------------------------------
 
@@ -2381,6 +2407,7 @@ class NMAppWindow(QtWidgets.QMainWindow):
         tab.results_changed.connect(self.selection_strip.refresh_options)
         tab.view_requested.connect(lambda view, n=name: self._show_tool_view(n, view))
         tab.trace_step_requested.connect(self.plot_widget._go_to)  # as < > (#581)
+        tab.x_view_requested.connect(self.plot_widget.show_x_view)  # e.g. Event1's (#659)
         if hasattr(tab, "set_step_enabled"):  # its own < > (Fit1's, #587)
             plot = self.plot_widget
             tab.set_step_icons(_navigator_icon("previous", plot.palette()),

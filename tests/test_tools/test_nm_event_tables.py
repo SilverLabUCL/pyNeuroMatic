@@ -311,7 +311,7 @@ def test_event_baseline():
     assert math.isnan(event_baseline(data, -100.0, 1.0, 2.0))
 
 
-# --- As Igor's Event tab (#658) -------------------------------------------------
+# --- As iNM Event tab (#658) -------------------------------------------------
 
 def test_igors_defaults_and_settings():
     config = NMToolEventConfig()
@@ -453,3 +453,41 @@ def test_save_rejected_off():
     tf = ev.toolfolder
     assert len(_col(tf, "EVR_x")) == 0 and len(_col(tf, "EV_x")) == 0
     assert list(_col(tf, "EV_reject_count")) == [0, 0]
+
+
+def test_next_search_x_refractory():
+    """#659: the search skip's points past an event, or refractory if further."""
+    import numpy as np
+    from pyneuromatic.core.nm_data import NMData
+    from pyneuromatic.tools.nm_tool_event import NMToolEvent
+    tool = NMToolEvent()
+    data = NMData(name="d", nparray=np.zeros(10), xscale={"delta": 0.1})
+    assert tool.next_search_x(data, 1.0) == pytest.approx(1.5)  # skip 5
+    tool.refractory = 2.0
+    assert tool.next_search_x(data, 1.0) == pytest.approx(3.0)
+    tool.refractory = 0.2
+    assert tool.next_search_x(data, 1.0) == pytest.approx(1.5)
+
+
+def test_suggest_level():
+    """#659: the baseline (median) + 5 x noise (MAD / 0.6745), below it for
+    negative events; 3 significant figures of the distance; None if flat."""
+    import numpy as np
+    from pyneuromatic.core.nm_data import NMData
+    from pyneuromatic.tools.nm_tool_event import NMToolEvent
+    tool = NMToolEvent()
+    y = np.random.default_rng(1).normal(-70.0, 0.5, 5000)
+    y[1000:1050] -= 8  # an event: barely moves the median or MAD
+    data = NMData(name="d", nparray=y, xscale={"delta": 0.1})
+    baseline = np.median(y)
+    noise = np.median(np.abs(y - baseline)) / 0.6745
+    assert not tool.level_given
+    assert tool.suggest_level(data) == pytest.approx(baseline + 5 * noise, abs=0.01)
+    level = tool.suggest_level(data, polarity="negative")
+    assert level == pytest.approx(baseline - 5 * noise, abs=0.01)
+    assert -73.0 < level < -72.0
+    assert not tool.level_given  # suggested, not set
+    flat = NMData(name="f", nparray=np.full(10, 3.0), xscale={"delta": 0.1})
+    assert tool.suggest_level(flat) is None
+    tool.level = level
+    assert tool.level_given

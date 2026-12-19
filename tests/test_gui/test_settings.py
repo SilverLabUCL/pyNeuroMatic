@@ -44,7 +44,7 @@ def test_settings_menu_item(app):
 def test_pages(app):
     dialog = app.settings_dialog()
     pages = [dialog.page_list.item(i).text() for i in range(dialog.page_list.count())]
-    assert pages == ["General", "Plot", "Table", "Main", "Stats", "Fit", "Spike"]  # Fit: #571
+    assert pages == ["General", "Plot", "Table", "Main", "Stats", "Fit", "Spike", "Event"]  # Fit: #571; Event: #659
     assert dialog.nan_buttons["NaN"].isChecked()
 
 

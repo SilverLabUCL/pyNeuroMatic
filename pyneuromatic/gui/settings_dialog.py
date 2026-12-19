@@ -192,7 +192,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
         # One page per tool: its options
         self.tool_checkboxes: dict[str, dict[str, QtWidgets.QCheckBox]] = {}
-        self.tool_spinboxes: dict[str, dict[str, QtWidgets.QSpinBox]] = {}
+        self.tool_spinboxes: dict[str, dict[str, QtWidgets.QAbstractSpinBox]] = {}
         self.tool_combos: dict[str, dict[str, QtWidgets.QComboBox]] = {}
         for title, tab in tool_pages or []:
             page = QtWidgets.QWidget(self)
@@ -228,10 +228,15 @@ class SettingsDialog(QtWidgets.QDialog):
                     page_layout.addLayout(row)
                     combos[key] = combo
                     continue
-                # A number: (key, label, value, tip, (minimum, maximum))
+                # A number: (key, label, value, tip, (minimum, maximum)); a
+                # float's box has decimals (#659: e.g. Event's uniqueness window)
                 row = QtWidgets.QHBoxLayout()
                 row.addWidget(QtWidgets.QLabel(label, page))
-                spin = QtWidgets.QSpinBox(page)
+                if isinstance(value, float):
+                    spin = QtWidgets.QDoubleSpinBox(page)
+                    spin.setDecimals(option[5] if len(option) > 5 else 3)
+                else:
+                    spin = QtWidgets.QSpinBox(page)
                 # Set when typing is done, not each digit: one command (e.g.
                 # nm.fit.maxfev = 2000, not 2, 20, 200, 2000)
                 spin.setKeyboardTracking(False)

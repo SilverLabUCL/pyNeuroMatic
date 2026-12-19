@@ -32,7 +32,8 @@ except ImportError:  # pragma: no cover - optional GUI dependency
 @dataclass
 class PlotRange:
     """One X range of a tool, e.g. ("window", "w0", 10.0, 20.0, "#2563eb");
-    with *line*, one line at *xbgn* (*xend* the same)."""
+    with *line*, one line at *xbgn* (*xend* the same); *dashed*, a line
+    drawn dashed and thin (a cursor, e.g. Event1's search time, #659)."""
 
     key: str
     label: str
@@ -40,6 +41,7 @@ class PlotRange:
     xend: float
     color: str
     line: bool = False
+    dashed: bool = False
 
 
 def snap(x_values: np.ndarray, value: float) -> float:
@@ -172,8 +174,13 @@ class RangeOverlay(QtCore.QObject):
         if plot_range.line:
             region.blockSignals(True)
             region.setValue(drawn[0])
-            region.setPen(pg.mkPen(color, width=self.EDGE_WIDTH))
-            region.setHoverPen(pg.mkPen(color, width=self.EDGE_HOVER_WIDTH))
+            if plot_range.dashed:  # a cursor: thin, dashed
+                dash = QtCore.Qt.PenStyle.DashLine
+                region.setPen(pg.mkPen(color, width=1, style=dash))
+                region.setHoverPen(pg.mkPen(color, width=self.EDGE_HOVER_WIDTH, style=dash))
+            else:
+                region.setPen(pg.mkPen(color, width=self.EDGE_WIDTH))
+                region.setHoverPen(pg.mkPen(color, width=self.EDGE_HOVER_WIDTH))
             region.setToolTip(f"{plot_range.label}: drag it" if self._movable
                               else plot_range.label)
             region.blockSignals(False)

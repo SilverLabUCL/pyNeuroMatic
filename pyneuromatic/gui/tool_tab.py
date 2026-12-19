@@ -164,6 +164,9 @@ class ToolTabWidget(QtWidgets.QWidget):
     # Step the Plot's trace, as its buttons: "next", "previous", "first" or
     # "last" (e.g. Fit1's Save, auto advance, #581)
     trace_step_requested = QtCore.pyqtSignal(str)
+    # Show the Plot's x from xbgn to xend, its y fitted to the trace there
+    # (e.g. Event1's view around the event shown, #659)
+    x_view_requested = QtCore.pyqtSignal(float, float)
 
     # Run in green; Cancel (while running) in red, the app's error red
     RUN_COLOR = "#15803d"

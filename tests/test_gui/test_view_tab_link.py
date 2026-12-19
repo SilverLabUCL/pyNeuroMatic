@@ -13,7 +13,7 @@ from pyneuromatic.gui.app_window import NMAppWindow  # noqa: E402
 
 pytestmark = pytest.mark.gui
 
-TOOLS = ["Main", "Stats", "Fit", "Spike"]
+TOOLS = ["Main", "Stats", "Fit", "Spike"]  # Event: no results tab until Event2 (step 4)
 
 
 def _window(qtbot, series=True):
