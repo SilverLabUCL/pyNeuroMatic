@@ -136,6 +136,110 @@ def trace_noise(data: NMData, xbgn: float = -math.inf, xend: float = math.inf) -
     return float(np.median(np.abs(y - np.median(y)))) / 0.6745
 
 
+# Event waveforms (#670): each event's waveform, a window of its recording
+# aligned on its crossing (or onset, peak), saved as a data series in its
+# subfolder or folder, as Spike's (#617, #654): EVT_ (as SPK_); the rejected
+# events' as xEVT_ (EVR_ is the rejection table's)
+WAVEFORMS_PREFIX = "EVT_"
+REJECTED_WAVEFORMS_PREFIX = "xEVT_"
+WAVEFORMS_TO = ("subfolder", "folder")
+WAVEFORM_ALIGNS = {"x": "crossing", "onset": "onset", "peak": "peak"}
+# Not Spike's "Waveforms: " (its subfolders' notes): an Event subfolder's
+# waveforms aren't taken for Spike's
+_WAVEFORMS_NOTE = {False: "Event waveforms: ", True: "Rejected event waveforms: "}
+_WAVEFORM_NOTE = "NMEvent waveform: "  # each waveform's own note
+_IN_SUBFOLDER = " (in the subfolder)"
+
+
+def _waveforms_text(toolfolder, rejected: bool = False) -> str | None:
+    """*toolfolder*'s last "Event waveforms: ..." note (or "Rejected event
+    waveforms: ..."), after its label."""
+    label = _WAVEFORMS_NOTE[rejected]
+    for note in reversed(list(getattr(toolfolder, "notes", None) or [])):
+        text = str(note.get("note", ""))
+        if text.startswith(label):
+            return text[len(label):]
+    return None
+
+
+def waveforms_prefix_of(toolfolder, rejected: bool = False) -> str | None:
+    """The prefix of *toolfolder*'s event waveforms (or rejected events'),
+    e.g. "EVT_"; None if it has none."""
+    text = _waveforms_text(toolfolder, rejected)
+    if text is None:
+        return None
+    words = text.split()
+    prefix = words[0].rstrip(":") if words else ""  # "EVT_: 3 events..." (in the folder)
+    return None if not prefix or prefix == "none" else prefix
+
+
+def waveforms_in_subfolder(toolfolder, rejected: bool = False) -> bool:
+    """*toolfolder*'s event waveforms are saved in it, not in its folder."""
+    text = _waveforms_text(toolfolder, rejected)
+    return text is not None and _IN_SUBFOLDER in text
+
+
+def waveforms_home(toolfolder, rejected: bool = False):
+    """Where *toolfolder*'s event waveforms are: itself, or its folder."""
+    if waveforms_in_subfolder(toolfolder, rejected):
+        return toolfolder
+    folder = getattr(toolfolder, "_parent", None)
+    return folder if isinstance(folder, NMFolder) else None
+
+
+def _prefix_arrays(container, prefix: str) -> list[str]:
+    """*container*'s arrays of data series *prefix* (any case), in the order made."""
+    found = []
+    for name in container.data.keys():
+        parsed = nmu.parse_data_name(name)
+        if parsed is not None and parsed[0].lower() == prefix.lower():
+            found.append(name)
+    return found
+
+
+def made_by_event(data) -> bool:
+    """*data* is an event waveform (its note says so)."""
+    return any(str(note.get("note", "")).startswith(_WAVEFORM_NOTE)
+               for note in getattr(data, "notes", None) or [])
+
+
+def waveforms_of(toolfolder, rejected: bool = False) -> list[NMData]:
+    """*toolfolder*'s event waveforms (or rejected events'), in order; []
+    if none."""
+    prefix, home = waveforms_prefix_of(toolfolder, rejected), waveforms_home(toolfolder, rejected)
+    if prefix is None or home is None:
+        return []
+    return [home.data.get(name) for name in _prefix_arrays(home, prefix)]
+
+
+def delete_event_waveforms(toolfolder) -> list[str]:
+    """Delete *toolfolder*'s event waveforms from its folder (and their
+    data series), e.g. with the subfolder; those in the subfolder go with
+    it. The subfolder is noted as having none. Returns the names deleted."""
+    folder = getattr(toolfolder, "_parent", None)
+    deleted: list[str] = []
+    if not isinstance(folder, NMFolder):
+        return deleted
+    for rejected in (False, True):
+        prefix = waveforms_prefix_of(toolfolder, rejected)
+        if prefix is None or waveforms_in_subfolder(toolfolder, rejected):
+            continue
+        deleted += [d.name for d in waveforms_of(toolfolder, rejected) if d is not None]
+        _clear_waveforms(folder, prefix)
+        toolfolder.notes.add("%snone (%s deleted)" % (_WAVEFORMS_NOTE[rejected], prefix),
+                             readonly=True)
+    return deleted
+
+
+def _clear_waveforms(container, prefix: str) -> None:
+    """Remove *container*'s event waveforms of *prefix* and their data series."""
+    for key in [k for k in container.dataseries.keys() if k.lower() == prefix.lower()]:
+        container.dataseries.pop(key, quiet=True)
+    for name in _prefix_arrays(container, prefix):
+        if made_by_event(container.data.get(name)):
+            container.data.pop(name, quiet=True)
+
+
 def _rate_units(xunits: str | None) -> tuple[float, str | None]:
     """(factor, units) of a rate of events per *xunits*: Hz for s or ms."""
     if xunits == "s":
@@ -229,6 +333,9 @@ class NMToolEventConfig(NMToolConfig):
         table_all_columns: Event2's event and rejection tables (#666): every
             column (each time's y, the baseline), else time, onset, peak and
             epoch. Default False.
+        waveforms_to: Event2's Waveforms... (#670): where a subfolder's event
+            waveforms are saved, "subfolder" (default) or "folder" (as a data
+            series to analyse with its data), as Spike's.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -282,6 +389,9 @@ class NMToolEventConfig(NMToolConfig):
         "find_next_after_deleting": {"type": bool, "default": True},
         # Event2's tables (#666): every column, else the shorter set
         "table_all_columns":  {"type": bool,  "default": False},
+        # Event2's Waveforms... (#670): the subfolder (default) or the folder
+        "waveforms_to":       {"type": str,   "default": "subfolder",
+                               "choices": ["subfolder", "folder"]},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -393,6 +503,7 @@ class NMToolEvent(NMTool):
         self.__uniqueness_window: float = c.uniqueness_window
         self.__search_skip:   int   = c.search_skip
         self.__save_rejected: bool  = c.save_rejected
+        self.__waveforms_to:  str   = c.waveforms_to  # #670
 
         self._xbgn = self._config.xbgn
         self._xend = self._config.xend
@@ -982,6 +1093,295 @@ class NMToolEvent(NMTool):
     @nmch.records_command
     def save_rejected(self, value: bool) -> None:
         self._set_option("save_rejected", value, bool)
+
+    # ------------------------------------------------------------------
+    # Event waveforms (#670): Event2's Waveforms...
+
+    @property
+    def waveforms_to(self) -> str:
+        """Where :meth:`waveforms` saves a subfolder's waveforms: "subfolder"
+        (default) or "folder" (a data series to analyse with its data)."""
+        return self.__waveforms_to
+
+    @waveforms_to.setter
+    @nmch.records_command
+    def waveforms_to(self, value: str) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "waveforms_to", "string"))
+        if value not in WAVEFORMS_TO:
+            raise ValueError("waveforms_to: %r; one of %s" % (value, ", ".join(WAVEFORMS_TO)))
+        self.__waveforms_to = value
+        nmch.add_nm_command("%s.waveforms_to = %r" % (self._name, value))
+
+    @nmch.records_command
+    def delete_waveforms(self, toolfolder: NMToolFolder) -> list[str]:
+        """Delete *toolfolder*'s event waveforms from its folder, and their
+        data series (e.g. Delete Subfolder's "Also delete its arrays in the
+        folder"); those in the subfolder go with it. One command. Returns the
+        names deleted."""
+        deleted = delete_event_waveforms(toolfolder)
+        nmch.add_nm_command("%s.delete_waveforms(%s)" % (self._name, nm_ref(toolfolder)))
+        return deleted
+
+    def waveforms_destination(self, toolfolder: NMToolFolder, rejected: bool = False,
+                              to: str | None = None,
+                              prefix: str | None = None) -> tuple[str, str]:
+        """(where, prefix) :meth:`waveforms` would save *toolfolder*'s
+        waveforms (or rejected events'): "subfolder" or "folder" (*to*, else
+        :attr:`waveforms_to`), and the data series' prefix: *prefix* if
+        given (the rejected events': "x" + it), else in the subfolder EVT_
+        (xEVT_), in the folder its own if it has them there, else the first
+        of EVT_, EVT1_, EVT2_... not in use. Nothing is changed (e.g. for
+        the dialog's note).
+
+        Raises:
+            ValueError: *to* not one of its choices; *prefix* not a data
+                series prefix (e.g. "EVT_"), or holding arrays that aren't
+                *toolfolder*'s own waveforms there.
+        """
+        where = to or self.__waveforms_to
+        if where not in WAVEFORMS_TO:
+            raise ValueError("to: %r; one of %s" % (where, ", ".join(WAVEFORMS_TO)))
+        home = toolfolder if where == "subfolder" else toolfolder._parent
+        own = waveforms_prefix_of(toolfolder, rejected)
+        own_here = own is not None and waveforms_in_subfolder(toolfolder, rejected) == (
+            where == "subfolder")
+        if prefix is not None:  # typed (#670)
+            if not isinstance(prefix, str):
+                raise TypeError(nmu.type_error_str(prefix, "prefix", "string"))
+            parsed = nmu.parse_data_name(prefix + "A0")
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prefix) or parsed is None
+                    or parsed[0] != prefix):
+                raise ValueError("prefix: %r isn't a data series prefix, e.g. 'EVT_'"
+                                 % prefix)
+            chosen = "x" + prefix if rejected else prefix
+            taken = _prefix_arrays(home, chosen)
+            if taken and not (own_here and own.lower() == chosen.lower()):
+                raise ValueError("%s is in use in the %s (%s...)"
+                                 % (chosen, where, taken[0]))
+            return where, chosen
+        base = REJECTED_WAVEFORMS_PREFIX if rejected else WAVEFORMS_PREFIX
+        if own_here:
+            return where, own
+        if where == "subfolder":
+            return where, base
+        stem = base[:-1]
+        for n in range(0, 1000):
+            chosen = "%s%s_" % (stem, n if n else "")
+            if not _prefix_arrays(home, chosen):
+                return where, chosen
+        raise ValueError("no free prefix for the waveforms in %s" % home.name)
+
+    WAVEFORM_EDGES = ("skip", "pad")
+    # A waveform's x (#670), as Spike's: 0 at the event (the time aligned
+    # on), starting at 0, or its times as recorded
+    WAVEFORM_X_ORIGINS = ("event", "start", "recording")
+
+    @nmch.records_command
+    def waveforms(self, toolfolder: NMToolFolder, before: float, after: float,
+                  align: str = "x", rejected: bool = False, to: str | None = None,
+                  prefix: str | None = None, edge: str = "skip",
+                  clip_to_next: bool = False, x_origin: str = "event") -> list[NMData]:
+        """Each event's waveform (#670): a window of its recording (as
+        plotted: the channel's filters and transforms, as a run), *before*
+        and *after* its crossing (*align* "x", the default), onset
+        ("onset") or peak ("peak"), at x = 0; saved as a data series, EVT_A0,
+        EVT_A1... (EVT_, a row per event in order), in *toolfolder* or its
+        folder (*to*, else :attr:`waveforms_to`; see
+        :meth:`waveforms_destination`). With *rejected*, the rejected
+        events' too, as xEVT_. Made again: the subfolder's waveforms are
+        replaced. One command, e.g.::
+
+            nm.event.waveforms(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                               before=2.0, after=20.0)
+
+        Measure them in Stats (e.g. amplitudes: #668), or average them in Main.
+
+        Args:
+            prefix: The data series, e.g. "PSC_" (the rejected events':
+                "xPSC_"); None: EVT_, or the next free in the folder.
+            edge: An event whose window runs past its recording: "skip"
+                (default, left out) or "pad" (NaN where it's outside).
+            clip_to_next: NaN after the next event's crossing (accepted or
+                rejected, in the same trace), so a waveform doesn't show the
+                next event; the trace's last isn't clipped.
+            x_origin: Each waveform's x: "event" (default, 0 at the time
+                aligned on: -before to +after), "start" (0 at the window's
+                start: 0 to before + after) or "recording" (its times as
+                recorded).
+
+        An event without the time aligned on (no onset, or no peak) is left
+        out; the subfolder's note says how many, and how many were padded
+        or clipped.
+
+        Returns:
+            The waveforms made (the events', then the rejected events').
+
+        Raises:
+            ValueError: *before* / *after* not > 0, *align*, *to* or *edge*
+                not one of its choices, *prefix* unusable, or no waveforms
+                (none fit).
+        """
+        for name, value in (("before", before), ("after", after)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(nmu.type_error_str(value, name, "float"))
+            if not (math.isfinite(value) and value > 0):
+                raise ValueError("%s must be > 0, got %r" % (name, value))
+        if align not in WAVEFORM_ALIGNS:
+            raise ValueError("align: %r; one of %s" % (align, ", ".join(WAVEFORM_ALIGNS)))
+        if edge not in self.WAVEFORM_EDGES:
+            raise ValueError("edge: %r; one of %s" % (edge, ", ".join(self.WAVEFORM_EDGES)))
+        if x_origin not in self.WAVEFORM_X_ORIGINS:
+            raise ValueError("x_origin: %r; one of %s"
+                             % (x_origin, ", ".join(self.WAVEFORM_X_ORIGINS)))
+        for name, value in (("rejected", rejected), ("clip_to_next", clip_to_next)):
+            if not isinstance(value, bool):
+                raise TypeError(nmu.type_error_str(value, name, "bool"))
+        folder = toolfolder._parent
+        if not isinstance(folder, NMFolder):
+            raise ValueError("%s isn't in a folder" % toolfolder.name)
+        kinds = (False, True) if rejected else (False,)
+        # Every prefix checked first: nothing changed if one can't be used
+        destinations = {kind: self.waveforms_destination(toolfolder, kind, to, prefix)
+                        for kind in kinds}
+        made: list[NMData] = []
+        for kind in kinds:
+            made += self._save_waveforms(toolfolder, folder, float(before), float(after),
+                                         align, kind, destinations[kind], edge, clip_to_next,
+                                         x_origin)
+        if not made:
+            raise ValueError("no waveforms: no event's window fits its recording")
+        call = "%s, before=%r, after=%r" % (nm_ref(toolfolder), float(before), float(after))
+        if align != "x":
+            call += ", align=%r" % align
+        if rejected:
+            call += ", rejected=True"
+        if to is not None:
+            call += ", to=%r" % to
+        if prefix is not None:
+            call += ", prefix=%r" % prefix
+        if edge != "skip":
+            call += ", edge=%r" % edge
+        if clip_to_next:
+            call += ", clip_to_next=True"
+        if x_origin != "event":
+            call += ", x_origin=%r" % x_origin
+        nmch.add_nm_command("%s.waveforms(%s)" % (self._name, call))
+        return made
+
+    def _save_waveforms(self, toolfolder: NMToolFolder, folder: NMFolder, before: float,
+                        after: float, align: str, rejected: bool,
+                        destination: tuple[str, str], edge: str,
+                        clip_to_next: bool, x_origin: str = "event") -> list:
+        where, prefix = destination
+        pending, missing, outside, padded, clipped = [], 0, 0, 0, 0
+        numbers = self._values(toolfolder, "EV_epoch_num")
+        names = self._row_names(toolfolder)
+        table = self.table(toolfolder, rejected)
+        every = self.table(toolfolder) + self.table(toolfolder, rejected=True)
+        channel = "A"
+        for row, name in enumerate(names):
+            source = folder.data.get(name) if name else None
+            if source is None or source.nparray is None or numbers is None:
+                continue
+            parsed = nmu.parse_data_name(name)
+            if parsed is not None:
+                channel = parsed[1]
+            data = self.as_plotted(source)
+            y = np.asarray(data.nparray, dtype=float)
+            if data.xarray is not None:
+                xs = np.asarray(data.xarray, dtype=float)
+                delta = abs(float(np.median(np.diff(xs)))) if xs.size > 1 else 1.0
+            else:
+                delta = abs(float(data.xscale.delta or 1.0))
+                xs = float(data.xscale.start or 0.0) + float(data.xscale.delta) * np.arange(y.size)
+            n_before, n_after = int(round(before / delta)), int(round(after / delta))
+            epoch = float(numbers[row])
+            crossings = sorted(e["x"] for e in every if e["epoch"] == epoch)
+            for event in table:
+                if event["epoch"] != epoch:
+                    continue
+                t = event[align]
+                if not math.isfinite(t):
+                    missing += 1
+                    continue
+                centre = int(np.argmin(np.abs(xs - t)))
+                i0, i1 = centre - n_before, centre + n_after
+                inside = 0 <= i0 and i1 < y.size
+                if not inside and edge == "skip":
+                    outside += 1
+                    continue
+                # The window, NaN where it's outside the recording ("pad")
+                snippet = np.full(n_before + n_after + 1, np.nan)
+                lo, hi = max(i0, 0), min(i1, y.size - 1)
+                if hi >= lo:
+                    snippet[lo - i0:hi - i0 + 1] = y[lo:hi + 1]
+                if not inside:
+                    padded += 1
+                rel = np.arange(-n_before, n_after + 1) * delta  # x, 0 at the alignment
+                if clip_to_next:  # NaN from the next event's crossing on
+                    later = [c for c in crossings if c > event["x"] + delta / 2]
+                    if later:
+                        cut = later[0] - xs[centre]
+                        beyond = rel >= cut
+                        if beyond.any():
+                            snippet[beyond] = np.nan
+                            clipped += 1
+                arrays = {"nparray": snippet,
+                          "yscale": {"label": data.yscale.label, "units": data.yscale.units}}
+                # Its x: 0 at the event, at the window's start, or as recorded
+                origin = {"event": float(xs[centre]),
+                          "start": float(xs[centre]) - n_before * delta,
+                          "recording": 0.0}[x_origin]
+                if data.xarray is not None and inside:
+                    arrays["xarray"] = xs[i0:i1 + 1] - origin
+                    arrays["xscale"] = {"label": data.xscale.label, "units": data.xscale.units}
+                else:
+                    start = float(xs[centre]) - n_before * delta - origin
+                    arrays["xscale"] = {"start": float(f"{start:.12g}"), "delta": delta,
+                                        "label": data.xscale.label, "units": data.xscale.units}
+                note = ("%s%s, %s event at %g (its %s at 0), %s"
+                        % (_WAVEFORM_NOTE, name, "rejected" if rejected else "an",
+                           event["x"], WAVEFORM_ALIGNS[align], toolfolder.name))
+                pending.append((arrays, note))
+        home = toolfolder if where == "subfolder" else folder
+        old = waveforms_prefix_of(toolfolder, rejected)
+        if old is not None:  # replaced (wherever they were)
+            _clear_waveforms(waveforms_home(toolfolder, rejected) or home, old)
+        _clear_waveforms(home, prefix)
+        made: list[NMData] = []
+        matches: dict[tuple[str, int], NMData] = {}
+        for number, (arrays, note) in enumerate(pending):
+            d = home.data.new("%s%s%d" % (prefix, channel, number), **arrays)
+            d.notes.add(note, readonly=True)
+            matches[channel, number] = d
+            made.append(d)
+        what = "rejected events" if rejected else "events"
+        if made:
+            text = ("%s%s%s: %d %s, %g before to %g after their %s"
+                    % (_WAVEFORMS_NOTE[rejected], prefix,
+                       _IN_SUBFOLDER if where == "subfolder" else "", len(made), what,
+                       before, after, WAVEFORM_ALIGNS[align]))
+            if padded:
+                text += "; %d padded with NaN (at an edge)" % padded
+            if clipped:
+                text += "; %d clipped at the next event" % clipped
+            left = []
+            if missing:
+                left.append("%d without a %s" % (missing, WAVEFORM_ALIGNS[align]))
+            if outside:
+                left.append("%d not within the recording" % outside)
+            if left:
+                text += "; left out: " + ", ".join(left)
+            toolfolder.notes.add(text, readonly=True)
+            if where == "subfolder":
+                toolfolder.build_dataseries(prefix, matches)
+            else:
+                folder.build_dataseries(prefix, matches, by_number=True)
+        elif old is not None:
+            toolfolder.notes.add("%snone (none fit)" % _WAVEFORMS_NOTE[rejected],
+                                 readonly=True)
+        return made
 
     # What reset() resets: Event1's detection settings (not its Settings ›
     # Event preferences, e.g. refractory, search skip)

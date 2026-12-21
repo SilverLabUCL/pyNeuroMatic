@@ -67,7 +67,7 @@ _SAVED_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline
                "baseline_dt", "onset_search", "onset_avg", "onset_nstdv", "onset_limit",
                "peak_search", "peak_avg", "peak_nstdv", "peak_limit", "refractory",
                "xbgn", "xend", "overwrite", "results_all_epochs", "search_slope",
-               "uniqueness_window", "search_skip", "save_rejected")
+               "uniqueness_window", "search_skip", "save_rejected", "waveforms_to")
 
 
 class EventToolTab(SelectionRunTab):
@@ -1638,7 +1638,13 @@ class EventToolTab(SelectionRunTab):
                           "Where the event sits across the view (0: left, 0.5: "
                           "centred, 1: right)", (0.0, 1.0)),
     }
-    _CHOICE_OPTIONS: dict = {}  # (key: (label, tip, {value: shown}))
+    _CHOICE_OPTIONS: dict = {  # (key: (label, tip, {value: shown}))
+        "waveforms_to": ("Save waveforms to",
+                         "Where Event2's Waveforms... saves the event waveforms: the "
+                         "subfolder (with its events), or the folder, as a data "
+                         "series to analyse with its data (EVT_, EVT1_...)",
+                         {"subfolder": "Subfolder", "folder": "Folder"}),
+    }
     # Kept in the tool's config only (the tool has no property)
     _VIEW_OPTIONS = ("search_advance", "review_advance", "view_width", "view_fraction",
                      "find_next_after_saving", "find_next_after_deleting",

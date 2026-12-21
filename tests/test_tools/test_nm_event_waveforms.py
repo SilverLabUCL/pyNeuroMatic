@@ -1,0 +1,218 @@
+"""nm.event.waveforms (#670): each event's waveform, aligned on its crossing,
+onset or peak at x = 0, saved as a data series (EVT_; the rejected events'
+xEVT_) in the subfolder or the folder; replaced when made again; deleted
+with the subfolder's arrays in the folder."""
+
+import math
+
+import numpy as np
+import pytest
+
+from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.tools import nm_tool_event as event_module
+
+DT = 0.1
+
+
+def _run(events=((30, 90), (60,)), rejected_at=None):
+    """Series Record, A x 2 epochs (0.1 ms, 200 ms): negative events (-14
+    pA); a run (threshold 5, refractory 5). *rejected_at*: an event so near
+    the end that its peak isn't found (rejected)."""
+    nm = NMManager(quiet=True, command_history=True)
+    folder = nm.folders.new("Demo")
+    series = folder.new_dataseries("Record", n_channels=1, n_epochs=len(events),
+                                   n_points=2000)
+    x = np.arange(2000) * DT
+    rng = np.random.default_rng(0)
+    for t0s, data in zip(events, series.channels["A"].data):
+        y = rng.normal(0, 0.2, 2000)
+        for t0 in t0s + ((rejected_at,) if rejected_at and data is series.channels["A"].data[0]
+                         else ()):
+            t = x - t0
+            y += np.where(t > 0, -20 * (np.exp(-t / 5) - np.exp(-t / 0.5)), 0)
+        data.nparray = y
+        data.xscale.delta = DT
+        data.xscale.units = "ms"
+        data.yscale.units = "pA"
+    ev = nm.event
+    ev.polarity, ev.threshold, ev.refractory = "negative", 5.0, 5.0
+    ev.run_selection(series, channel="A", epochs="all")
+    nm.command_history.clear()
+    return nm, folder, series, ev.toolfolder
+
+
+def _commands(nm):
+    return [e["command"] for e in nm.command_history.buffer]
+
+
+def test_in_the_subfolder_one_command():
+    nm, folder, series, tf = _run()
+    made = nm.event.waveforms(tf, before=2.0, after=20.0)
+    assert [d.name for d in made] == ["EVT_A0", "EVT_A1", "EVT_A2"]
+    assert all(d.name in tf.data for d in made) and "EVT_" in tf.dataseries
+    assert _commands(nm) == [
+        "nm.event.waveforms(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "before=2.0, after=20.0)"]
+    first = made[0]
+    assert first.xscale.start == pytest.approx(-2.0) and first.xscale.delta == DT
+    assert len(first.nparray) == 221 and first.yscale.units == "pA"
+    # Aligned on the crossing at 0: its value there is the crossing's y
+    crossing = tf.data["EV_y"].nparray[0]
+    assert first.nparray[20] == pytest.approx(crossing, abs=0.5)
+    assert event_module.waveforms_prefix_of(tf) == "EVT_"
+    assert tf.notes[-1]["note"] == ("Event waveforms: EVT_ (in the subfolder): 3 events, "
+                                    "2 before to 20 after their crossing")
+    assert str(first.notes[0]["note"]).startswith(
+        "NMEvent waveform: RecordA0, an event at 30.2 (its crossing at 0)")
+
+
+@pytest.mark.parametrize("align", ["onset", "peak"])
+def test_aligned_on_onset_or_peak(align):
+    nm, folder, series, tf = _run()
+    made = nm.event.waveforms(tf, before=2.0, after=20.0, align=align)
+    times = tf.data["EV_" + align].nparray
+    ys = tf.data["EV_%s_y" % align].nparray
+    for data, t, y in zip(made, times, ys):
+        assert data.nparray[20] == pytest.approx(y, abs=0.5)  # at 0: its onset/peak
+    assert _commands(nm)[-1].endswith("before=2.0, after=20.0, align=%r)" % align)
+
+
+def test_left_out_and_said():
+    """A window outside the recording: left out, and the note says how many."""
+    nm, folder, series, tf = _run(events=((5, 90), (60,)))
+    made = nm.event.waveforms(tf, before=10.0, after=20.0)
+    assert len(made) == 2  # the event at 5 ms: no 10 ms before it
+    assert tf.notes[-1]["note"].endswith("; left out: 1 not within the recording")
+    with pytest.raises(ValueError):
+        nm.event.waveforms(tf, before=300.0, after=20.0)  # none fit
+
+
+def test_the_rejected_events_too():
+    nm, folder, series, tf = _run(rejected_at=199.0)  # no peak within the trace
+    assert len(tf.data["EVR_x"].nparray) == 1
+    made = nm.event.waveforms(tf, before=2.0, after=0.5, rejected=True)
+    assert [d.name for d in made] == ["EVT_A0", "EVT_A1", "EVT_A2", "xEVT_A0"]
+    assert event_module.waveforms_prefix_of(tf, rejected=True) == "xEVT_"
+    assert "xEVT_" in tf.dataseries
+    assert _commands(nm)[-1].endswith("rejected=True)")
+
+
+def test_made_again_replaced():
+    nm, folder, series, tf = _run()
+    nm.event.waveforms(tf, before=2.0, after=20.0)
+    made = nm.event.waveforms(tf, before=1.0, after=5.0)
+    names = [n for n in tf.data.keys() if n.startswith("EVT_")]
+    assert names == ["EVT_A0", "EVT_A1", "EVT_A2"] and len(made[0].nparray) == 61
+
+
+def test_in_the_folder_and_its_prefix():
+    """Save to the folder: a data series there; another subfolder's (or the
+    user's) EVT_ isn't replaced: EVT1_."""
+    nm, folder, series, tf = _run()
+    nm.event.waveforms_to = "folder"
+    made = nm.event.waveforms(tf, before=2.0, after=20.0)
+    assert [d.name for d in made] == ["EVT_A0", "EVT_A1", "EVT_A2"]
+    assert all(d.name in folder.data for d in made) and "EVT_" in folder.dataseries
+    assert not [n for n in tf.data.keys() if n.startswith("EVT")]
+    assert nm.event.waveforms_destination(tf) == ("folder", "EVT_")  # its own: again
+    # Another run's subfolder: EVT1_
+    nm.event.run_selection(series, channel="A", epochs="all")
+    other = nm.event.toolfolder
+    assert nm.event.waveforms_destination(other) == ("folder", "EVT1_")
+    made = nm.event.waveforms(other, before=2.0, after=20.0)
+    assert made[0].name == "EVT1_A0" and "EVT_A0" in folder.data
+    # Moved to the subfolder: the folder's removed
+    made = nm.event.waveforms(other, before=2.0, after=20.0, to="subfolder")
+    assert made[0].name in other.data and "EVT1_A0" not in folder.data
+
+
+def test_delete_waveforms_in_the_folder():
+    nm, folder, series, tf = _run()
+    nm.event.waveforms_to = "folder"
+    nm.event.waveforms(tf, before=2.0, after=20.0)
+    nm.command_history.clear()
+    deleted = nm.event.delete_waveforms(tf)
+    assert deleted == ["EVT_A0", "EVT_A1", "EVT_A2"]
+    assert not [n for n in folder.data.keys() if n.startswith("EVT")]
+    assert "EVT_" not in folder.dataseries
+    assert event_module.waveforms_prefix_of(tf) is None
+    assert _commands(nm) == [
+        "nm.event.delete_waveforms(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'])"]
+
+
+def test_not_taken_for_spike_waveforms():
+    """An Event subfolder's waveform note isn't Spike's ("Waveforms: ")."""
+    from pyneuromatic.tools.nm_tool_spike import waveform_prefix
+    nm, folder, series, tf = _run()
+    nm.event.waveforms(tf, before=2.0, after=20.0)
+    assert waveform_prefix(tf) is None
+
+
+def test_bad_arguments():
+    nm, folder, series, tf = _run()
+    for kwargs in ({"before": 0.0, "after": 1.0}, {"before": 1.0, "after": -1.0},
+                   {"before": 1.0, "after": 1.0, "align": "foot"},
+                   {"before": 1.0, "after": 1.0, "to": "elsewhere"}):
+        with pytest.raises(ValueError):
+            nm.event.waveforms(tf, **kwargs)
+    assert math.isinf(nm.event.xbgn)
+
+
+def test_a_typed_prefix():
+    nm, folder, series, tf = _run(rejected_at=199.0)
+    made = nm.event.waveforms(tf, before=2.0, after=0.5, rejected=True, prefix="PSC_")
+    assert [d.name for d in made] == ["PSC_A0", "PSC_A1", "PSC_A2", "xPSC_A0"]
+    assert _commands(nm)[-1].endswith("rejected=True, prefix='PSC_')")
+    made = nm.event.waveforms(tf, before=2.0, after=0.5, prefix="PSC_")  # again: its own
+    assert made[0].name == "PSC_A0"
+    # In use by other arrays: refused, nothing changed
+    nm.event.waveforms_to = "folder"
+    with pytest.raises(ValueError, match="Record is in use in the folder"):
+        nm.event.waveforms(tf, before=2.0, after=20.0, prefix="Record")
+    assert "PSC_A0" in tf.data
+    for bad in ("2PSC", "PSC A", ""):
+        with pytest.raises(ValueError, match="isn't a data series prefix"):
+            nm.event.waveforms_destination(tf, prefix=bad)
+
+
+def test_edge_padding():
+    """At an edge: "pad" keeps the event, NaN where the window is outside."""
+    nm, folder, series, tf = _run(events=((5, 90), (60,)))
+    made = nm.event.waveforms(tf, before=10.0, after=20.0, edge="pad")
+    assert len(made) == 3
+    first = made[0]  # the event at ~5.2 ms: ~48 points before the recording
+    assert np.isnan(first.nparray[:40]).all() and np.isfinite(first.nparray[60:]).all()
+    assert len(first.nparray) == 301 and first.xscale.start == pytest.approx(-10.0)
+    assert "; 1 padded with NaN (at an edge)" in tf.notes[-1]["note"]
+    assert _commands(nm)[-1].endswith("edge='pad')")
+
+
+def test_clipped_at_the_next_event():
+    """NaN from the next event's crossing on; the trace's last isn't clipped."""
+    nm, folder, series, tf = _run(events=((30, 42), (60,)))
+    x0 = tf.data["EV_x"].nparray
+    made = nm.event.waveforms(tf, before=2.0, after=20.0, clip_to_next=True)
+    first = made[0]
+    gap = x0[1] - x0[0]  # ~12 ms to the next crossing
+    rel = first.xscale.start + first.xscale.delta * np.arange(len(first.nparray))
+    assert np.isnan(first.nparray[rel >= gap - 1e-9]).all()
+    assert np.isfinite(first.nparray[rel < gap - 0.15]).all()
+    assert np.isfinite(made[1].nparray).all() and np.isfinite(made[2].nparray).all()
+    assert "; 1 clipped at the next event" in tf.notes[-1]["note"]
+    assert _commands(nm)[-1].endswith("clip_to_next=True)")
+
+
+@pytest.mark.parametrize("x_origin, first_x", [("event", -2.0), ("start", 0.0),
+                                                ("recording", None)])
+def test_x_origin(x_origin, first_x):
+    """A waveform's x: 0 at the event (default), starting at 0, or as recorded."""
+    nm, folder, series, tf = _run()
+    made = nm.event.waveforms(tf, before=2.0, after=20.0, x_origin=x_origin)
+    if first_x is None:  # as recorded: the event's time, less 2
+        first_x = round(tf.data["EV_x"].nparray[0] / DT) * DT - 2.0
+    assert made[0].xscale.start == pytest.approx(first_x)
+    assert made[0].xscale.delta == DT and len(made[0].nparray) == 221
+    command = _commands(nm)[-1]
+    assert command.endswith("x_origin=%r)" % x_origin) == (x_origin != "event")
+    with pytest.raises(ValueError):
+        nm.event.waveforms(tf, before=2.0, after=20.0, x_origin="zero")

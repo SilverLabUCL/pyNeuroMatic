@@ -298,7 +298,7 @@ def test_run_then_step_through_its_events(app):
 def test_settings_event_page(app):
     tab = app.event
     options = {o[0]: o for o in tab.config_options()}
-    assert set(options) == {"refractory", "table_all_columns", "decimals",
+    assert set(options) == {"refractory", "table_all_columns", "decimals", "waveforms_to",
                             "find_next_after_saving",
                             "find_next_after_deleting", "overwrite", "results_all_epochs", "save_rejected",
                             "search_slope", "search_advance", "review_advance",

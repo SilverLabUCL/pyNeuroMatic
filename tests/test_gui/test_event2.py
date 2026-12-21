@@ -187,3 +187,163 @@ def test_folder_menu(app, monkeypatch):
     assert app.event.review_combo.findData("Event_Mine") >= 0  # Event1 follows
     texts = [a.text() for a in panel.folder_menu.actions() if a.text()]
     assert texts[0] == "Edit in Event1…"
+
+
+# --- Waveforms... (#670) ----------------------------------------------------------
+
+
+def _waveforms(app, monkeypatch, **kwargs):
+    """Array ⋯ › Waveforms..., the dialog answered with *kwargs*."""
+    panel = app.event.event2
+    answer = {"before": 2.0, "after": 20.0, "align": "x", "rejected": False,
+              "to": "subfolder", "edge": "skip", "clip_to_next": False, "prefix": None,
+              "x_origin": "event", **kwargs}
+    monkeypatch.setattr(panel, "_ask_waveforms", lambda _tf: dict(answer))
+    panel.waveforms_action.trigger()
+    return panel
+
+
+def test_waveforms_listed_plotted_and_tabled(app, monkeypatch):
+    tf = _run(app)
+    app.manager.command_history.clear()
+    panel = _waveforms(app, monkeypatch)
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert commands == [
+        "nm.event.waveforms(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "before=2.0, after=20.0)"]
+    assert _arrays(panel)[-1] == "EVT_" and panel.selected_array() == "EVT_"
+    title, ys, xs, xlabel, ylabel, style = panel.selected_plot()
+    assert style == "waveforms" and len(ys) == 6 and xlabel == "Time (ms)"
+    assert title == f"{tf.name}: EVT_ (6 event waveforms)"
+    assert xs[0][0] == pytest.approx(-2.0)
+    assert not panel.plot_x_menu.menuAction().isEnabled()
+    tables = panel.tables
+    assert tables.columns == [f"EVT_A{i}" for i in range(6)]
+    assert tables.arrays_table.horizontalHeaderItem(0).text() == "A0"
+    assert tables.arrays_table.verticalHeaderItem(0).text() == "-2.000"  # by time
+    assert "6 event waveforms, EVT_A0 to EVT_A5" in panel.details.toPlainText()
+    assert "measure them in Stats" in panel.message_label.text()
+
+
+def test_waveforms_in_the_folder_then_delete_subfolder(app, monkeypatch):
+    """Saved in the folder: its data series (the strip's); Delete Subfolder's
+    "Also delete its arrays in the folder" deletes them (one command)."""
+    from PyQt6 import QtWidgets
+    from pyneuromatic.gui.tier_actions import ChooseItemDialog, folder_arrays
+    tf = _run(app)
+    _waveforms(app, monkeypatch, to="folder")
+    folder = app.folder
+    assert "EVT_" in folder.dataseries and "EVT_A0" in folder.data
+    assert folder_arrays(tf) == ("event waveforms", ["EVT_"])
+    seen = {}
+
+    def exec_(dialog):
+        seen["note"] = dialog.message_label.text()
+        return QtWidgets.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ChooseItemDialog, "exec", exec_)
+    app.manager.command_history.clear()
+    app.event.event2._folder_actions.delete_subfolder(tf)
+    assert "event waveforms will be deleted too (data series EVT_)" in seen["note"]
+    assert tf.name not in folder.toolfolders
+    assert not [n for n in folder.data.keys() if n.startswith("EVT")]
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert commands[0].startswith("nm.event.delete_waveforms(")
+
+
+def test_the_waveforms_dialog(qtbot):
+    from pyneuromatic.gui.event2_dialogs import EventWaveformsDialog
+
+    def destination(rejected, to, prefix=None):
+        if prefix == "Record":
+            raise ValueError("Record is in use in the folder (RecordA0...)")
+        if prefix:
+            return to, ("x" + prefix if rejected else prefix)
+        return to, ("xEVT_" if rejected else ("EVT_" if to == "subfolder" else "EVT1_"))
+
+    dialog = EventWaveformsDialog("Event_Record_A_All_0", "ms", None,
+                                  destination=destination, n_events=6, n_rejected=1)
+    qtbot.addWidget(dialog)
+    assert dialog.align_combo.currentText() == "crossing"  # the decision in #670
+    assert dialog.kwargs() == {"before": 2.0, "after": 20.0, "align": "x",
+                               "rejected": False, "to": "subfolder", "edge": "skip",
+                               "clip_to_next": False, "prefix": None, "x_origin": "event"}
+    assert dialog.prefix_edit.placeholderText() == "EVT_"
+    assert dialog.where_note.text().startswith("Saved in the subfolder as data series EVT_")
+    dialog.rejected_checkbox.setChecked(True)
+    dialog.save_to_combo.setCurrentIndex(dialog.save_to_combo.findData("folder"))
+    assert "data series EVT1_ (rejected: xEVT_)" in dialog.where_note.text()
+    dialog.prefix_edit.setText("PSC_")  # typed (#670)
+    assert "data series PSC_ (rejected: xPSC_)" in dialog.where_note.text()
+    dialog.prefix_edit.setText("Record")
+    assert dialog.where_note.text() == "⚠ Record is in use in the folder (RecordA0...)"
+    dialog.accept()
+    assert "in use" in dialog.error_label.text()  # not OK
+    dialog.prefix_edit.setText("PSC_")
+    dialog.edge_combo.setCurrentIndex(dialog.edge_combo.findData("pad"))
+    dialog.clip_checkbox.setChecked(True)
+    dialog.x_combo.setCurrentIndex(dialog.x_combo.findData("recording"))
+    kwargs = dialog.kwargs()
+    assert kwargs["x_origin"] == "recording"
+    assert (kwargs["prefix"], kwargs["edge"], kwargs["clip_to_next"]) == ("PSC_", "pad", True)
+    assert "prefix" not in dialog.settings()  # not shown again
+    dialog.before_edit.setText("0")
+    dialog.accept()
+    assert dialog.error_label.text() == "The times before and after must be more than 0."
+    # Its last settings again
+    again = EventWaveformsDialog("x", "ms", {"before": 1.0, "after": 5.0, "align": "peak"},
+                                 n_events=1, n_rejected=0)
+    qtbot.addWidget(again)
+    assert again.kwargs()["align"] == "peak" and again.before_edit.text() == "1"
+    assert not again.rejected_checkbox.isEnabled()  # none rejected
+
+
+def test_save_waveforms_to_setting(app):
+    tab = app.event
+    options = {o[0]: o for o in tab.config_options()}
+    assert options["waveforms_to"][2] == "subfolder"
+    app.manager.command_history.clear()
+    tab.set_config_option("waveforms_to", "folder")
+    assert app.manager.event.waveforms_to == "folder"
+    assert app.manager.event.config.waveforms_to == "folder"
+    assert [e["command"] for e in app.manager.command_history.buffer] == [
+        "nm.event.waveforms_to = 'folder'"]
+
+
+def test_waveforms_typed_prefix(app, monkeypatch):
+    tf = _run(app)
+    panel = _waveforms(app, monkeypatch, prefix="PSC_")
+    assert panel.selected_array() == "PSC_" and "PSC_A0" in tf.data
+    command = app.manager.command_history.buffer[-1]["command"]
+    assert command.endswith("before=2.0, after=20.0, prefix='PSC_')")
+
+
+def test_waveforms_dialog_lists_only_what_was_found(qtbot):
+    """#670: onset and peak listed only if the run found them; the events
+    with the time aligned on counted."""
+    from pyneuromatic.gui.event2_dialogs import EventWaveformsDialog
+    dialog = EventWaveformsDialog(
+        "Event_0", "ms", n_events=191, n_rejected=3,
+        found={"x": (191, 3), "onset": (182, 0), "peak": (191, 1)})
+    qtbot.addWidget(dialog)
+    aligns = [dialog.align_combo.itemData(i) for i in range(dialog.align_combo.count())]
+    assert aligns == ["x", "onset", "peak"]
+    assert dialog.count_note.text() == "191 events"
+    assert "earlier in a larger event's rise" in dialog.align_combo.toolTip()
+    dialog.align_combo.setCurrentIndex(dialog.align_combo.findData("onset"))
+    assert dialog.count_note.text() == "182 of 191 events have an onset (9 left out)"
+    dialog.rejected_checkbox.setChecked(True)
+    assert dialog.count_note.text() == "182 of 194 events have an onset (12 left out)"
+    # Not searched in the run (none found): not listed; a last "onset": crossing
+    none = EventWaveformsDialog("Event_0", "ms", {"align": "onset"}, n_events=191,
+                                found={"x": (191, 0), "onset": (0, 0), "peak": (191, 0)})
+    qtbot.addWidget(none)
+    aligns = [none.align_combo.itemData(i) for i in range(none.align_combo.count())]
+    assert aligns == ["x", "peak"]
+    assert none.kwargs()["align"] == "x" and none.count_note.text() == "191 events"
+
+
+def test_waveforms_dialog_counts_from_the_subfolder(app):
+    tf = _run(app)
+    panel = app.event.event2
+    assert panel._aligned_counts(tf) == {"x": (6, 0), "onset": (6, 0), "peak": (6, 0)}

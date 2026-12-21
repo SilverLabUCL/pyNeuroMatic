@@ -9,6 +9,11 @@ epoch or row index); Raster plots each event's time against its epoch (the
 default after a run). Table shows the subfolder's tables in the Table
 panel: Events, Rejected or Epochs, as the chosen array's, with a summary
 below. Folder ⋯ › Edit in Event1… edits the subfolder in Event1 (#662).
+
+Array ⋯ › Waveforms... (#670) saves each event's waveform as a data series
+(EVT_; the rejected events' xEVT_), listed as one entry in the Array list,
+plotted on top of each other, and a table of a column each; measure them in
+Stats (amplitudes, #668).
 """
 from __future__ import annotations
 
@@ -19,13 +24,23 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
+from pyneuromatic.core import nm_utilities as nmu
+from pyneuromatic.gui.event2_dialogs import EventWaveformsDialog
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.results_tables import ResultsTables
-from pyneuromatic.tools.nm_tool_event import NMToolEvent
+from pyneuromatic.tools.nm_tool_event import (
+    NMToolEvent, waveforms_home, waveforms_in_subfolder, waveforms_of,
+    waveforms_prefix_of)
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
 # The tables (#666): a row per event, per rejected event, or per epoch
 TABLE_EVENTS, TABLE_REJECTED, TABLE_EPOCHS = "events", "rejected", "epochs"
+# ... and the waveforms (#670): the events', or the rejected events'
+TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS = "waveforms", "rejected waveforms"
+
+
+def _is_waveforms_key(key) -> bool:
+    return key in (TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS)
 
 # Each table's columns: the shorter set (the decision in #666), or all
 # (Settings › Event › "Event2: all event table columns", with each time's y)
@@ -67,6 +82,9 @@ class EventTables(ResultsTables):
                         else SHORT_REJECT_COLUMNS)
 
     def _column_names(self, toolfolder: NMToolFolder, key, **_options) -> list[str]:
+        if _is_waveforms_key(key):  # a column each (#670)
+            return [d.name for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
+                    if d is not None]
         if key == TABLE_EVENTS:
             return self.event_columns(toolfolder)
         if key == TABLE_REJECTED:
@@ -74,13 +92,39 @@ class EventTables(ResultsTables):
         return [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
 
     def _title(self, toolfolder: NMToolFolder, key) -> str:
+        if _is_waveforms_key(key):
+            rejected = key == TABLE_REJECTED_WAVEFORMS
+            what = "rejected event" if rejected else "event"
+            return (f"{toolfolder.name}  {waveforms_prefix_of(toolfolder, rejected)} "
+                    f"{what} waveforms (a column each)")
         if key == TABLE_EVENTS:
             return f"{toolfolder.name}  events (a row per event)"
         if key == TABLE_REJECTED:
             return f"{toolfolder.name}  rejected events (a row each)"
         return f"{toolfolder.name}  epochs (a row per epoch)"
 
+    def _column_data(self, toolfolder: NMToolFolder, name: str):
+        data = toolfolder.data.get(name)
+        if data is not None:
+            return data
+        for rejected in (False, True):  # a waveform, in the folder (#670)
+            home = waveforms_home(toolfolder, rejected)
+            if home is not None and home.data.get(name) is not None:
+                return home.data.get(name)
+        return None
+
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
+        if _is_waveforms_key(key):  # named by their times, if they share them
+            waves = [d for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
+                     if d is not None]
+            if not waves or any(d.xarray is not None for d in waves):
+                return []
+            first = waves[0]
+            n, start, delta = len(first.nparray), first.xscale.start, first.xscale.delta
+            if any(len(d.nparray) != n or d.xscale.start != start
+                   or d.xscale.delta != delta for d in waves):
+                return []
+            return [self._value_text(start + i * delta) for i in range(n)]
         if key in (TABLE_EVENTS, TABLE_REJECTED):
             return []  # numbered
         names = toolfolder.data.get("EV_data_names")
@@ -96,6 +140,9 @@ class EventTables(ResultsTables):
         return rows
 
     def _header(self, name: str, key) -> str:
+        if _is_waveforms_key(key):  # EVT_A0: A0
+            parsed = nmu.parse_data_name(name)
+            return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
         short = name.split("_", 1)[1] if "_" in name else name
         return _HEADERS.get(short, short)
 
@@ -133,6 +180,8 @@ class Event2Panel(ResultsPanel):
         self.review_action.triggered.connect(self._request_review)
         self.tables.column_selected.connect(self._on_table_column_selected)
         self.raster_action.triggered.connect(lambda _checked=False: self.plot_raster())
+        self.waveforms_action.triggered.connect(lambda _checked=False: self.waveforms_dialog())
+        self._waveform_settings: dict = {}  # the dialog's last, shown again
         self.refresh()
 
     def _request_review(self, _checked: bool = False) -> None:
@@ -157,6 +206,12 @@ class Event2Panel(ResultsPanel):
         self.raster_action.setToolTip(
             "Plot every event's time against its epoch (a raster), whichever "
             "array is chosen")
+        # Event2's analyses (#670)
+        self.waveforms_action = menu.addAction("Waveforms...")
+        self.waveforms_action.setToolTip(
+            "Each event's waveform, aligned on its crossing (or onset, peak), saved "
+            "as a data series (EVT_) and plotted on top of each other: measure them "
+            "in Stats (amplitudes, rise times...)")
 
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         group = QtWidgets.QGroupBox(self)  # untitled, as Spike2's
@@ -201,6 +256,9 @@ class Event2Panel(ResultsPanel):
         toolfolder = self.toolfolder()
         if name is None or toolfolder is None:
             return TABLE_EPOCHS
+        rejected = self.is_waveforms(name)
+        if rejected is not None:
+            return TABLE_REJECTED_WAVEFORMS if rejected else TABLE_WAVEFORMS
         if name.startswith("EVR_"):
             return TABLE_REJECTED
         if name.startswith("EV_") and name not in EVENT_ROW_ARRAYS:
@@ -230,7 +288,26 @@ class Event2Panel(ResultsPanel):
             return []
         tables = self.tables
         return (tables.event_columns(toolfolder) + tables.reject_columns(toolfolder)
-                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data])
+                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
+                + [entry for entry, _rejected in self.waveform_entries(toolfolder)])
+
+    @staticmethod
+    def waveform_entries(toolfolder: NMToolFolder | None) -> list[tuple[str, bool]]:
+        """The subfolder's waveforms as the Array list shows them, by their
+        prefix: [("EVT_", False), ("xEVT_", True)], as it has them (#670)."""
+        if toolfolder is None:
+            return []
+        return [(waveforms_prefix_of(toolfolder, rejected), rejected)
+                for rejected in (False, True)
+                if [d for d in waveforms_of(toolfolder, rejected) if d is not None]]
+
+    def is_waveforms(self, name: str | None) -> bool | None:
+        """*name* is a waveforms entry: True for the rejected events', False
+        for the events'; None if it isn't one."""
+        for entry, rejected in self.waveform_entries(self.toolfolder()):
+            if name == entry:
+                return rejected
+        return None
 
     def default_array(self) -> str | None:
         names = self._array_names()
@@ -249,11 +326,25 @@ class Event2Panel(ResultsPanel):
         if getattr(self, "_filling_table", False):
             return
         name = self.tables.selected_array()
+        # A waveform's column (EVT_A3) isn't in the Array list: EVT_ stays
         if name is not None and name != self.selected_array() and name in self._array_names():
             self.select_array(name)
 
     def _update_array_tools(self, name: str | None) -> None:
         self.raster_action.setEnabled(self.raster_plot() is not None)
+        self.waveforms_action.setEnabled(sum(self._event_counts()) > 0)
+
+    def _event_counts(self) -> tuple[int, int]:
+        """(events, rejected events) in the subfolder chosen."""
+        toolfolder = self.toolfolder()
+        if toolfolder is None:
+            return 0, 0
+        counts = []
+        for name in ("EV_x", "EVR_x"):
+            data = toolfolder.data.get(name)
+            counts.append(len(data.nparray) if data is not None and data.nparray is not None
+                          else 0)
+        return counts[0], counts[1]
 
     # --- Plot and Raster ----------------------------------------------------------
 
@@ -265,6 +356,10 @@ class Event2Panel(ResultsPanel):
         name, toolfolder = self.selected_array(), self.toolfolder()
         if name is None or toolfolder is None:
             return None
+        rejected = self.is_waveforms(name)
+        if rejected is not None:  # on top of each other (#670)
+            self._enable_plot_x(False)
+            return self.waveforms_plot(toolfolder, rejected)
         values = toolfolder.data.get(name).nparray
         if self.table_key(name) != TABLE_EPOCHS:  # a row per event
             self._enable_plot_x(False)
@@ -290,6 +385,98 @@ class Event2Panel(ResultsPanel):
         xlabel = f"Time ({units})" if units else "Time"
         return (f"{toolfolder.name}: raster", epochs.nparray, times.nparray, xlabel,
                 "Epoch", "raster")
+
+    def waveforms_plot(self, toolfolder: NMToolFolder, rejected: bool = False) -> tuple | None:
+        """The waveforms (#670) as :attr:`plot_requested` values: y and x
+        lists, a waveform each, plotted on top of each other."""
+        waves = [d for d in waveforms_of(toolfolder, rejected) if d is not None]
+        if not waves:
+            return None
+        ys, xs = [], []
+        for data in waves:
+            y = np.asarray(data.nparray, dtype=float)
+            if data.xarray is not None:
+                x = np.asarray(data.xarray, dtype=float)
+            else:
+                x = data.xscale.start + data.xscale.delta * np.arange(len(y))
+            ys.append(y)
+            xs.append(x)
+        first = waves[0]
+        xunits, yunits = first.xscale.units, first.yscale.units
+        xlabel = f"Time ({xunits})" if xunits else "Time"
+        ylabel = first.yscale.label or ""
+        if yunits:
+            ylabel = f"{ylabel} ({yunits})".strip()
+        what = "rejected event" if rejected else "event"
+        prefix = waveforms_prefix_of(toolfolder, rejected)
+        return (f"{toolfolder.name}: {prefix} ({len(ys)} {what} waveforms)",
+                ys, xs, xlabel, ylabel, "waveforms")
+
+    def _event_units(self, toolfolder: NMToolFolder) -> str:
+        data = toolfolder.data.get("EV_x")
+        return (data.yscale.units or "") if data is not None else ""
+
+    @staticmethod
+    def _aligned_counts(toolfolder: NMToolFolder) -> dict[str, tuple[int, int]]:
+        """How many events (and rejected events) have each time Waveforms...
+        aligns on: {"x": ..., "onset": ..., "peak": ...}."""
+        counts = {}
+        for key in ("x", "onset", "peak"):
+            found = []
+            for prefix in ("EV_", "EVR_"):
+                data = toolfolder.data.get(prefix + key)
+                values = (np.asarray(data.nparray, dtype=float)
+                          if data is not None and data.nparray is not None else np.array([]))
+                found.append(int(np.isfinite(values).sum()))
+            counts[key] = (found[0], found[1])
+        return counts
+
+    def _ask_waveforms(self, toolfolder: NMToolFolder) -> dict | None:
+        """The dialog's arguments, or None if cancelled (replaced in tests)."""
+        n_events, n_rejected = self._event_counts()
+        dialog = EventWaveformsDialog(
+            toolfolder.name, self._event_units(toolfolder), self._waveform_settings, self,
+            destination=lambda rejected, to, prefix=None: self._tool.waveforms_destination(
+                toolfolder, rejected, to, prefix),
+            save_to=self._tool.waveforms_to, n_events=n_events, n_rejected=n_rejected,
+            found=self._aligned_counts(toolfolder))
+        if not dialog.exec():
+            return None
+        self._waveform_settings = dialog.settings()
+        return dialog.kwargs()
+
+    def waveforms_dialog(self) -> None:
+        """Waveforms... (Array ⋯, #670): each event's waveform, saved (one
+        command, nm.event.waveforms), then chosen, so it's plotted."""
+        toolfolder = self.toolfolder()
+        if toolfolder is None or self._tool is None:
+            return
+        kwargs = self._ask_waveforms(toolfolder)
+        if kwargs is None:
+            return
+        to = kwargs.pop("to")
+        if to == self._tool.waveforms_to:
+            to = None  # as the setting: not in the command
+        prefix = kwargs.pop("prefix", None)
+        try:
+            made = self._tool.waveforms(toolfolder, **kwargs, to=to, prefix=prefix)
+        except (ValueError, TypeError) as error:
+            self._say(f"No waveforms: {error}")
+            return
+        self._show_message()  # an earlier "No ..." gone
+        self._table_shown = None
+        if self._folder_actions is not None:  # e.g. the strip's Data Series
+            self._folder_actions.content_changed.emit()
+        self._refresh_array_combo()
+        self.select_array(waveforms_prefix_of(toolfolder))  # e.g. PSC_, if typed
+        self.plot_selected()
+        where = "subfolder" if waveforms_in_subfolder(toolfolder) else "folder"
+        self._say(f"Saved {len(made)} waveforms in the {where} "
+                  f"({made[0].name}...): measure them in Stats")
+
+    def _say(self, text: str) -> None:
+        self.message_label.setText(text)
+        self.message_label.show()
 
     def plot_raster(self) -> None:
         """Raster (Array ⋯): the subfolder's raster, in the Plot panel."""
@@ -336,6 +523,17 @@ class Event2Panel(ResultsPanel):
         """The subfolder's summary line; array *name*'s units, the
         subfolder's notes and the array's summary (mean, std, N..., NaNs
         left out)."""
+        rejected = self.is_waveforms(name)
+        if rejected is not None:  # a data series, not an array (#670)
+            waves = [d for d in waveforms_of(toolfolder, rejected) if d is not None]
+            names = [d.name for d in waves]
+            span = f", {names[0]} to {names[-1]}" if len(names) > 1 else ""
+            where = "subfolder's" if waveforms_in_subfolder(toolfolder, rejected) else "folder's"
+            what = "rejected event" if rejected else "event"
+            lines = [self.summary_text(toolfolder), "",
+                     f"{name}  {len(names)} {what} waveforms{span} (the {where} {name} "
+                     "data series): measure them in Stats"]
+            return "\n".join(lines + [str(note["note"]) for note in toolfolder.notes])
         data = toolfolder.data.get(name)
         if data is None:
             return ""
