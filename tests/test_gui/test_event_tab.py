@@ -124,7 +124,8 @@ def test_find_next_in_order_and_the_search_time(app):
     for _ in range(3):
         event = tab.find_next()
         seen.append(round(event["x"], 1))
-        assert tab.search_start() == pytest.approx(event["x"] + 5 * 0.1)  # the skip
+        # From its peak, plus the skip (#674, as iNM)
+        assert tab.search_start() == pytest.approx(event["peak"] + 5 * 0.1)
     assert seen == [30.2, 90.2, 150.2]
     # The peak's y (no amplitude, #668)
     assert tab.info_label.text().startswith("RecordA0: event 3 at 150.2 ms, peak -1")
@@ -153,7 +154,8 @@ def test_find_next_without_advancing(app):
         tab.find_next()
     assert tab.find_next() is None
     assert _epoch(app) == "RecordA0"
-    assert tab.info_label.text().startswith("RecordA0: no more events after 150.7 ms")
+    # After the last event's peak + the skip (#674)
+    assert tab.info_label.text().startswith("RecordA0: no more events after 152 ms")
 
 
 def test_a_rejected_event(app):

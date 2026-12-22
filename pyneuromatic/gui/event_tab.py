@@ -708,7 +708,7 @@ class EventToolTab(SelectionRunTab):
                 found = None
             if found is not None:
                 event = self._as_event(found)
-                self._search_x = tool.next_search_x(data, event["x"])
+                self._search_x = tool.next_search_x(data, event["x"], event["peak"])
                 saved = self._saved_match(data, event["x"])
                 if saved is not None:  # already in the subfolder: shown as it is there
                     event = saved
@@ -756,7 +756,7 @@ class EventToolTab(SelectionRunTab):
                     "next": "no more events found", "previous": "no events found before"}
             self._after_change(info=f"{name}: {text[where]}")
             return None
-        self._search_x = self._tool.next_search_x(self._trace, event["x"])
+        self._search_x = self._tool.next_search_x(self._trace, event["x"], event.get("peak"))
         self._show_event(event)
         return event
 
@@ -1413,7 +1413,8 @@ class EventToolTab(SelectionRunTab):
         events = self.events()
         near = [e for e in events if abs(e["x"] - xs[0]) <= 1e-9 * max(1.0, abs(xs[0]))]
         if near:
-            self._search_x = self._tool.next_search_x(self._trace, near[0]["x"])
+            self._search_x = self._tool.next_search_x(self._trace, near[0]["x"],
+                                                      near[0].get("peak"))
             self._show_event(near[0])
 
     def box_select_enabled(self) -> bool:
@@ -1481,7 +1482,7 @@ class EventToolTab(SelectionRunTab):
         except ValueError as error:
             self.show_warning(f"Not saved: {error}")
             return None
-        self._search_x = self._tool.next_search_x(data, saved["x"])
+        self._search_x = self._tool.next_search_x(data, saved["x"], saved.get("peak"))
         self._results_changed()
         self._shown = self._saved_match(data, saved["x"])
         self._after_change()
@@ -1627,7 +1628,7 @@ class EventToolTab(SelectionRunTab):
                        "searches on from this far past the event shown", (0.0, 1e9)),
         "search_skip": ("Search skip (points)",
                         "After an event, the next search starts this many points past "
-                        "its crossing", (0, 10000)),
+                        "its peak (or its crossing, with no peak), as iNM", (0, 10000)),
         "uniqueness_window": ("Uniqueness window",
                               "An event within this (x units) of one already found or "
                               "saved is the same event", (0.0, 1e6)),

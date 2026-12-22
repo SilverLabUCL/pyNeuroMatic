@@ -964,13 +964,16 @@ def find_events_sliding_baseline(
             ibsl_hi = min(n - 1, t0_idx + avg_ihalf)
             yf_window = yf[ibsl_lo: ibsl_hi + 1]
             y_avg = float(np.mean(yf_window))
-            y_std = float(np.std(yf_window)) if use_nstdv else 0.0
+            # Sample stdv, as iNM's WaveStats V_sdev (#674)
+            y_std = (float(np.std(yf_window, ddof=1)) if use_nstdv and yf_window.size > 1
+                     else 0.0)
 
         nstdv = threshold
         det_offset = (nstdv * y_std) if use_nstdv else threshold
         det_level = (y_avg - det_offset) if neg else (y_avg + det_offset)
         y_det = yf[det_idx]
-        crossed = (y_det < det_level) if neg else (y_det > det_level)
+        # At or beyond the level, as iNM's NMEventFindNext (#674)
+        crossed = (y_det <= det_level) if neg else (y_det >= det_level)
         if crossed and slope:  # on the event's slope (#658)
             if det_idx < 1 or det_idx + 1 >= n:
                 crossed = False
@@ -990,41 +993,26 @@ def find_events_sliding_baseline(
     return events
 
 
-def find_event_onset(
-    yarray: np.ndarray,
-    xstart: float,
-    xdelta: float,
-    t_event: float,
-    polarity: str,
-    avg: float,
-    nstdv: float,
-    limit: float,
-) -> float | None:
-    """Backward sliding-window search for event onset (Kudoh & Taguchi 2002).
+def _window_points(avg: float, xdelta: float) -> int:
+    """A sliding window's extra points, as iNM's ``floor(avg/dx)`` (#674):
+    the window is this many points plus one. At least 1 (iNM's onset and
+    peak searches need one); a tiny tolerance so e.g. 0.3 / 0.1 gives 3."""
+    return max(1, int(math.floor(float(avg) / xdelta + 1e-9))) if avg > 0 else 1
 
-    Slides a window backward from *t_event*. At each position, computes the
-    local mean and standard deviation, then checks whether the rightmost
-    window point crosses the dynamic level ``Y_avg - nstdv × Y_stdv``
-    (negative events) or ``Y_avg + nstdv × Y_stdv`` (positive events).
-    The first qualifying position gives the onset time.
 
-    Args:
-        yarray: 1-D numpy array of y-values.
-        xstart: X-value of the first sample.
-        xdelta: Sample interval (must be > 0).
-        t_event: X-time of the detected event (start of backward search).
-        polarity: ``"negative"`` or ``"positive"``.
-        avg: Sliding window size (x-units, >= 0). 0 uses a 1-sample window.
-        nstdv: Number of standard deviations for the detection level (>= 0).
-        limit: Maximum backward search distance from t_event (x-units, > 0).
+def _window_stats(yf: np.ndarray, lo: int, hi: int) -> tuple[float, float]:
+    """(mean, sample stdv) of points *lo* to *hi* (both included), NaNs left
+    out, as Igor's WaveStats (V_avg, V_sdev)."""
+    window = yf[lo: hi + 1]
+    window = window[np.isfinite(window)]
+    if window.size == 0:
+        return math.nan, math.nan
+    mean = float(window.mean())
+    std = float(window.std(ddof=1)) if window.size > 1 else math.nan
+    return mean, std
 
-    Returns:
-        X-time of onset (float), or None if not found within *limit*.
 
-    Raises:
-        TypeError: If yarray is not a numpy ndarray or params have wrong types.
-        ValueError: If polarity is invalid or limit <= 0.
-    """
+def _check_event_search(yarray, polarity, xdelta, limit) -> tuple[float, float]:
     if not isinstance(yarray, np.ndarray):
         raise TypeError(nmu.type_error_str(yarray, "yarray", "numpy.ndarray"))
     if not isinstance(polarity, str) or polarity not in _VALID_EVENT_POLARITIES:
@@ -1042,33 +1030,66 @@ def find_event_onset(
     limit = float(limit)
     if limit <= 0:
         raise ValueError("limit must be > 0, got %g" % limit)
+    return xdelta, limit
 
+
+def find_event_onset(
+    yarray: np.ndarray,
+    xstart: float,
+    xdelta: float,
+    t_event: float,
+    polarity: str,
+    avg: float,
+    nstdv: float,
+    limit: float,
+) -> float | None:
+    """Backward sliding-window search for event onset (Kudoh & Taguchi
+    2002), as iNM's ``NMFindOnset`` (#674).
+
+    From *t_event* back to *t_event* - *limit*: at each point, the mean and
+    sample stdv of a window of it and the ``floor(avg/dx)`` points before it
+    (all within the limit); the onset is the first point at or below
+    ``mean + nstdv × stdv`` (positive events; at or above ``mean - nstdv ×
+    stdv`` for negative), i.e. back at the baseline's noise.
+
+    Args:
+        yarray: 1-D numpy array of y-values.
+        xstart: X-value of the first sample.
+        xdelta: Sample interval (must be > 0).
+        t_event: X-time of the detected event (start of backward search).
+        polarity: ``"negative"`` or ``"positive"``.
+        avg: Window size (x-units, >= 0): ``floor(avg/dx)`` + 1 points (at
+            least 2).
+        nstdv: Number of standard deviations for the level (>= 0).
+        limit: Maximum backward search distance from t_event (x-units, > 0).
+
+    Returns:
+        X-time of onset (float), or None if not found within *limit*.
+
+    Raises:
+        TypeError: If yarray is not a numpy ndarray or params have wrong types.
+        ValueError: If polarity is invalid or limit <= 0.
+    """
+    xdelta, limit = _check_event_search(yarray, polarity, xdelta, limit)
     n = len(yarray)
     if n == 0:
         return None
-
     xstart = float(xstart)
-    event_idx   = min(n - 1, max(0, round((float(t_event) - xstart) / xdelta)))
-    avg_pts     = max(1, round(float(avg) / xdelta)) if avg > 0 else 1
-    limit_pts   = max(1, round(limit / xdelta))
-    istop        = max(0, event_idx - limit_pts)
-
-    yf  = yarray.astype(float, copy=False)
+    avg_n = _window_points(avg, xdelta)
+    # iNM: ibgn = x2pnt(t_event - limit) + avgN, iend = x2pnt(t_event)
+    ibgn = max(0, round((float(t_event) - limit - xstart) / xdelta)) + avg_n
+    iend = min(n - 1, round((float(t_event) - xstart) / xdelta))
+    if ibgn >= iend:
+        return None
+    yf = yarray.astype(float, copy=False)
     neg = (polarity == "negative")
-
-    for r in range(event_idx, istop - 1, -1):
-        ilo     = max(0, r - avg_pts + 1)
-        yf_window = yf[ilo: r + 1]
-        y_avg  = float(np.mean(yf_window))
-        y_std  = float(np.std(yf_window))
-        y_det  = (y_avg - nstdv * y_std) if neg else (y_avg + nstdv * y_std)
-        if neg:
-            if yf[r] > y_det:
-                return xstart + r * xdelta
-        else:
-            if yf[r] < y_det:
-                return xstart + r * xdelta
-
+    for i in range(iend, ibgn, -1):
+        mean, std = _window_stats(yf, i - avg_n, i)
+        level = (mean - nstdv * std) if neg else (mean + nstdv * std)
+        if not math.isfinite(level):
+            continue
+        if (yf[i] >= level) if neg else (yf[i] <= level):
+            return xstart + i * xdelta
     return None
 
 
@@ -1082,13 +1103,16 @@ def find_event_peak(
     nstdv: float,
     limit: float,
 ) -> float | None:
-    """Forward sliding-window search for event peak (Kudoh & Taguchi 2002).
+    """Forward sliding-window search for event peak (Kudoh & Taguchi
+    2002), as iNM's ``NMFindPeak`` (#674).
 
-    Slides a window forward from *t_event*. At each position, computes the
-    local mean and standard deviation, then checks whether the leftmost
-    window point crosses the dynamic level ``Y_avg - nstdv × Y_stdv``
-    (negative events) or ``Y_avg + nstdv × Y_stdv`` (positive events).
-    The first qualifying position gives the peak time.
+    From the point after *t_event* to *t_event* + *limit*: at each point,
+    the mean and sample stdv of a window of it and the ``floor(avg/dx)``
+    points after it (all within the limit); the peak is the first point
+    whose window's mean is beyond the data at *t_event* (above it for
+    positive events, below for negative: the event still rising) and which
+    is at or above ``mean + nstdv × stdv`` (at or below ``mean - nstdv ×
+    stdv`` for negative), i.e. the window falls away from it.
 
     Args:
         yarray: 1-D numpy array of y-values.
@@ -1096,8 +1120,9 @@ def find_event_peak(
         xdelta: Sample interval (must be > 0).
         t_event: X-time of the detected event (start of forward search).
         polarity: ``"negative"`` or ``"positive"``.
-        avg: Sliding window size (x-units, >= 0). 0 uses a 1-sample window.
-        nstdv: Number of standard deviations for the detection level (>= 0).
+        avg: Window size (x-units, >= 0): ``floor(avg/dx)`` + 1 points (at
+            least 2).
+        nstdv: Number of standard deviations for the level (>= 0).
         limit: Maximum forward search distance from t_event (x-units, > 0).
 
     Returns:
@@ -1107,50 +1132,31 @@ def find_event_peak(
         TypeError: If yarray is not a numpy ndarray or params have wrong types.
         ValueError: If polarity is invalid or limit <= 0.
     """
-    if not isinstance(yarray, np.ndarray):
-        raise TypeError(nmu.type_error_str(yarray, "yarray", "numpy.ndarray"))
-    if not isinstance(polarity, str) or polarity not in _VALID_EVENT_POLARITIES:
-        raise ValueError(
-            "polarity must be one of %s, got %r"
-            % (sorted(_VALID_EVENT_POLARITIES), polarity)
-        )
-    if isinstance(xdelta, bool) or not isinstance(xdelta, (int, float)):
-        raise TypeError(nmu.type_error_str(xdelta, "xdelta", "float"))
-    xdelta = float(xdelta)
-    if xdelta <= 0:
-        raise ValueError("xdelta must be > 0, got %g" % xdelta)
-    if isinstance(limit, bool) or not isinstance(limit, (int, float)):
-        raise TypeError(nmu.type_error_str(limit, "limit", "float"))
-    limit = float(limit)
-    if limit <= 0:
-        raise ValueError("limit must be > 0, got %g" % limit)
-
+    xdelta, limit = _check_event_search(yarray, polarity, xdelta, limit)
     n = len(yarray)
     if n == 0:
         return None
-
     xstart = float(xstart)
-    event_idx = min(n - 1, max(0, round((float(t_event) - xstart) / xdelta)))
-    avg_pts   = max(1, round(float(avg) / xdelta)) if avg > 0 else 1
-    limit_pts = max(1, round(limit / xdelta))
-    istop      = min(n - 1, event_idx + limit_pts)
-
-    yf  = yarray.astype(float, copy=False)
+    avg_n = _window_points(avg, xdelta)
+    # iNM: ibgn = x2pnt(t_event), iend = x2pnt(t_event + limit) - avgN (the
+    # end clipped to the data's right edge, x2pnt of which is n)
+    ibgn = min(n - 1, max(0, round((float(t_event) - xstart) / xdelta)))
+    iend = min(n, round((float(t_event) + limit - xstart) / xdelta)) - avg_n
+    if ibgn >= iend:
+        return None
+    yf = yarray.astype(float, copy=False)
     neg = (polarity == "negative")
-
-    for l in range(event_idx, istop + 1):
-        ihi     = min(n - 1, l + avg_pts - 1)
-        yf_window = yf[l: ihi + 1]
-        y_avg  = float(np.mean(yf_window))
-        y_std  = float(np.std(yf_window))
-        y_det  = (y_avg - nstdv * y_std) if neg else (y_avg + nstdv * y_std)
+    ybgn = yf[ibgn]
+    for i in range(ibgn + 1, iend):
+        mean, std = _window_stats(yf, i, i + avg_n)
+        level = (mean - nstdv * std) if neg else (mean + nstdv * std)
+        if not math.isfinite(level):
+            continue
         if neg:
-            if yf[l] < y_det:
-                return xstart + l * xdelta
-        else:
-            if yf[l] > y_det:
-                return xstart + l * xdelta
-
+            if mean < ybgn and yf[i] <= level:
+                return xstart + i * xdelta
+        elif mean > ybgn and yf[i] >= level:
+            return xstart + i * xdelta
     return None
 
 
