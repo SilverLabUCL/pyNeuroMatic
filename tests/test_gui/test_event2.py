@@ -55,8 +55,9 @@ def _run(app):
     return app.event.run_folder()
 
 
-def _arrays(panel):
-    return [panel.array_combo.itemData(i) for i in range(panel.array_combo.count())]
+def _arrays(panel):  # not the lines between groups
+    return [panel.array_combo.itemData(i) for i in range(panel.array_combo.count())
+            if panel.array_combo.itemData(i) is not None]
 
 
 def test_the_tab_without_results(app):
@@ -91,7 +92,7 @@ def test_the_array_list_by_table(app):
     events = ["EV_x", "EV_onset", "EV_peak", "EV_epoch", "EV_intervals"]  # no amplitude (#668)
     rejected = ["EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch"]
     rows = ["EV_count", "EV_reject_count", "EV_rate"]
-    assert _arrays(panel) == events + rejected + rows  # the shorter set
+    assert _arrays(panel) == events + rows + rejected  # the shorter set; EV_, then EVR_
     # Settings › Event: every column
     app.event.set_config_option("table_all_columns", True)
     assert _arrays(panel)[:8] == ["EV_" + c for c in (
@@ -349,7 +350,7 @@ def test_waveforms_dialog_counts_from_the_subfolder(app):
     assert panel._aligned_counts(tf) == {"x": (6, 0), "onset": (6, 0), "peak": (6, 0)}
 
 
-# --- Intervals... (#670) ----------------------------------------------------------
+# --- Interval histogram... (#670) -------------------------------------------------
 
 
 def test_intervals_listed_and_plotted(app, monkeypatch):
@@ -396,3 +397,65 @@ def test_the_intervals_dialog(qtbot):
     dialog.width_edit.setText("0")
     dialog.accept()
     assert dialog.error_label.text() == "The bin width must be more than 0."
+
+
+def test_time_histogram_listed_tabled_and_plotted(app, monkeypatch):
+    tf = _run(app)
+    panel = app.event.event2
+    assert panel.time_histogram_action.isEnabled()
+    monkeypatch.setattr(panel, "_ask_time_histogram",
+                        lambda _tf: {"binwidth": 50.0, "output_mode": "rate"})
+    app.manager.command_history.clear()
+    panel.time_histogram_action.trigger()
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert commands == [
+        "nm.event.time_histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "binwidth=50.0, output_mode='rate')"]
+    assert "H_EV_time" in _arrays(panel) and panel.selected_array() == "H_EV_time"
+    title, y, x, xlabel, ylabel, style = panel.selected_plot()
+    assert style == "histogram" and xlabel == "Time (ms)" and ylabel == "Rate (Hz)"
+    assert "NMEvent time histogram:" in panel.details.toPlainText()
+    tables = panel.tables
+    assert tables.columns == ["H_EV_time"]
+    assert tables.arrays_table.horizontalHeaderItem(0).text() == "Rate"
+
+
+def test_the_time_histogram_dialog(qtbot):
+    from pyneuromatic.gui.event2_dialogs import EventTimeHistogramDialog
+    dialog = EventTimeHistogramDialog("Event_0", np.array([30.0, 90.0, 150.0]),
+                                      (0.0, 200.0), 2, "ms")
+    qtbot.addWidget(dialog)
+    assert dialog.kwargs() == {"binwidth": float(dialog.width_edit.text()),
+                               "output_mode": "count"}
+    assert [dialog.output_combo.itemData(i) for i in range(3)] == [
+        "count", "rate", "probability"]
+    dialog.range_checkbox.setChecked(True)
+    assert (dialog.kwargs()["xbgn"], dialog.kwargs()["xend"]) == (0.0, 200.0)
+    dialog.xend_edit.setText("-5")
+    dialog.accept()
+    assert "max must be more than its min" in dialog.error_label.text()
+
+
+def test_the_array_list_grouped(app, monkeypatch):
+    # EV_, EVR_, H_ and the waveforms, each together, a line between them
+    tf = _run(app)
+    panel = app.event.event2
+    monkeypatch.setattr(panel, "_ask_intervals",
+                        lambda _tf: {"binwidth": 10.0, "output_mode": "count"})
+    panel.intervals_action.trigger()
+    combo = panel.array_combo
+    items = [combo.itemData(i) for i in range(combo.count())]
+    groups, group = [], []
+    for item in items:
+        if item is None:  # a line
+            groups.append(group)
+            group = []
+        else:
+            group.append(item)
+    groups.append(group)
+    assert all(groups)  # no empty group, no line at either end
+    assert all(n.startswith("EV_") for n in groups[0]) and "EV_count" in groups[0]
+    assert groups[-1] == ["H_EV_intervals"]
+    if len(groups) == 3:  # with rejected events
+        assert all(n.startswith("EVR_") for n in groups[1])
+    assert _arrays(panel) == panel._array_names()

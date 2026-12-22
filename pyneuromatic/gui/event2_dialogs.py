@@ -1,6 +1,6 @@
-"""Event2's analysis dialogs (#670), from its Array ⋯ menu: Waveforms...
-and Intervals..., for ``nm.event.waveforms`` and
-``nm.event.intervals_histogram``.
+"""Event2's analysis dialogs (#670), from its Array ⋯ menu: Waveforms...,
+Interval histogram... and Time histogram..., for ``nm.event.waveforms``,
+``nm.event.intervals_histogram`` and ``nm.event.time_histogram``.
 
 It shows its last settings again (see *previous*), so two subfolders'
 waveforms can be made with the same window and compared.
@@ -215,8 +215,8 @@ class EventWaveformsDialog(_AnalysisDialog):
 
 
 class EventIntervalsDialog(_AnalysisDialog):
-    """Intervals...: a histogram of the intervals between events, within
-    each epoch, pooled (``nm.event.intervals_histogram``), saved as
+    """Interval histogram...: a histogram of the intervals between events,
+    within each epoch, pooled (``nm.event.intervals_histogram``), saved as
     H_EV_intervals; as Spike2's ISI..."""
 
     OUTPUT_LABELS = {"count": "Count", "probability": "Probability"}
@@ -224,7 +224,8 @@ class EventIntervalsDialog(_AnalysisDialog):
     def __init__(self, name: str, times: np.ndarray, intervals: np.ndarray,
                  units: str = "", previous: dict | None = None,
                  parent: QtWidgets.QWidget | None = None) -> None:
-        super().__init__("Intervals", f"Inter-event interval histogram of {name}", parent)
+        super().__init__("Interval histogram",
+                         f"Inter-event interval histogram of {name}", parent)
         previous = previous or {}
         self.width_edit = self._width_edit(
             intervals, units, previous,
@@ -261,4 +262,41 @@ class EventIntervalsDialog(_AnalysisDialog):
         return kwargs
 
 
-__all__ = ["EventIntervalsDialog", "EventWaveformsDialog"]
+class EventTimeHistogramDialog(_AnalysisDialog):
+    """Time histogram...: a histogram of the event times, pooled over the
+    epochs (``nm.event.time_histogram``), saved as H_EV_time; as Spike2's
+    PST..."""
+
+    OUTPUT_LABELS = {"count": "Count", "rate": "Rate", "probability": "Probability"}
+
+    def __init__(self, name: str, times: np.ndarray, xrange: tuple[float, float],
+                 n_epochs: int, units: str = "", previous: dict | None = None,
+                 parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__("Time histogram", f"Event time histogram of {name}", parent)
+        previous = previous or {}
+        self.width_edit = self._width_edit(
+            np.asarray(xrange, dtype=float), units, previous,
+            "Bins of this width, from the x range's start")
+        self.range_checkbox, self.xbgn_edit, self.xend_edit = self._range_row(
+            "X range", "Bins over this range of times (otherwise the range "
+            "searched, or the first to last event); events outside it are left out",
+            (previous.get("xbgn", xrange[0]), previous.get("xend", xrange[1])),
+            "xbgn" in previous, units)
+        self.output_combo = self._output_combo(
+            self.OUTPUT_LABELS,
+            f"Count: events per bin. Rate: count ÷ ({n_epochs} epochs × bin width). "
+            f"Probability: count ÷ {n_epochs} epochs. The epochs are those "
+            "analysed, with or without events.", previous)
+        self._finish()
+
+    def kwargs(self) -> dict:
+        kwargs: dict = {"binwidth": self._binwidth()}
+        xrange = self._range(self.range_checkbox, self.xbgn_edit, self.xend_edit,
+                             "The x range")
+        if xrange is not None:
+            kwargs["xbgn"], kwargs["xend"] = xrange
+        kwargs["output_mode"] = self.output_combo.currentData()
+        return kwargs
+
+
+__all__ = ["EventIntervalsDialog", "EventTimeHistogramDialog", "EventWaveformsDialog"]

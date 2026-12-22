@@ -13,8 +13,10 @@ below. Folder ⋯ › Edit in Event1… edits the subfolder in Event1 (#662).
 Array ⋯ › Waveforms... (#670) saves each event's waveform as a data series
 (EVT_; the rejected events' xEVT_), listed as one entry in the Array list,
 plotted on top of each other, and a table of a column each; measure them in
-Stats (amplitudes, #668). Intervals... a histogram of the intervals between
-events (within each epoch), H_EV_intervals, listed and plotted as bars.
+Stats (amplitudes, #668). Interval histogram... a histogram of the intervals
+between events (within each epoch), H_EV_intervals; Time histogram... a histogram of
+the event times, pooled over the epochs (as Spike2's PST), H_EV_time; each
+listed, plotted as bars and tabled a row per bin.
 """
 from __future__ import annotations
 
@@ -26,7 +28,8 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core import nm_utilities as nmu
-from pyneuromatic.gui.event2_dialogs import EventIntervalsDialog, EventWaveformsDialog
+from pyneuromatic.gui.event2_dialogs import (EventIntervalsDialog,
+                                             EventTimeHistogramDialog, EventWaveformsDialog)
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_event import (
@@ -184,8 +187,11 @@ class EventTables(ResultsTables):
 
     def _cell_value(self, name: str, value):
         # Counts and epochs are whole numbers (their arrays are float, for
-        # NaN), as are a histogram's counts
-        whole = name.endswith(("_count", "_epoch")) or name.startswith("H_EV_")
+        # NaN), as are a count histogram's (not its rate, probability)
+        whole = name.endswith(("_count", "_epoch"))
+        if name.startswith("H_EV_") and self.toolfolder is not None:
+            data = self.toolfolder.data.get(name)
+            whole = data is not None and data.yscale.label == "Count"
         if whole and np.isfinite(value) and float(value).is_integer():
             return int(value)
         return value
@@ -219,8 +225,11 @@ class Event2Panel(ResultsPanel):
         self.raster_action.triggered.connect(lambda _checked=False: self.plot_raster())
         self.waveforms_action.triggered.connect(lambda _checked=False: self.waveforms_dialog())
         self.intervals_action.triggered.connect(lambda _checked=False: self.intervals_dialog())
+        self.time_histogram_action.triggered.connect(
+            lambda _checked=False: self.time_histogram_dialog())
         self._waveform_settings: dict = {}  # the dialogs' last, shown again
         self._interval_settings: dict = {}
+        self._time_settings: dict = {}
         self.refresh()
 
     def _request_review(self, _checked: bool = False) -> None:
@@ -251,10 +260,14 @@ class Event2Panel(ResultsPanel):
             "Each event's waveform, aligned on its crossing (or onset, peak), saved "
             "as a data series (EVT_) and plotted on top of each other: measure them "
             "in Stats (amplitudes, rise times...)")
-        self.intervals_action = menu.addAction("Intervals...")
+        self.intervals_action = menu.addAction("Interval histogram...")
         self.intervals_action.setToolTip(
             "A histogram of the intervals between events, within each epoch (not "
             "across), pooled; saved as H_EV_intervals")
+        self.time_histogram_action = menu.addAction("Time histogram...")
+        self.time_histogram_action.setToolTip(
+            "A histogram of the event times, pooled over the epochs (as a PST "
+            "histogram): count, rate or probability; saved as H_EV_time")
 
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         group = QtWidgets.QGroupBox(self)  # untitled, as Spike2's
@@ -325,19 +338,25 @@ class Event2Panel(ResultsPanel):
 
     # --- the Array list --------------------------------------------------------
 
-    def _array_names(self) -> list[str]:
-        """The tables' columns: the event table's, the rejection table's,
-        then the row arrays."""
+    def _array_groups(self) -> list[list[str]]:
+        """The Array list's groups, divided by a line: the EV_ arrays (the
+        event table's columns, then the row arrays), the EVR_ arrays (the
+        rejection table's), the histograms (H_EV_intervals..., not their bin
+        edges), then the waveforms (EVT_, xEVT_)."""
         toolfolder = self.toolfolder()
         if toolfolder is None:
             return []
         tables = self.tables
-        return (tables.event_columns(toolfolder) + tables.reject_columns(toolfolder)
-                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
-                # Histograms (H_EV_intervals...), not their bin edges
-                + [name for name in toolfolder.data.keys()
-                   if name.startswith("H_EV_") and not name.endswith("_edges")]
-                + [entry for entry, _rejected in self.waveform_entries(toolfolder)])
+        return [tables.event_columns(toolfolder)
+                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data],
+                tables.reject_columns(toolfolder),
+                [name for name in toolfolder.data.keys()
+                 if name.startswith("H_EV_") and not name.endswith("_edges")],
+                [entry for entry, _rejected in self.waveform_entries(toolfolder)]]
+
+    def _array_names(self) -> list[str]:
+        """The Array list's arrays, in order (:meth:`_array_groups`)."""
+        return [name for group in self._array_groups() for name in group]
 
     @staticmethod
     def waveform_entries(toolfolder: NMToolFolder | None) -> list[tuple[str, bool]]:
@@ -382,6 +401,7 @@ class Event2Panel(ResultsPanel):
         self.raster_action.setEnabled(self.raster_plot() is not None)
         self.waveforms_action.setEnabled(sum(self._event_counts()) > 0)
         self.intervals_action.setEnabled(self._event_counts()[0] > 1)
+        self.time_histogram_action.setEnabled(self._event_counts()[0] > 0)
 
     def _event_counts(self) -> tuple[int, int]:
         """(events, rejected events) in the subfolder chosen."""
@@ -544,8 +564,8 @@ class Event2Panel(ResultsPanel):
         return dialog.kwargs()
 
     def intervals_dialog(self) -> None:
-        """Intervals... (Array ⋯, #670): the histogram of the intervals between
-        events, saved (one command, nm.event.intervals_histogram), then
+        """Interval histogram... (Array ⋯, #670): the histogram of the
+        intervals between events, saved (one command, nm.event.intervals_histogram), then
         chosen, so it's plotted."""
         toolfolder = self.toolfolder()
         if toolfolder is None or self._tool is None:
@@ -560,6 +580,42 @@ class Event2Panel(ResultsPanel):
             return
         if result is None:
             self._say(f"No intervals of {toolfolder.name}: no epoch has two events.")
+            return
+        self._show_message()
+        self._refresh_array_combo()
+        self.select_array(result.name)
+        self.plot_selected()
+
+    def _ask_time_histogram(self, toolfolder: NMToolFolder) -> dict | None:
+        """The dialog's arguments, or None if cancelled (replaced in tests)."""
+        times = toolfolder.data.get("EV_x")
+        xrange = self._tool.time_range(toolfolder) or (0.0, 1.0)
+        dialog = EventTimeHistogramDialog(
+            toolfolder.name, times.nparray if times is not None else np.array([]),
+            xrange, self._tool.epochs_analysed(toolfolder), self._event_units(toolfolder),
+            self._time_settings, self)
+        if not dialog.exec():
+            return None
+        self._time_settings = dialog.settings()
+        return dialog.kwargs()
+
+    def time_histogram_dialog(self) -> None:
+        """Time histogram... (Array ⋯, #670): the histogram of the event
+        times, pooled over the epochs, saved (one command,
+        nm.event.time_histogram), then chosen, so it's plotted."""
+        toolfolder = self.toolfolder()
+        if toolfolder is None or self._tool is None:
+            return
+        kwargs = self._ask_time_histogram(toolfolder)
+        if kwargs is None:
+            return
+        try:
+            result = self._tool.time_histogram(toolfolder, **kwargs)
+        except (ValueError, TypeError) as error:
+            self._say(f"No time histogram: {error}")
+            return
+        if result is None:
+            self._say(f"No time histogram of {toolfolder.name}: it has no events.")
             return
         self._show_message()
         self._refresh_array_combo()

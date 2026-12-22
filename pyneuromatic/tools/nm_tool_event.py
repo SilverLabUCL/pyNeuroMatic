@@ -1401,7 +1401,7 @@ class NMToolEvent(NMTool):
         return made
 
     # ------------------------------------------------------------------
-    # Intervals (#670): Event2's Intervals..., as Spike's ISI...
+    # Intervals (#670): Event2's Interval histogram..., as Spike's ISI...
 
     INTERVALS_NAME = "H_EV_intervals"
     OUTPUT_MODES = ("count", "probability")
@@ -1512,6 +1512,151 @@ class NMToolEvent(NMTool):
                   "output_mode": output_mode}
         call = nmu.kwargs_repr(self.intervals_histogram, values)
         nmch.add_nm_command("%s.intervals_histogram(%s%s)"
+                            % (self._name, nm_ref(toolfolder), call))
+        return result
+
+    # ------------------------------------------------------------------
+    # Time histogram (#670): Event2's Time histogram..., as Spike's PST...
+
+    TIME_HISTOGRAM_NAME = "H_EV_time"
+    TIME_OUTPUT_MODES = ("count", "rate", "probability")
+
+    def epochs_analysed(self, toolfolder: NMToolFolder) -> int:
+        """How many of *toolfolder*'s epochs were analysed (its rows with a
+        data name), with or without events: a time histogram's rate is per
+        epoch."""
+        return sum(1 for name in self._row_names(toolfolder) if name)
+
+    def _data_range(self, toolfolder: NMToolFolder) -> tuple[float, float] | None:
+        """The x range of the data analysed (its rows' data, in the
+        subfolder's folder): the earliest start to the latest end (a sample
+        past the last point); None if none is found."""
+        folder = getattr(toolfolder, "_parent", None)
+        found = getattr(folder, "data", None)
+        if found is None:
+            return None
+        lo, hi = math.inf, -math.inf
+        for name in self._row_names(toolfolder):
+            data = found.get(name) if name else None
+            if data is None or data.nparray is None or data.nparray.size == 0:
+                continue
+            first, last = data.get_xvalue(0), data.get_xvalue(data.nparray.size - 1)
+            if first is None or last is None:
+                continue
+            if data.xarray is None:
+                last = float(last) + abs(float(data.xscale.delta))
+            lo, hi = min(lo, float(first)), max(hi, float(last))
+        return (lo, hi) if hi > lo else None
+
+    def time_range(self, toolfolder: NMToolFolder) -> tuple[float, float] | None:
+        """A time histogram's default range: the x range the run searched
+        (its note) within the data analysed (e.g. 0 to 200 ms); else the
+        first to last event's time; None if neither is known."""
+        times = self._values(toolfolder, "EV_x")
+        times = (np.asarray(times, dtype=float)[np.isfinite(np.asarray(times, dtype=float))]
+                 if times is not None else np.array([]))
+        xbgn, xend = self._searched_range(toolfolder)
+        lo = float(xbgn) if xbgn is not None and math.isfinite(xbgn) else None
+        hi = float(xend) if xend is not None and math.isfinite(xend) else None
+        data = self._data_range(toolfolder)
+        if data is not None:
+            lo = data[0] if lo is None else max(lo, data[0])
+            hi = data[1] if hi is None else min(hi, data[1])
+        if times.size == 0:
+            return (lo, hi) if lo is not None and hi is not None else None
+        return (lo if lo is not None else float(times.min()),
+                hi if hi is not None else float(times.max()))
+
+    @nmch.records_command
+    def time_histogram(self, toolfolder: NMToolFolder, bins: int = 100,
+                       binwidth: float | None = None, xbgn: float | None = None,
+                       xend: float | None = None,
+                       output_mode: str = "count") -> NMData | None:
+        """A histogram of *toolfolder*'s event times (EV_x), pooled over its
+        epochs (#670), as Spike's PST; saved as H_EV_time in the subfolder
+        (replaced if made again). One command, e.g.::
+
+            nm.event.time_histogram(
+                nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                binwidth=10.0, output_mode='rate')
+
+        Args:
+            bins: Equal bins over the range. Default 100.
+            binwidth: Bins of this width instead, on its multiples (or from
+                *xbgn*).
+            xbgn, xend: The range binned; events outside it are left out.
+                None (or infinite): the x range the run searched, within the
+                data analysed (e.g. 0 to 200 ms); else the first or last
+                event's time (:meth:`time_range`).
+            output_mode: "count" (default, events per bin), "rate" (count /
+                (epochs x bin width), in Hz for times in s or ms) or
+                "probability" (count / epochs). The epochs are those
+                analysed, with or without events.
+
+        Returns:
+            H_EV_time; None if the subfolder has no events.
+
+        Raises:
+            ValueError: *output_mode* not one of its choices, *bins* /
+                *binwidth* not > 0, or *xend* not after *xbgn*.
+        """
+        if output_mode not in self.TIME_OUTPUT_MODES:
+            raise ValueError("output_mode: %r; one of %s"
+                             % (output_mode, ", ".join(self.TIME_OUTPUT_MODES)))
+        if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
+            raise ValueError("bins must be a whole number > 0, got %r" % (bins,))
+        if binwidth is not None and not (math.isfinite(binwidth) and binwidth > 0):
+            raise ValueError("binwidth must be > 0, got %r" % (binwidth,))
+        values = self._values(toolfolder, "EV_x")
+        values = np.asarray(values if values is not None else [], dtype=float)
+        values = values[np.isfinite(values)]
+        result = None
+        default = self.time_range(toolfolder)
+        if values.size and default is not None:
+            lo = xbgn if xbgn is not None and math.isfinite(xbgn) else default[0]
+            hi = xend if xend is not None and math.isfinite(xend) else default[1]
+            if not hi > lo:
+                raise ValueError("xend (%g) must be after xbgn (%g)" % (hi, lo))
+            if binwidth is None:
+                made = nm_math.histogram(values, bins=bins, xrange=(lo, hi))
+            else:  # bins from lo, the last ending at hi (or the bin past it)
+                n = max(int(math.ceil((hi - lo) / binwidth - 1e-9)), 1)
+                made = nm_math.histogram_round_edges(
+                    values, bins=list(lo + binwidth * np.arange(n + 1)))
+            counts = np.asarray(made["counts"], dtype=float)
+            edges = np.asarray(made["edges"], dtype=float)
+            delta = float(edges[1] - edges[0])
+            n_epochs = max(self.epochs_analysed(toolfolder), 1)
+            times = toolfolder.data.get("EV_x")
+            units = times.yscale.units if times is not None else None
+            if output_mode == "rate":
+                factor, rate_units = _rate_units(units or "")
+                ydata = counts / (n_epochs * delta) * factor
+                yscale = {"label": "Rate", "units": rate_units}
+            elif output_mode == "probability":
+                ydata = counts / n_epochs
+                yscale = {"label": "Probability"}
+            else:
+                ydata = counts
+                yscale = {"label": "Count"}
+            name = self.TIME_HISTOGRAM_NAME
+            if name in toolfolder.data:
+                toolfolder.data.pop(name, quiet=True)
+            result = toolfolder.data.new(
+                name, nparray=ydata,
+                xscale={"start": float(edges[0]), "delta": delta,
+                        "label": "Time", "units": units},
+                yscale=yscale)
+            bins_text = ("bins=%d" % len(counts) if binwidth is None
+                         else "binwidth=%g, bins=%d" % (binwidth, len(counts)))
+            result.notes.add("NMEvent time histogram: %s, x %g to %g, %s; %d events "
+                             "in %d epochs" % (bins_text, edges[0], edges[-1], output_mode,
+                                               int(counts.sum()), n_epochs),
+                             readonly=True)
+        values = {"bins": bins, "binwidth": binwidth, "xbgn": xbgn, "xend": xend,
+                  "output_mode": output_mode}
+        call = nmu.kwargs_repr(self.time_histogram, values)
+        nmch.add_nm_command("%s.time_histogram(%s%s)"
                             % (self._name, nm_ref(toolfolder), call))
         return result
 

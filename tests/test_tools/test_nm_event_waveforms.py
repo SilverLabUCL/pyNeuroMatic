@@ -272,3 +272,59 @@ def test_intervals_histogram_none_and_bad():
     for kwargs in ({"output_mode": "density"}, {"bins": 0}, {"binwidth": -1.0}):
         with pytest.raises(ValueError):
             nm.event.intervals_histogram(tf, **kwargs)
+
+
+def test_time_histogram_one_command():
+    nm, folder, series, tf = _run(events=((30, 50, 90), (60, 70)))
+    assert nm.event.epochs_analysed(tf) == 2
+    h = nm.event.time_histogram(tf, binwidth=50.0, xbgn=0.0, xend=200.0)
+    assert h.name == "H_EV_time" and h.name in tf.data
+    assert list(h.nparray) == [1, 4, 0, 0]
+    assert h.xscale.start == 0.0 and h.xscale.delta == 50.0
+    assert h.xscale.units == "ms" and h.xscale.label == "Time"
+    assert h.yscale.label == "Count"
+    assert _commands(nm) == [
+        "nm.event.time_histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "binwidth=50.0, xbgn=0.0, xend=200.0)"]
+    assert h.notes[0]["note"] == ("NMEvent time histogram: binwidth=50, bins=4, "
+                                  "x 0 to 200, count; 5 events in 2 epochs")
+    # Again: replaced. Rate: count / (2 epochs x 50 ms), in Hz
+    h = nm.event.time_histogram(tf, binwidth=50.0, xbgn=0.0, xend=200.0,
+                                output_mode="rate")
+    assert [n for n in tf.data.keys() if n.startswith("H_EV_")] == ["H_EV_time"]
+    assert list(h.nparray) == [10.0, 40.0, 0.0, 0.0]
+    assert h.yscale.label == "Rate" and h.yscale.units == "Hz"
+    # Probability: count / epochs
+    h = nm.event.time_histogram(tf, binwidth=50.0, xbgn=0.0, xend=200.0,
+                                output_mode="probability")
+    assert list(h.nparray) == [0.5, 2.0, 0.0, 0.0]
+    # No range: the range searched, within the data (0 to 200 ms); the last
+    # bin ends there (none past it)
+    lo, hi = nm.event.time_range(tf)
+    assert (lo, hi) == pytest.approx((0.0, 200.0))
+    h = nm.event.time_histogram(tf, binwidth=50.0)
+    assert len(h.nparray) == 4 and h.xscale.start == 0.0
+    h = nm.event.time_histogram(tf, binwidth=30.0)  # 0, 30... 180 to 210
+    assert len(h.nparray) == 7 and h.nparray.sum() == 5
+    h = nm.event.time_histogram(tf, bins=4)
+    assert h.xscale.start == pytest.approx(lo) and h.nparray.sum() == 5
+    assert h.xscale.start + 4 * h.xscale.delta == pytest.approx(hi)
+
+
+def test_time_histogram_epochs_without_events_count():
+    # An epoch with no events still counts toward the rate
+    nm, folder, series, tf = _run(events=((30, 50), ()))
+    assert nm.event.epochs_analysed(tf) == 2
+    h = nm.event.time_histogram(tf, binwidth=100.0, xbgn=0.0, xend=200.0,
+                                output_mode="rate")
+    assert list(h.nparray) == [10.0, 0.0]  # 2 / (2 x 100 ms)
+
+
+def test_time_histogram_none_and_bad():
+    nm, folder, series, tf = _run(events=((), ()))
+    assert nm.event.time_histogram(tf) is None and "H_EV_time" not in tf.data
+    nm, folder, series, tf = _run()
+    for bad in ({"output_mode": "isi"}, {"bins": 0}, {"binwidth": -1.0},
+                {"xbgn": 100.0, "xend": 50.0}):
+        with pytest.raises(ValueError):
+            nm.event.time_histogram(tf, **bad)
