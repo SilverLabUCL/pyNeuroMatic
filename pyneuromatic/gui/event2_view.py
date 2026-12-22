@@ -13,10 +13,12 @@ below. Folder ⋯ › Edit in Event1… edits the subfolder in Event1 (#662).
 Array ⋯ › Waveforms... (#670) saves each event's waveform as a data series
 (EVT_; the rejected events' xEVT_), listed as one entry in the Array list,
 plotted on top of each other, and a table of a column each; measure them in
-Stats (amplitudes, #668). Interval histogram... a histogram of the intervals
-between events (within each epoch), H_EV_intervals; Time histogram... a histogram of
-the event times, pooled over the epochs (as Spike2's PST), H_EV_time; each
-listed, plotted as bars and tabled a row per bin.
+Stats (amplitudes, #668). Histogram... a histogram of the chosen EV_ or EVR_
+array (e.g. EV_peak_y), H_<array>, as Stats2's; Interval histogram... a
+histogram of the intervals between events (within each epoch),
+H_EV_intervals; Time histogram... a histogram of the event times, pooled over
+the epochs (as Spike2's PST), H_EV_time; each listed, plotted as bars and
+tabled a row per bin.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core import nm_utilities as nmu
+from pyneuromatic.gui.histogram_dialog import HistogramDialog
 from pyneuromatic.gui.event2_dialogs import (EventIntervalsDialog,
                                              EventTimeHistogramDialog, EventWaveformsDialog)
 from pyneuromatic.gui.results_panel import ResultsPanel
@@ -189,9 +192,9 @@ class EventTables(ResultsTables):
         # Counts and epochs are whole numbers (their arrays are float, for
         # NaN), as are a count histogram's (not its rate, probability)
         whole = name.endswith(("_count", "_epoch"))
-        if name.startswith("H_EV_") and self.toolfolder is not None:
+        if name.startswith("H_EV") and self.toolfolder is not None:
             data = self.toolfolder.data.get(name)
-            whole = data is not None and data.yscale.label == "Count"
+            whole = data is not None and str(data.yscale.label).lower() == "count"
         if whole and np.isfinite(value) and float(value).is_integer():
             return int(value)
         return value
@@ -224,11 +227,13 @@ class Event2Panel(ResultsPanel):
         self.tables.column_selected.connect(self._on_table_column_selected)
         self.raster_action.triggered.connect(lambda _checked=False: self.plot_raster())
         self.waveforms_action.triggered.connect(lambda _checked=False: self.waveforms_dialog())
+        self.histogram_action.triggered.connect(lambda _checked=False: self.histogram_dialog())
         self.intervals_action.triggered.connect(lambda _checked=False: self.intervals_dialog())
         self.time_histogram_action.triggered.connect(
             lambda _checked=False: self.time_histogram_dialog())
         self._waveform_settings: dict = {}  # the dialogs' last, shown again
         self._interval_settings: dict = {}
+        self._histogram_settings: dict = {}
         self._time_settings: dict = {}
         self.refresh()
 
@@ -260,6 +265,10 @@ class Event2Panel(ResultsPanel):
             "Each event's waveform, aligned on its crossing (or onset, peak), saved "
             "as a data series (EVT_) and plotted on top of each other: measure them "
             "in Stats (amplitudes, rise times...)")
+        self.histogram_action = menu.addAction("Histogram...")
+        self.histogram_action.setToolTip(
+            "A histogram of the chosen EV_ or EVR_ array (e.g. EV_peak_y), as "
+            "Stats2's; saved as H_<array>")
         self.intervals_action = menu.addAction("Interval histogram...")
         self.intervals_action.setToolTip(
             "A histogram of the intervals between events, within each epoch (not "
@@ -351,7 +360,7 @@ class Event2Panel(ResultsPanel):
                 + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data],
                 tables.reject_columns(toolfolder),
                 [name for name in toolfolder.data.keys()
-                 if name.startswith("H_EV_") and not name.endswith("_edges")],
+                 if name.startswith(("H_EV_", "H_EVR_")) and not name.endswith("_edges")],
                 [entry for entry, _rejected in self.waveform_entries(toolfolder)]]
 
     def _array_names(self) -> list[str]:
@@ -400,6 +409,7 @@ class Event2Panel(ResultsPanel):
     def _update_array_tools(self, name: str | None) -> None:
         self.raster_action.setEnabled(self.raster_plot() is not None)
         self.waveforms_action.setEnabled(sum(self._event_counts()) > 0)
+        self.histogram_action.setEnabled(self._histogram_source(name) is not None)
         self.intervals_action.setEnabled(self._event_counts()[0] > 1)
         self.time_histogram_action.setEnabled(self._event_counts()[0] > 0)
 
@@ -584,6 +594,53 @@ class Event2Panel(ResultsPanel):
         self._show_message()
         self._refresh_array_combo()
         self.select_array(result.name)
+        self.plot_selected()
+
+    def _histogram_source(self, name: str | None):
+        """Array *name*, if Histogram... can make its histogram: an EV_ or
+        EVR_ array with a finite value; else None."""
+        toolfolder = self.toolfolder()
+        if (toolfolder is None or not name or not name.startswith(("EV_", "EVR_"))
+                or name == "EV_data_names"):
+            return None
+        data = toolfolder.data.get(name)
+        if data is None or data.nparray is None:
+            return None
+        try:
+            values = np.asarray(data.nparray, dtype=float)
+        except (TypeError, ValueError):
+            return None
+        return data if np.isfinite(values).any() else None
+
+    def _ask_histogram(self, name: str, values: np.ndarray, units: str) -> dict | None:
+        """Stats2's Histogram dialog's arguments, or None if cancelled
+        (replaced in tests)."""
+        dialog = HistogramDialog(name, values, units, self._histogram_settings, self)
+        if not dialog.exec():
+            return None
+        self._histogram_settings = dialog.settings()
+        return dialog.kwargs()
+
+    def histogram_dialog(self) -> None:
+        """Histogram... (Array ⋯, #670): the chosen EV_ or EVR_ array's
+        histogram, saved in the subfolder as H_<array> (one command,
+        nm.event.histogram), then chosen, so it's plotted."""
+        toolfolder, name = self.toolfolder(), self.selected_array()
+        data = self._histogram_source(name)
+        if data is None or self._tool is None:
+            return
+        kwargs = self._ask_histogram(name, np.asarray(data.nparray, dtype=float),
+                                     data.yscale.units or "")
+        if kwargs is None:
+            return
+        try:
+            self._tool.histogram(toolfolder, name, **kwargs)
+        except (ValueError, KeyError, TypeError) as error:
+            self._say(f"No histogram of {name}: {error}")
+            return
+        self._show_message()
+        self._refresh_array_combo()
+        self.select_array(f"H_{name}")
         self.plot_selected()
 
     def _ask_time_histogram(self, toolfolder: NMToolFolder) -> dict | None:

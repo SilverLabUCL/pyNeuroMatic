@@ -328,3 +328,53 @@ def test_time_histogram_none_and_bad():
                 {"xbgn": 100.0, "xend": 50.0}):
         with pytest.raises(ValueError):
             nm.event.time_histogram(tf, **bad)
+
+
+def test_stats_measures_the_waveforms():
+    # #670: the waveforms (in the folder) are a data series Stats measures
+    nm, folder, series, tf = _run(events=((30, 90), (60,)))
+    waves = nm.event.waveforms(tf, 2.0, 20.0, to="folder")
+    assert len(waves) == 3 and "EVT_" in folder.dataseries
+    nm.tool_add("stats")
+    nm.stats.windows["w0"].func = "min"
+    nm.stats.results_to_numpy = True
+    nm.stats.run_selection(folder.dataseries["EVT_"], channel="A", epochs="all")
+    stf = folder.toolfolders["Stats_EVT_A_All_0"]
+    mins = [n for n in stf.data.keys() if n.startswith("ST_w0_min") and n.endswith("_y")]
+    values = stf.data.get(mins[0]).nparray
+    assert len(values) == 3 and all(v < -5 for v in values)  # each event's peak
+
+
+def test_histogram_one_command():
+    nm, folder, series, tf = _run(events=((30, 50, 90), (60, 70)))
+    result = nm.event.histogram(tf, "EV_intervals", binwidth=10.0)
+    h = tf.data.get("H_EV_intervals")
+    assert result["n"] == 3 and h.nparray.sum() == 3  # NaN (each epoch's first) left out
+    assert h.xscale.delta == 10.0 and h.xscale.units == "ms"
+    assert _commands(nm) == [
+        "nm.event.histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "'EV_intervals', binwidth=10.0)"]
+    assert h.notes[0]["note"].startswith("NMHistogram(array=EV_intervals, binwidth=10")
+    # A rejection column, a row array; again: replaced
+    nm.event.histogram(tf, "EV_count", bins=2, pad=0)
+    assert tf.data.get("H_EV_count").nparray.sum() == 2
+    nm.event.histogram(tf, "EV_count", bins=3, pad=0)
+    assert len(tf.data.get("H_EV_count").nparray) == 3
+
+
+def test_histogram_of_a_rejection_column():
+    nm, folder, series, tf = _run(rejected_at=199.0)
+    assert len(tf.data.get("EVR_x").nparray) == 1
+    nm.event.histogram(tf, "EVR_x", binwidth=10.0)
+    assert tf.data.get("H_EVR_x").nparray.sum() == 1
+
+
+def test_histogram_bad():
+    nm, folder, series, tf = _run()
+    for name in ("SP_count", "EV_data_names", "H_EV_time"):
+        with pytest.raises(ValueError):
+            nm.event.histogram(tf, name)
+    with pytest.raises(KeyError):
+        nm.event.histogram(tf, "EV_nothing")
+    with pytest.raises(ValueError):
+        nm.event.histogram(tf, "EV_x", output="rate")

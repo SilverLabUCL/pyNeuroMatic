@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 import numpy as np
 
 from pyneuromatic.tools.nm_tool import NMTool
 from pyneuromatic.tools.nm_tool_config import NMToolConfig
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+from pyneuromatic.tools.nm_tool_stats import NMToolStats2
 from pyneuromatic.core.nm_data import NMData, nm_ref
 from pyneuromatic.core.nm_folder import NMFolder
 import pyneuromatic.core.nm_command_history as nmch
@@ -1658,6 +1660,43 @@ class NMToolEvent(NMTool):
         call = nmu.kwargs_repr(self.time_histogram, values)
         nmch.add_nm_command("%s.time_histogram(%s%s)"
                             % (self._name, nm_ref(toolfolder), call))
+        return result
+
+    # ------------------------------------------------------------------
+    # Histogram (#670): Event2's Histogram..., as Stats2's
+
+    @nmch.records_command
+    def histogram(self, toolfolder: NMToolFolder, name: str,
+                  bins: int | str | list = "auto", binwidth: float | None = None,
+                  xrange: tuple | None = None, pad: int = 1,
+                  output: str = "count") -> dict[str, Any]:
+        """A histogram of *toolfolder*'s array *name* (#670): an event or
+        rejection table column (e.g. EV_peak_y, EV_intervals, EVR_x) or a
+        row array (e.g. EV_rate); saved as ``H_{name}`` in the subfolder
+        (replacing an earlier one), as Stats2's Histogram... (#492). One
+        command, e.g.::
+
+            nm.event.histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                               'EV_peak_y', binwidth=2)
+
+        See :meth:`NMToolStats2.histogram` for the arguments and result.
+
+        Raises:
+            ValueError: *name* isn't an EV_ or EVR_ array, has no finite
+                values, or bad bins or output.
+            KeyError: *name* isn't in *toolfolder*.
+        """
+        if not isinstance(name, str) or not name.startswith(("EV_", "EVR_")):
+            raise ValueError("not an EV_ or EVR_ array: %r" % (name,))
+        if name == "EV_data_names":
+            raise ValueError("EV_data_names has no values to histogram")
+        result = NMToolStats2.histogram(toolfolder, name, bins=bins, binwidth=binwidth,
+                                        xrange=xrange, pad=pad, output=output)
+        call = nmu.kwargs_repr(self.histogram,
+                               {"bins": bins, "binwidth": binwidth, "xrange": xrange,
+                                "pad": pad, "output": output})
+        nmch.add_nm_command("%s.histogram(%s, %r%s)"
+                            % (self._name, nm_ref(toolfolder), name, call))
         return result
 
     # What reset() resets: Event1's detection settings (not its Settings ›

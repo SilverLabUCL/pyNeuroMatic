@@ -459,3 +459,34 @@ def test_the_array_list_grouped(app, monkeypatch):
     if len(groups) == 3:  # with rejected events
         assert all(n.startswith("EVR_") for n in groups[1])
     assert _arrays(panel) == panel._array_names()
+
+
+def test_histogram_of_the_chosen_array(app, monkeypatch):
+    tf = _run(app)
+    panel = app.event.event2
+    panel.select_array("EV_peak")
+    assert panel.histogram_action.isEnabled()
+    monkeypatch.setattr(panel, "_ask_histogram",
+                        lambda name, values, units: {"binwidth": 5.0})
+    app.manager.command_history.clear()
+    panel.histogram_action.trigger()
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert commands == [
+        "nm.event.histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "'EV_peak', binwidth=5.0)"]
+    assert panel.selected_array() == "H_EV_peak" and "H_EV_peak" in _arrays(panel)
+    title, y, x, xlabel, ylabel, style = panel.selected_plot()
+    assert style == "histogram" and xlabel == "Peak (ms)" and y.sum() == 6
+    assert panel.tables.columns == ["H_EV_peak"]
+    assert "NMHistogram(array=EV_peak" in panel.details.toPlainText()
+    # Not of a histogram, nor of an array without values (no rejections)
+    assert not panel.histogram_action.isEnabled()
+    panel.select_array("EVR_x")
+    assert not panel.histogram_action.isEnabled()
+    # A row array's
+    panel.select_array("EV_count")
+    monkeypatch.setattr(panel, "_ask_histogram",
+                        lambda name, values, units: {"bins": 2, "pad": 0})
+    panel.histogram_action.trigger()
+    assert panel.selected_array() == "H_EV_count"
+    assert _arrays(panel)[-2:] == ["H_EV_peak", "H_EV_count"]  # the H_ group
