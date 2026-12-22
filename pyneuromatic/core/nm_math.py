@@ -777,6 +777,12 @@ def find_level_crossings(
         y0 = yarray[i - 1]
         y1 = yarray[i]
 
+        # The window's first sample (prepend=False) is a candidate whether or
+        # not the sample before it is across the level: only a real crossing
+        # (#673: else the line through them meets the level far away)
+        if (y0 > ylevel) == (y1 > ylevel):
+            continue
+
         if f == "level+":
             if y1 <= y0:
                 continue
@@ -2101,6 +2107,80 @@ def stability_test(
 # =========================================================================
 
 
+TEMPLATE_FUNCTIONS = ("2-exp", "alpha")  # as iNM's MatchTemplateMake (#673)
+
+
+def template_function(
+    function: str,
+    tau1: float,
+    tau2: float,
+    baseline: float,
+    duration: float,
+    xdelta: float,
+) -> np.ndarray:
+    """An event template from a function, as iNM's MatchTemplateMake (#673).
+
+    *baseline* of zeros, then the event for *duration*, at *xdelta*:
+    ``"2-exp"``, (1 − e^(−t/τ1))·e^(−t/τ2), or ``"alpha"``, t·e^(−t/τ1)
+    (*tau2* not used), with t from the end of the baseline; normalized
+    to a peak of 1.
+
+    Raises:
+        ValueError: An unknown function, or a time constant, *duration* or
+            *xdelta* not positive, or *baseline* negative.
+    """
+    if function not in TEMPLATE_FUNCTIONS:
+        raise ValueError("template function: %r not in %s" % (function, TEMPLATE_FUNCTIONS))
+    for name, value in (("tau1", tau1), ("duration", duration), ("xdelta", xdelta)):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("template %s must be > 0, got %r" % (name, value))
+    if function == "2-exp" and (not math.isfinite(tau2) or tau2 <= 0):
+        raise ValueError("template tau2 must be > 0, got %r" % (tau2,))
+    if not math.isfinite(baseline) or baseline < 0:
+        raise ValueError("template baseline must be >= 0, got %r" % (baseline,))
+    n = int(math.floor((baseline + duration) / xdelta + 1e-9))
+    if n < 2:
+        raise ValueError("template has fewer than 2 points (baseline + duration < 2 * dx)")
+    t = np.arange(n) * xdelta - baseline
+    with np.errstate(over="ignore", invalid="ignore"):
+        if function == "alpha":
+            y = t * np.exp(-t / tau1)
+        else:
+            y = (1.0 - np.exp(-t / tau1)) * np.exp(-t / tau2)
+    y[t <= 0] = 0.0  # the baseline, to its last point (iNM: [0, x2pnt(baseline)])
+    peak = float(np.max(y))
+    if peak <= 0:
+        raise ValueError("template has no event (duration too short)")
+    return y / peak
+
+
+def normalize_template(template: np.ndarray, baseline_points: int = 0) -> np.ndarray:
+    """*template* rising from 0 to +1 (#673): less its baseline (the mean of
+    its first *baseline_points*; with none, its 0 as it is, as iNM's
+    templates), divided by its peak
+    (the point farthest from the baseline, with its sign). A negative-going
+    template (e.g. an average of EPSCs) rises to +1 too, so the criterion's
+    sign is the events'. NaNs become 0 (as iNM offers).
+
+    Raises:
+        ValueError: *template* isn't 1-D, has fewer than 2 points, or is flat.
+    """
+    tpl = np.asarray(template, dtype=float)
+    if tpl.ndim != 1 or tpl.size < 2:
+        raise ValueError("template must be 1-D with at least 2 points")
+    finite = np.isfinite(tpl)
+    if not finite.any():
+        raise ValueError("template has no numbers")
+    n = min(max(int(baseline_points), 0), tpl.size)
+    head = tpl[:n][finite[:n]]
+    base = float(np.mean(head)) if head.size else 0.0
+    centred = np.where(finite, tpl - base, 0.0)
+    peak = centred[int(np.argmax(np.abs(centred)))]
+    if peak == 0:
+        raise ValueError("template is flat")
+    return centred / peak
+
+
 def match_template(
     data: np.ndarray,
     template: np.ndarray,
@@ -2143,8 +2223,9 @@ def match_template(
 
     Returns:
         1-D float64 numpy array of length ``len(data)``.  Each value is the
-        detection criterion (scale / SE) at that position, or zero where
-        the standard error is zero or beyond the valid window range.
+        detection criterion (scale / SE) at that position (the template's
+        first point there), or zero where the standard error is zero (a
+        perfect fit, e.g. noiseless data) or beyond the valid window range.
 
     Raises:
         TypeError: If *data* or *template* is not a numpy ndarray.

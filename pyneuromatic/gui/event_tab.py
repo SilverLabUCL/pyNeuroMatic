@@ -67,7 +67,8 @@ _SAVED_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline
                "baseline_dt", "onset_search", "onset_avg", "onset_nstdv", "onset_limit",
                "peak_search", "peak_avg", "peak_nstdv", "peak_limit", "refractory",
                "xbgn", "xend", "overwrite", "results_all_epochs", "search_slope",
-               "uniqueness_window", "search_skip", "save_rejected", "waveforms_to")
+               "uniqueness_window", "search_skip", "save_rejected", "waveforms_to",
+               "criterion_threshold")  # #673; the template: keep_template
 
 
 class EventToolTab(SelectionRunTab):
@@ -533,6 +534,8 @@ class EventToolTab(SelectionRunTab):
                     setattr(self._tool, key, getattr(saved, key))
                 except (TypeError, ValueError):
                     continue
+            # The template (#673): a function's, or a data array if it's open
+            self._tool.load_template(saved, self._manager)
             config = self._tool.config
             for key in NMToolEventConfig._schema:
                 setattr(config, key, getattr(saved, key))
@@ -551,6 +554,7 @@ class EventToolTab(SelectionRunTab):
             except (TypeError, ValueError):
                 continue
         config.level_given = self._tool.level_given
+        self._tool.keep_template(config)  # #673
         path = self._config_path()
         if path is not None:
             try:
@@ -708,7 +712,8 @@ class EventToolTab(SelectionRunTab):
                 found = None
             if found is not None:
                 event = self._as_event(found)
-                self._search_x = tool.next_search_x(data, event["x"], event["peak"])
+                self._search_x = tool.next_search_x(data, event["x"], event["peak"],
+                                                     event.get("onset"))
                 saved = self._saved_match(data, event["x"])
                 if saved is not None:  # already in the subfolder: shown as it is there
                     event = saved
@@ -756,7 +761,8 @@ class EventToolTab(SelectionRunTab):
                     "next": "no more events found", "previous": "no events found before"}
             self._after_change(info=f"{name}: {text[where]}")
             return None
-        self._search_x = self._tool.next_search_x(self._trace, event["x"], event.get("peak"))
+        self._search_x = self._tool.next_search_x(self._trace, event["x"], event.get("peak"),
+                                                  event.get("onset"))
         self._show_event(event)
         return event
 
@@ -1414,7 +1420,8 @@ class EventToolTab(SelectionRunTab):
         near = [e for e in events if abs(e["x"] - xs[0]) <= 1e-9 * max(1.0, abs(xs[0]))]
         if near:
             self._search_x = self._tool.next_search_x(self._trace, near[0]["x"],
-                                                      near[0].get("peak"))
+                                                      near[0].get("peak"),
+                                                      near[0].get("onset"))
             self._show_event(near[0])
 
     def box_select_enabled(self) -> bool:
@@ -1482,7 +1489,8 @@ class EventToolTab(SelectionRunTab):
         except ValueError as error:
             self.show_warning(f"Not saved: {error}")
             return None
-        self._search_x = self._tool.next_search_x(data, saved["x"], saved.get("peak"))
+        self._search_x = self._tool.next_search_x(data, saved["x"], saved.get("peak"),
+                                                  saved.get("onset"))
         self._results_changed()
         self._shown = self._saved_match(data, saved["x"])
         self._after_change()

@@ -20,6 +20,8 @@ Paper: https://doi.org/10.3389/fninf.2018.00014
 """
 from __future__ import annotations
 
+import ast
+import hashlib
 import math
 import re
 from typing import Any
@@ -36,13 +38,41 @@ import pyneuromatic.core.nm_command_history as nmch
 import pyneuromatic.core.nm_configurations as nmc
 import pyneuromatic.core.nm_history as nmh
 import pyneuromatic.core.nm_utilities as nmu
-from pyneuromatic.tools.nm_tool_utilities import find_events_nmdata, next_event_search_x
+from pyneuromatic.tools.nm_tool_utilities import (
+    find_events_nmdata, next_event_search_x, template_baseline_points)
 import pyneuromatic.core.nm_math as nm_math
 
 _VALID_ALGORITHMS: frozenset[str] = frozenset(
     {"threshold", "nstdv", "level", "template"}  # level: #656
 )
 _VALID_POLARITIES: frozenset[str] = frozenset({"negative", "positive"})
+
+
+_PATH_STEP = re.compile(r"\.?(\w+)\[('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\]")
+
+
+def data_from_path(manager: Any, path: str) -> NMData | None:
+    """The data array *path* names, as a command does (e.g.
+    "folders['Demo'].data['Avg_EVT_B']" or "folders['Demo'].toolfolders
+    ['Event_Record_B_All_0'].data['EVT_B0']"), from *manager*; None if
+    *manager* hasn't it (#673: a template kept in event.toml)."""
+    if manager is None or not isinstance(path, str) or not path:
+        return None
+    obj, at = manager, 0
+    while at < len(path):
+        step = _PATH_STEP.match(path, at)
+        if step is None:
+            return None
+        attr, key = step.group(1), ast.literal_eval(step.group(2))
+        container = getattr(obj, attr, None)
+        try:
+            obj = container[key] if container is not None else None
+        except (KeyError, TypeError, IndexError):
+            return None
+        if obj is None:
+            return None
+        at = step.end()
+    return obj if isinstance(obj, NMData) else None
 
 
 def _nan(value) -> float:
@@ -307,10 +337,20 @@ class NMToolEventConfig(NMToolConfig):
             Default 4.0.
         baseline_dt: Detection window after t0 (x-units, threshold/nstdv).
             Default 2.0.
-        criterion_threshold: Criterion threshold for template matching. Default 4.0.
-        template_baseline: Baseline window (x-units) prepended to the template as
-            zeros before matching. Detected times are shifted forward by this
-            amount to recover the true event onset. Default 0.0.
+        criterion_threshold: Criterion threshold for template matching
+            (negative events: its negative). Default 4.0.
+        template_source: The template (#673): ``"function"`` (default) or
+            ``"data"`` (a data array, *template_data*).
+        template_function: ``"2-exp"`` (default) or ``"alpha"``, with
+            *template_tau1* (2), *template_tau2* (3, 2-exp only) and
+            *template_duration* (8): as iNM's.
+        template_baseline: The length (x units) of the template's baseline,
+            at its start: a function template's zeros, or a data array's
+            time before its event (e.g. Waveforms...' Before). Its mean is
+            the template's 0, and an event's onset is the criterion's peak
+            + this (#673). Default 4.0 (iNM's).
+        template_data: The data array, as a command names it (e.g.
+            ``"folders['Demo'].data['Avg_EVT_B']"``); "" for none.
         onset_search: If True, search backward for event onset. Default True.
         onset_avg: Onset window size (x-units). Default 0.5 (iNM, #658).
         onset_nstdv: Onset N×stdv. Default 1.0.
@@ -374,7 +414,16 @@ class NMToolEventConfig(NMToolConfig):
         "baseline_avg":       {"type": float, "default": 4.0,   "min": 0.0},
         "baseline_dt":        {"type": float, "default": 2.0,   "min": 0.0},
         "criterion_threshold": {"type": float, "default": 4.0,   "min": 0.0},
-        "template_baseline":  {"type": float, "default": 0.0,   "min": 0.0},
+        # The template (#673): a function's (iNM's defaults) or a data array's
+        "template_source":    {"type": str,   "default": "function",
+                               "choices": ["function", "data"]},
+        "template_function":  {"type": str,   "default": "2-exp",
+                               "choices": list(nm_math.TEMPLATE_FUNCTIONS)},
+        "template_tau1":      {"type": float, "default": 2.0,   "min": 0.0},
+        "template_tau2":      {"type": float, "default": 3.0,   "min": 0.0},
+        "template_duration":  {"type": float, "default": 8.0,   "min": 0.0},
+        "template_baseline":  {"type": float, "default": 4.0,   "min": 0.0},
+        "template_data":      {"type": str,   "default": ""},
         "onset_search":       {"type": bool,  "default": True},
         "onset_avg":          {"type": float, "default": 0.5,   "min": 0.0},  # #658
         "onset_nstdv":        {"type": float, "default": 1.0,   "min": 0.0},
@@ -450,14 +499,16 @@ class NMToolEvent(NMTool):
         nstdv: N×stdv threshold above baseline (algorithm="nstdv"). Default 4.0.
         baseline_avg: Baseline window size (x-units). Default 4.0.
         baseline_dt: Detection window after t0 (x-units). Default 2.0.
-        template: User-supplied 1-D numpy template (algorithm="template").
-            Should contain only the event shape — the baseline is prepended
-            automatically via *template_baseline*. Not TOML-serializable;
-            set directly on the instance.
+        template_source: The template (#673): ``"function"`` (made by
+            :meth:`set_template_function`, default: iNM's 2-exp), ``"data"``
+            (:attr:`template_data`) or ``"array"`` (:attr:`template`, a
+            script's numpy array: not replayable or kept).
+        template_data: A data array as the template (e.g. the average of a
+            run's event waveforms), set by reference.
+        template: A numpy array as the template (scripts).
         criterion_threshold: Criterion threshold for template matching. Default 4.0.
-        template_baseline: Baseline window (x-units) prepended to the template as
-            zeros before matching. Detected times are shifted forward by this
-            amount to recover the true event onset. Default 0.0.
+        template_baseline: The length (x units) of the template's baseline,
+            at its start. Default 4.0.
         onset_search: Enable onset refinement. Default True.
         onset_avg: Onset window (x-units). Default 0.5.
         onset_nstdv: Onset N×stdv. Default 1.0.
@@ -507,6 +558,14 @@ class NMToolEvent(NMTool):
         self.__template:          np.ndarray | None = None
         self.__criterion_threshold: float = c.criterion_threshold
         self.__template_baseline:   float = c.template_baseline
+        # The template (#673): a function's, a data array's or a script's array
+        self.__template_source:   str   = c.template_source
+        self.__template_function: str   = c.template_function
+        self.__template_tau1:     float = c.template_tau1
+        self.__template_tau2:     float = c.template_tau2
+        self.__template_duration: float = c.template_duration
+        self.__template_data:     NMData | None = None
+        self._run_template: tuple[np.ndarray, float] | None = None  # EV_template
         self.__onset_search:  bool  = c.onset_search
         self.__onset_avg:     float = c.onset_avg
         self.__onset_nstdv:   float = c.onset_nstdv
@@ -528,7 +587,7 @@ class NMToolEvent(NMTool):
         self._xbgn = self._config.xbgn
         self._xend = self._config.xend
 
-        # Match criterion cache — keyed by (id(data.nparray), template_baseline)
+        # Match criterion cache (#673): keyed on the data's and the template's values
         self._match_criterion_cache_id: tuple | None      = None
         self._match_criterion_cache:    np.ndarray | None = None
 
@@ -675,8 +734,10 @@ class NMToolEvent(NMTool):
 
     @property
     def template(self) -> np.ndarray | None:
-        """User-supplied event template (numpy array, algorithm='template')."""
-        return self.__template
+        """A numpy array as the template (scripts; template_source "array"),
+        its baseline *template_baseline* long; None (the default) for a
+        function's or a data array's (#673)."""
+        return self.__template if self.__template_source == "array" else None
 
     @template.setter
     def template(self, value: np.ndarray | None) -> None:
@@ -693,9 +754,183 @@ class NMToolEvent(NMTool):
         if value is not None and value.ndim != 1:
             raise ValueError("template must be 1-D, got shape %s" % str(value.shape))
         self.__template = value
+        if value is not None:
+            self.__template_source = "array"
+        elif self.__template_source == "array":
+            self.__template_source = "function"  # back to the function's
         n = len(value) if value is not None else 0
         nmh.history("set template (n=%d)" % n, quiet=quiet)
+        # A script's array: not replayable (a data array is, template_data)
         nmch.add_nm_command("%s.template = <array n=%d>" % (self._name, n))
+
+    @property
+    def template_source(self) -> str:
+        """Where the template comes from (#673): ``"function"`` (default),
+        ``"data"`` (:attr:`template_data`) or ``"array"`` (:attr:`template`)."""
+        return self.__template_source
+
+    @property
+    def template_function(self) -> dict:
+        """The function template's settings (#673), as
+        :meth:`set_template_function` takes them: ``function``, ``tau1``,
+        ``tau2``, ``baseline``, ``duration``."""
+        return {"function": self.__template_function, "tau1": self.__template_tau1,
+                "tau2": self.__template_tau2, "baseline": self.__template_baseline,
+                "duration": self.__template_duration}
+
+    @nmch.records_command
+    def set_template_function(
+        self,
+        function: str = "2-exp",
+        tau1: float = 2.0,
+        tau2: float = 3.0,
+        baseline: float = 4.0,
+        duration: float = 8.0,
+    ) -> None:
+        """Use a function as the template (#673), as iNM's: *baseline* of
+        zeros, then ``"2-exp"``, (1 − e^(−t/τ1))·e^(−t/τ2), or ``"alpha"``,
+        t·e^(−t/τ1), for *duration* (x units); made at the data's sample
+        interval when it's used, normalized to a peak of 1. One command.
+
+        Example::
+
+            nm.event.set_template_function('2-exp', tau1=0.5, tau2=3.0,
+                                           baseline=2.0, duration=20.0)
+        """
+        if function not in nm_math.TEMPLATE_FUNCTIONS:
+            raise ValueError("function: %r not in %s" % (function, nm_math.TEMPLATE_FUNCTIONS))
+        values = {}
+        for name, value in (("tau1", tau1), ("tau2", tau2), ("baseline", baseline),
+                            ("duration", duration)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(nmu.type_error_str(value, name, "float"))
+            value = float(value)
+            positive = name != "baseline" and not (name == "tau2" and function == "alpha")
+            if not math.isfinite(value) or value < 0 or (positive and value == 0):
+                raise ValueError("%s: %r" % (name, value))
+            values[name] = value
+        self.__template_function = function
+        self.__template_tau1 = values["tau1"]
+        self.__template_tau2 = values["tau2"]
+        self.__template_baseline = values["baseline"]
+        self.__template_duration = values["duration"]
+        self.__template_source = "function"
+        call = "%r, tau1=%r, tau2=%r, baseline=%r, duration=%r" % (
+            function, values["tau1"], values["tau2"], values["baseline"], values["duration"])
+        nmh.history("set template function %s" % call, quiet=nmc.QUIET)
+        nmch.add_nm_command("%s.set_template_function(%s)" % (self._name, call))
+
+    @property
+    def template_data(self) -> NMData | None:
+        """A data array as the template (#673), e.g. the average of a run's
+        event waveforms, its baseline *template_baseline* long (e.g.
+        Waveforms...' Before); None if not set. Set by reference, so the
+        command can be run again; None goes back to the function's."""
+        return self.__template_data
+
+    @template_data.setter
+    def template_data(self, value: NMData | None) -> None:
+        self._template_data_set(value)
+
+    @nmch.records_command
+    def _template_data_set(self, value: NMData | None, quiet: bool = nmc.QUIET) -> None:
+        if value is not None and not isinstance(value, NMData):
+            raise TypeError(nmu.type_error_str(value, "template_data", "NMData or None"))
+        if value is not None:
+            array = value.nparray
+            if (not isinstance(array, np.ndarray) or array.ndim != 1 or array.size < 2
+                    or not np.issubdtype(array.dtype, np.number)):
+                raise ValueError("template_data: %s is not a numeric array of 2 or more "
+                                 "points" % value.name)
+        self.__template_data = value
+        if value is not None:
+            self.__template_source = "data"
+        elif self.__template_source == "data":
+            self.__template_source = "function"
+        nmh.history("set template_data=%s" % (value.name if value is not None else None),
+                    quiet=quiet)
+        nmch.add_nm_command("%s.template_data = %s" % (self._name, nm_ref(value)))
+
+    def template_for(self, data: NMData) -> np.ndarray:
+        """The template matched to *data* (#673): the function's, made at
+        *data*'s sample interval, or the data array's or script's array
+        (its sample interval must be *data*'s), normalized to rise from 0
+        (its baseline's mean) to +1 (:func:`nm_math.normalize_template`).
+
+        Raises:
+            ValueError: No template (a data array not set), or its sample
+                interval isn't *data*'s.
+        """
+        xdelta = abs(float(data.xscale.delta or 0.0))
+        if xdelta <= 0:
+            raise ValueError("template matching: %s has no sample interval" % data.name)
+        if self.__template_source == "function":
+            return nm_math.template_function(
+                self.__template_function, self.__template_tau1, self.__template_tau2,
+                self.__template_baseline, self.__template_duration, xdelta)
+        if self.__template_source == "data":
+            source = self.__template_data
+            if source is None or not isinstance(source.nparray, np.ndarray):
+                raise ValueError("template matching: no template data array")
+            tdelta = abs(float(source.xscale.delta or 0.0))
+            if tdelta <= 0 or not math.isclose(tdelta, xdelta, rel_tol=1e-3):
+                raise ValueError(
+                    "template matching: the template %s's sample interval (%g) isn't %s's (%g)"
+                    % (source.name, tdelta, data.name, xdelta))
+            array = source.nparray
+        else:
+            array = self.__template
+            if array is None:
+                raise ValueError("template matching: no template")
+        return nm_math.normalize_template(
+            array, template_baseline_points(self.__template_baseline, xdelta))
+
+    def template_description(self) -> str:
+        """The template in words (#673), e.g. "2-exp tau1 2, tau2 3, duration
+        8, baseline 4" or "data folders['Demo'].data['Avg'], baseline 2"."""
+        base = "baseline %g" % self.__template_baseline
+        if self.__template_source == "function":
+            f = self.__template_function
+            taus = ("tau1 %g, tau2 %g" % (self.__template_tau1, self.__template_tau2)
+                    if f == "2-exp" else "tau1 %g" % self.__template_tau1)
+            return "%s %s, duration %g, %s" % (f, taus, self.__template_duration, base)
+        if self.__template_source == "data":
+            source = self.__template_data
+            path = getattr(source, "_nm_obj_path", None) or getattr(source, "name", None)
+            return "data %s, %s" % (path, base)
+        n = len(self.__template) if self.__template is not None else 0
+        return "array n=%d, %s" % (n, base)
+
+    def keep_template(self, config: NMToolEventConfig) -> None:
+        """The template's settings in *config*, for event.toml (#673): the
+        function's, and the data array's command path ("" if none); a
+        script's array isn't kept (the function's then)."""
+        config.template_source = "data" if self.__template_source == "data" else "function"
+        config.template_function = self.__template_function
+        config.template_tau1 = self.__template_tau1
+        config.template_tau2 = self.__template_tau2
+        config.template_duration = self.__template_duration
+        config.template_baseline = self.__template_baseline
+        source = self.__template_data
+        config.template_data = getattr(source, "_nm_obj_path", None) or ""
+
+    def load_template(self, config: NMToolEventConfig, manager: Any = None) -> None:
+        """The template's settings from *config* (event.toml, #673), not as
+        commands: the function's, then the data array, if *config* names one
+        *manager* has (else the function's)."""
+        history = nmch.get_command_history()
+        enabled, history.enabled = history.enabled, False
+        try:
+            self.set_template_function(
+                config.template_function, config.template_tau1, config.template_tau2,
+                config.template_baseline, config.template_duration)
+            if config.template_source == "data":
+                data = data_from_path(manager, config.template_data)
+                if data is not None:
+                    self.template_data = data
+                    self.__template_baseline = config.template_baseline
+        finally:
+            history.enabled = enabled
 
     @property
     def criterion_threshold(self) -> float:
@@ -721,11 +956,12 @@ class NMToolEvent(NMTool):
 
     @property
     def template_baseline(self) -> float:
-        """Baseline window (x-units) prepended to template as zeros before matching.
-
-        The criterion crossing occurs at the start of this baseline window, so
-        detected times are shifted forward by *template_baseline* to recover the
-        true event onset. Default 0.0 (no baseline prepended).
+        """The length (x units) of the template's baseline, at its start
+        (#673): a function template's zeros (:meth:`set_template_function`
+        sets it), or a data array's time before its event (e.g.
+        Waveforms...' Before). It's part of the match: its mean is the
+        template's 0, and an event's onset is the criterion's peak + this,
+        as iNM. Default 4.0 (iNM's).
         """
         return self.__template_baseline
 
@@ -957,33 +1193,22 @@ class NMToolEvent(NMTool):
     # Helpers
 
     def _get_match_criterion(self, data: NMData) -> np.ndarray | None:
-        """Return the match template criterion array for *data*, using a cache.
-
-        Normalizes ``self.template`` to [0, 1] and calls
-        ``nm_math.match_template()`` only when the data array has changed
-        since the last call (detected via ``id(data.nparray)``).  Returns
-        ``None`` when ``algorithm != "template"`` or ``template`` is unset.
+        """The template-matching criterion of *data* (:meth:`template_for`
+        matched to it), from a cache when neither *data*'s values nor the
+        template have changed (#673: keyed on both, not on ``id()``); None
+        when the algorithm isn't ``"template"`` or *data* has no values.
         """
-        if self.__algorithm != "template" or self.__template is None:
+        if self.__algorithm != "template":
             return None
         arr = data.nparray
-        if arr is None:
+        if not isinstance(arr, np.ndarray) or arr.size == 0:
             return None
-        cache_key = (id(arr), self.__template_baseline)
+        tpl = self.template_for(data)
+        values = np.ascontiguousarray(arr, dtype=float)
+        cache_key = (hashlib.blake2b(values.tobytes(), digest_size=16).hexdigest(),
+                     hashlib.blake2b(tpl.tobytes(), digest_size=16).hexdigest())
         if cache_key != self._match_criterion_cache_id:
-            tpl = self.__template.astype(float, copy=True)
-            tpl_min, tpl_max = tpl.min(), tpl.max()
-            if tpl_max != tpl_min:
-                tpl = (tpl - tpl_min) / (tpl_max - tpl_min)
-            if self.__template_baseline > 0:
-                xdelta = data.xscale.delta
-                if not xdelta:
-                    raise ValueError(
-                        "cannot prepend template baseline: xscale.delta is zero or unset"
-                    )
-                n_base = max(1, round(self.__template_baseline / xdelta))
-                tpl = np.concatenate([np.zeros(n_base), tpl])
-            self._match_criterion_cache    = nm_math.match_template(arr, tpl)
+            self._match_criterion_cache    = nm_math.match_template(values, tpl)
             self._match_criterion_cache_id = cache_key
         return self._match_criterion_cache
 
@@ -1704,13 +1929,14 @@ class NMToolEvent(NMTool):
     # Event preferences, e.g. refractory, search skip)
     RESET_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline_avg",
                   "baseline_dt", "onset_search", "onset_avg", "onset_nstdv", "onset_limit",
-                  "peak_search", "peak_avg", "peak_nstdv", "peak_limit")
+                  "peak_search", "peak_avg", "peak_nstdv", "peak_limit",
+                  "criterion_threshold")
 
     @nmch.records_command
     def reset(self) -> None:
         """Reset the detection settings to their defaults (#666): the
         algorithm, polarity, threshold, nstdv, level (not given, so Event1
-        suggests one again), baseline, onset and peak searches, and X
+        suggests one again), criterion threshold (not the template), baseline, onset and peak searches, and X
         begin / X end. The preferences (e.g. refractory, search skip,
         uniqueness window) are kept. One command::
 
@@ -1724,13 +1950,18 @@ class NMToolEvent(NMTool):
         nmch.add_nm_command("%s.reset()" % self._name)
 
     def next_search_x(self, data: NMData, event_x: float,
-                      peak_x: float | None = None) -> float:
+                      peak_x: float | None = None,
+                      onset_x: float | None = None) -> float:
         """Where the search after an event at *event_x* (its peak at
         *peak_x*) starts, as a run's (#674, as iNM): its peak (or its
         crossing, with no peak) plus the search skip's points (at least
         one); at least the refractory period past its crossing (#659). So
-        Find next finds the events a run does."""
+        Find next finds the events a run does. Template matching (#673):
+        one point past its peak, else its onset *onset_x*."""
         delta = abs(float(data.xscale.delta or 1.0))
+        if self.__algorithm == "template":
+            return next_event_search_x(event_x, peak_x, delta, 1, self.__refractory,
+                                       t_onset=onset_x)
         return next_event_search_x(event_x, peak_x, delta, self.__search_skip,
                                    self.__refractory)
 
@@ -1752,11 +1983,13 @@ class NMToolEvent(NMTool):
 
     def run_init(self) -> bool:
         """Reset internal state and validate template if needed."""
-        if (self.__algorithm == "template" and self.__template is None
-                and not self._manual):
-            raise ValueError(
-                "template must be set before running algorithm='template'"
-            )
+        if self.__algorithm == "template" and not self._manual:
+            if self.__template_source == "data" and self.__template_data is None:
+                raise ValueError("template_data must be set before running "
+                                 "algorithm='template'")
+            if self.__template_source == "array" and self.__template is None:
+                raise ValueError("template must be set before running algorithm='template'")
+        self._run_template = None  # the template matched, for EV_template (#673)
         self._events: list[list[dict]] = []   # each epoch's accepted events
         self._rejects: list[list[dict]] = []  # and rejected ones
         # How many were rejected, kept or not (Save rejected off, #666)
@@ -1822,6 +2055,11 @@ class NMToolEvent(NMTool):
         """*data*'s events from *xbgn* to *xend* with the tool's settings:
         (accepted, rejected, match criterion); each event a dict of x,
         onset, peak (NaN if not searched or found) and base."""
+        template = None
+        if self.__algorithm == "template":  # #673: as matched to *data*
+            template = self.template_for(data)
+            if self._run_template is None:
+                self._run_template = (template, abs(float(data.xscale.delta or 1.0)))
         res = find_events_nmdata(
             data,
             algorithm=self.__algorithm,
@@ -1829,7 +2067,7 @@ class NMToolEvent(NMTool):
             value=self._detection_value(),
             baseline_avg=self.__baseline_avg,
             baseline_dt=self.__baseline_dt,
-            template=self.__template,
+            template=template,
             criterion_threshold=self.__criterion_threshold,
             template_baseline=self.__template_baseline,
             refractory=self.__refractory,
@@ -1964,8 +2202,8 @@ class NMToolEvent(NMTool):
                 self.__peak_avg, self.__peak_nstdv, self.__peak_limit))
         parts.append("x %g to %g" % (self._xbgn, self._xend))
         parts.append("refractory %g" % self.__refractory)
-        if alg == "template":
-            parts.append("template baseline %g" % self.__template_baseline)
+        if alg == "template":  # #673
+            parts.append("template %s" % self.template_description())
         if self._manual:
             parts.append("manual")
         if self._transforms:
@@ -2003,13 +2241,13 @@ class NMToolEvent(NMTool):
         f = self._toolfolder
         f.notes.add(self._run_note(), readonly=True)  # how the results were made
         xunits, yunits = self._detected_xunits or "", self._detected_yunits or ""
-        if self.__algorithm == "template" and self.__template is not None:
-            tpl = self.__template.astype(float, copy=True)
-            tmin, tmax = tpl.min(), tpl.max()
-            if tmax != tmin:
-                tpl = (tpl - tmin) / (tmax - tmin)
-            f.data.new("EV_template", nparray=tpl,
-                       yscale={"label": "Normalized template", "units": ""})
+        if self.__algorithm == "template" and self._run_template is not None:
+            tpl, delta = self._run_template  # as matched (#673): from 0 to +1
+            ev_template = f.data.new(
+                "EV_template", nparray=tpl.copy(),
+                xscale={"start": 0.0, "delta": delta, "units": xunits},
+                yscale={"label": "Normalized template", "units": ""})
+            self._add_note(ev_template, "NMEvent template: %s" % self.template_description())
         numbers = self._row_numbers()
         events = [dict(e, epoch=float(n)) for es, n in zip(self._events, numbers) for e in es]
         rejects = [dict(r, epoch=float(n)) for rs, n in zip(self._rejects, numbers)

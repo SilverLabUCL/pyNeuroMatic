@@ -187,7 +187,7 @@ class TestNMToolEventDefaults(unittest.TestCase):
         self.assertEqual(self.tool.max_events, 0)
 
     def test_template_baseline_default(self):
-        self.assertEqual(self.tool.template_baseline, 0.0)
+        self.assertEqual(self.tool.template_baseline, 4.0)  # iNM's (#673)
 
     def test_results_to_history_default(self):
         self.assertFalse(self.tool.results_to_history)
@@ -471,7 +471,8 @@ class TestNMToolEventDetectionNstdv(unittest.TestCase):
 
 
 class TestNMToolEventDetectionTemplate(unittest.TestCase):
-    """Template matching stores EV_template and EV_Match_ arrays."""
+    """Template matching (#673): EV_template, and each event's onset where
+    the criterion peaks, + the template's baseline, as iNM."""
 
     def setUp(self):
         self.tool = _tool()
@@ -480,15 +481,18 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         self.tool.criterion_threshold = 4.0   # Clements & Bekkers 1997 typical value
         self.tool.onset_search = False
         self.tool.peak_search = False
-        # Template: positive unit EPSC shape (peak at t=0, exponential decay).
-        # The OLS scale will be negative when matched against negative EPSC data,
-        # giving a negative criterion that crosses -criterion_threshold at event onset.
+        # Template: positive unit EPSC shape (peak at t=0, exponential decay),
+        # no baseline. Normalized to rise to +1, so negative EPSCs give a
+        # negative criterion, crossing -criterion_threshold.
         t_tpl = np.arange(200) * _DELTA
         tpl = np.exp(-t_tpl / (5e-3))   # positive: 1→0 over 20 ms
         self.tool.template = tpl.astype(float)
+        self.tool.template_baseline = 0.0
 
-    def test_run_init_raises_without_template(self):
-        self.tool.template = None
+    def test_run_init_raises_without_template_data(self):
+        self.tool.template = None  # back to the function's
+        self.assertEqual(self.tool.template_source, "function")
+        self.tool._NMToolEvent__template_source = "data"  # e.g. its array deleted
         folder = NMFolder(NM, name="TestFolder")
         data = _make_epsc_data(event_times_ms=[30.0], amplitude=-100.0)
         with self.assertRaises(ValueError):
@@ -501,9 +505,10 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         ev_tpl = tf.data.get("EV_template")
         self.assertIsNotNone(ev_tpl)
         arr = ev_tpl.nparray
-        # Normalized: min=0, max=1
-        self.assertAlmostEqual(float(arr.min()), 0.0, places=6)
+        # Normalized: from 0 to a peak of +1, at the data's sample interval
         self.assertAlmostEqual(float(arr.max()), 1.0, places=6)
+        self.assertGreaterEqual(float(arr.min()), 0.0)
+        self.assertAlmostEqual(ev_tpl.xscale.delta, _DELTA)
 
     def test_criterion_cached_not_saved(self):
         """The criterion is cached for the tool (Event1, step 6 of the Event
@@ -530,16 +535,18 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         tf = list(folder.toolfolders.values())[0]
         ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 2)
+        # Each onset where the criterion peaks: the event's start
+        onsets = _col(tf, "recordA0", "onset").nparray * 1000.0
+        np.testing.assert_allclose(onsets, [30.0, 70.0], atol=0.15)
 
-    def test_template_baseline_shifts_detected_times(self):
-        # Event at 50 ms. With template_baseline=10 ms, the criterion crossing
-        # occurs ~10 ms early; the shift should recover the true event onset.
-        # Without the shift, detected time ≈ 40 ms; with shift ≈ 50 ms.
-        # Refractory prevents re-detections on the decaying tail.
-        event_ms = 50.0
-        baseline_ms = 10.0
+    def test_template_baseline_places_the_onset(self):
+        # The template has 10 ms of baseline before its event: the criterion
+        # peaks 10 ms before the event, and its onset is that + the baseline
+        event_ms, baseline_ms = 50.0, 10.0
+        n_base = int(round(baseline_ms * _MS / _DELTA))
+        t_tpl = np.arange(200) * _DELTA
+        self.tool.template = np.concatenate([np.zeros(n_base), np.exp(-t_tpl / 5e-3)])
         self.tool.template_baseline = baseline_ms * _MS
-        self.tool.refractory = 20e-3
         data = _make_epsc_data(
             event_times_ms=[event_ms],
             amplitude=-500.0,
@@ -550,29 +557,9 @@ class TestNMToolEventDetectionTemplate(unittest.TestCase):
         tf = list(folder.toolfolders.values())[0]
         ev = _col(tf, "recordA0")
         self.assertEqual(len(ev.nparray), 1)
-        # Detected time should be within 2 ms of the true event onset
-        detected_ms = ev.nparray[0] * 1000.0
-        self.assertAlmostEqual(detected_ms, event_ms, delta=2.0)
-
-    def test_template_baseline_zero_no_shift(self):
-        # With template_baseline=0, detected time is also near the event onset
-        # (criterion peaks at event start when no baseline is prepended).
-        # Refractory prevents re-detections on the decaying tail.
-        event_ms = 50.0
-        self.tool.template_baseline = 0.0
-        self.tool.refractory = 20e-3
-        data = _make_epsc_data(
-            event_times_ms=[event_ms],
-            amplitude=-500.0,
-            decay_ms=5.0,
-            noise_std=5.0,
-        )
-        folder = _run(self.tool, [data])
-        tf = list(folder.toolfolders.values())[0]
-        ev = _col(tf, "recordA0")
-        self.assertEqual(len(ev.nparray), 1)
-        detected_ms = ev.nparray[0] * 1000.0
-        self.assertAlmostEqual(detected_ms, event_ms, delta=2.0)
+        self.assertLess(ev.nparray[0] * 1000.0, event_ms - baseline_ms + 0.1)  # the crossing
+        onset_ms = _col(tf, "recordA0", "onset").nparray[0] * 1000.0
+        self.assertAlmostEqual(onset_ms, event_ms, delta=0.15)
 
 
 # ---------------------------------------------------------------------------

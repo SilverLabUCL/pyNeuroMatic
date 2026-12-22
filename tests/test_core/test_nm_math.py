@@ -455,6 +455,15 @@ class TestFindLevelCrossings:
         idx_win, _ = find_level_crossings(arr, 0.0, xstart=0, xdelta=1, xbgn=1.0)
         assert len(idx_win) < len(idx_all)
 
+    def test_x_window_start_not_a_crossing(self):
+        # #673: the window's first sample and the one before it, both above
+        # the level and falling slowly, aren't a crossing (their line meets
+        # the level far away, at x 200, inside the window)
+        arr = np.r_[np.linspace(10.0, 9.0, 11), np.full(289, 9.0), -1.0, 9.0]
+        idx, xv = find_level_crossings(arr, 0.0, func_name="level-", xstart=0,
+                                       xdelta=1, xbgn=5.5)
+        assert list(idx) == [300] and xv[0] == pytest.approx(299.9)
+
     def test_x_window_xend_only(self):
         # Only apply an upper bound
         arr = np.array([-1.0, 1.0, -1.0, 1.0])
@@ -1889,16 +1898,26 @@ class TestMatchTemplate:
     # --- event detection ---
 
     def test_criterion_peaks_at_embedded_event(self):
-        # Embed a scaled template at position 50 in mostly-zero background
+        # Embed a scaled template at position 50 in a low-noise background.
+        # (#673: not noiseless; there, the fit at 50 is perfect, its SE is 0,
+        # and the criterion is set to 0, so it "peaked" at 49)
         m = 20
         tmpl = self._template(m)
         n = 200
-        data = np.zeros(n)
+        data = np.random.default_rng(5).normal(0.0, 0.01, n)
         event_pos = 50
-        data[event_pos:event_pos + m] = 3.0 * tmpl + 0.5
+        data[event_pos:event_pos + m] += 3.0 * tmpl + 0.5
         result = nm_math.match_template(data, tmpl)
         peak_pos = int(np.argmax(np.abs(result)))
         assert peak_pos == event_pos
+
+    def test_perfect_fit_criterion_is_zero(self):
+        # A noiseless event: the fit there is perfect (SE 0), the criterion 0
+        m = 20
+        tmpl = self._template(m)
+        data = np.zeros(200)
+        data[50:50 + m] = 3.0 * tmpl + 0.5
+        assert nm_math.match_template(data, tmpl)[50] == 0.0
 
     def test_criterion_at_event_exceeds_threshold(self):
         # Large event embedded in low-noise background → criterion >> 4
