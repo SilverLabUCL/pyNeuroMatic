@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 import numpy as np
 
 from pyneuromatic.tools.nm_tool import NMTool
 from pyneuromatic.tools.nm_tool_config import NMToolConfig
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+from pyneuromatic.tools.nm_tool_stats import NMToolStats2
 from pyneuromatic.core.nm_data import NMData, nm_ref
 from pyneuromatic.core.nm_folder import NMFolder
 import pyneuromatic.core.nm_command_history as nmch
@@ -136,6 +138,110 @@ def trace_noise(data: NMData, xbgn: float = -math.inf, xend: float = math.inf) -
     return float(np.median(np.abs(y - np.median(y)))) / 0.6745
 
 
+# Event waveforms (#670): each event's waveform, a window of its recording
+# aligned on its crossing (or onset, peak), saved as a data series in its
+# subfolder or folder, as Spike's (#617, #654): EVT_ (as SPK_); the rejected
+# events' as xEVT_ (EVR_ is the rejection table's)
+WAVEFORMS_PREFIX = "EVT_"
+REJECTED_WAVEFORMS_PREFIX = "xEVT_"
+WAVEFORMS_TO = ("subfolder", "folder")
+WAVEFORM_ALIGNS = {"x": "crossing", "onset": "onset", "peak": "peak"}
+# Not Spike's "Waveforms: " (its subfolders' notes): an Event subfolder's
+# waveforms aren't taken for Spike's
+_WAVEFORMS_NOTE = {False: "Event waveforms: ", True: "Rejected event waveforms: "}
+_WAVEFORM_NOTE = "NMEvent waveform: "  # each waveform's own note
+_IN_SUBFOLDER = " (in the subfolder)"
+
+
+def _waveforms_text(toolfolder, rejected: bool = False) -> str | None:
+    """*toolfolder*'s last "Event waveforms: ..." note (or "Rejected event
+    waveforms: ..."), after its label."""
+    label = _WAVEFORMS_NOTE[rejected]
+    for note in reversed(list(getattr(toolfolder, "notes", None) or [])):
+        text = str(note.get("note", ""))
+        if text.startswith(label):
+            return text[len(label):]
+    return None
+
+
+def waveforms_prefix_of(toolfolder, rejected: bool = False) -> str | None:
+    """The prefix of *toolfolder*'s event waveforms (or rejected events'),
+    e.g. "EVT_"; None if it has none."""
+    text = _waveforms_text(toolfolder, rejected)
+    if text is None:
+        return None
+    words = text.split()
+    prefix = words[0].rstrip(":") if words else ""  # "EVT_: 3 events..." (in the folder)
+    return None if not prefix or prefix == "none" else prefix
+
+
+def waveforms_in_subfolder(toolfolder, rejected: bool = False) -> bool:
+    """*toolfolder*'s event waveforms are saved in it, not in its folder."""
+    text = _waveforms_text(toolfolder, rejected)
+    return text is not None and _IN_SUBFOLDER in text
+
+
+def waveforms_home(toolfolder, rejected: bool = False):
+    """Where *toolfolder*'s event waveforms are: itself, or its folder."""
+    if waveforms_in_subfolder(toolfolder, rejected):
+        return toolfolder
+    folder = getattr(toolfolder, "_parent", None)
+    return folder if isinstance(folder, NMFolder) else None
+
+
+def _prefix_arrays(container, prefix: str) -> list[str]:
+    """*container*'s arrays of data series *prefix* (any case), in the order made."""
+    found = []
+    for name in container.data.keys():
+        parsed = nmu.parse_data_name(name)
+        if parsed is not None and parsed[0].lower() == prefix.lower():
+            found.append(name)
+    return found
+
+
+def made_by_event(data) -> bool:
+    """*data* is an event waveform (its note says so)."""
+    return any(str(note.get("note", "")).startswith(_WAVEFORM_NOTE)
+               for note in getattr(data, "notes", None) or [])
+
+
+def waveforms_of(toolfolder, rejected: bool = False) -> list[NMData]:
+    """*toolfolder*'s event waveforms (or rejected events'), in order; []
+    if none."""
+    prefix, home = waveforms_prefix_of(toolfolder, rejected), waveforms_home(toolfolder, rejected)
+    if prefix is None or home is None:
+        return []
+    return [home.data.get(name) for name in _prefix_arrays(home, prefix)]
+
+
+def delete_event_waveforms(toolfolder) -> list[str]:
+    """Delete *toolfolder*'s event waveforms from its folder (and their
+    data series), e.g. with the subfolder; those in the subfolder go with
+    it. The subfolder is noted as having none. Returns the names deleted."""
+    folder = getattr(toolfolder, "_parent", None)
+    deleted: list[str] = []
+    if not isinstance(folder, NMFolder):
+        return deleted
+    for rejected in (False, True):
+        prefix = waveforms_prefix_of(toolfolder, rejected)
+        if prefix is None or waveforms_in_subfolder(toolfolder, rejected):
+            continue
+        deleted += [d.name for d in waveforms_of(toolfolder, rejected) if d is not None]
+        _clear_waveforms(folder, prefix)
+        toolfolder.notes.add("%snone (%s deleted)" % (_WAVEFORMS_NOTE[rejected], prefix),
+                             readonly=True)
+    return deleted
+
+
+def _clear_waveforms(container, prefix: str) -> None:
+    """Remove *container*'s event waveforms of *prefix* and their data series."""
+    for key in [k for k in container.dataseries.keys() if k.lower() == prefix.lower()]:
+        container.dataseries.pop(key, quiet=True)
+    for name in _prefix_arrays(container, prefix):
+        if made_by_event(container.data.get(name)):
+            container.data.pop(name, quiet=True)
+
+
 def _rate_units(xunits: str | None) -> tuple[float, str | None]:
     """(factor, units) of a rate of events per *xunits*: Hz for s or ms."""
     if xunits == "s":
@@ -147,17 +253,31 @@ def _rate_units(xunits: str | None) -> tuple[float, str | None]:
 
 _COLUMN_LABELS = {"x": "Time", "y": "Crossing", "onset": "Onset", "onset_y": "Onset",
                   "peak": "Peak", "peak_y": "Peak", "base": "Baseline",
-                  "epoch": "Epoch"}
+                  "epoch": "Epoch", "intervals": "Interval"}
+
+
+def _intervals(rows: list[dict]) -> list[float]:
+    """Each row's interval (EV_intervals, #670): its time (x) less the time
+    of the event before it in its epoch; NaN for an epoch's first event."""
+    intervals, previous = [], {}
+    for row in rows:
+        before = previous.get(row["epoch"])
+        intervals.append(row["x"] - before if before is not None else math.nan)
+        previous[row["epoch"]] = row["x"]
+    return intervals
 
 
 def _write_table(folder, prefix: str, columns, rows: list[dict], xunits: str,
                  yunits: str) -> None:
     """Table *prefix* (EV_, EVR_) of *rows* in *folder*: an array per column,
-    a row each; times in *xunits*, the y values and baseline in *yunits*."""
+    a row each; times (and intervals) in *xunits*, the y values and baseline
+    in *yunits*. Its intervals (if a column) are worked out from its times;
+    *rows* are in epoch then time order."""
     for column in columns:
-        units = (xunits if column in ("x", "onset", "peak") else
+        units = (xunits if column in ("x", "onset", "peak", "intervals") else
                  yunits if column in ("y", "onset_y", "peak_y", "base") else None)
-        values = np.array([row[column] for row in rows], dtype=float)
+        values = np.array(_intervals(rows) if column == "intervals"
+                          else [row[column] for row in rows], dtype=float)
         array = folder.data.get(prefix + column)
         if array is None:
             folder.data.new(prefix + column, nparray=values,
@@ -229,6 +349,9 @@ class NMToolEventConfig(NMToolConfig):
         table_all_columns: Event2's event and rejection tables (#666): every
             column (each time's y, the baseline), else time, onset, peak and
             epoch. Default False.
+        waveforms_to: Event2's Waveforms... (#670): where a subfolder's event
+            waveforms are saved, "subfolder" (default) or "folder" (as a data
+            series to analyse with its data), as Spike's.
         overwrite: Reuse existing toolfolder instead of creating a new one.
             Default False (#656), as Spike's and Fit's.
         results_all_epochs: For a data series run, the per-epoch rows have a
@@ -282,6 +405,9 @@ class NMToolEventConfig(NMToolConfig):
         "find_next_after_deleting": {"type": bool, "default": True},
         # Event2's tables (#666): every column, else the shorter set
         "table_all_columns":  {"type": bool,  "default": False},
+        # Event2's Waveforms... (#670): the subfolder (default) or the folder
+        "waveforms_to":       {"type": str,   "default": "subfolder",
+                               "choices": ["subfolder", "folder"]},
         "results_to_history": {"type": bool,  "default": False},
         "results_to_cache":   {"type": bool,  "default": True},
         "results_to_numpy":   {"type": bool,  "default": True},
@@ -299,7 +425,9 @@ class NMToolEvent(NMTool):
     new Event subfolder (e.g. ``Event_Record_A_All_0``, #656) as an event
     table, a row per event: ``EV_x`` (the threshold crossing), ``EV_onset``,
     ``EV_peak``, ``EV_base`` (the baseline average), each time's y
-    (``EV_y``, ``EV_onset_y``, ``EV_peak_y``) and ``EV_epoch``; no amplitude
+    (``EV_y``, ``EV_onset_y``, ``EV_peak_y``), ``EV_epoch`` and
+    ``EV_intervals`` (the time since the epoch's event before, NaN for its
+    first, #670); no amplitude
     (#668: none is right for every event; measure the events' waveforms in
     Stats); the events rejected (an
     onset or peak not found) in a rejection table, ``EVR_x``, ``EVR_onset``,
@@ -351,7 +479,8 @@ class NMToolEvent(NMTool):
     # Each time with its data value (#658): EV_x, EV_y, EV_onset, EV_onset_y...
     # No amplitude (#668): no one measure suits every event (a baseline on an
     # earlier event's decay, a noisy onset); the events' waveforms in Stats
-    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch")
+    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch",
+                     "intervals")
     REJECT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "epoch")
     ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
                   "EV_data_names")
@@ -393,6 +522,7 @@ class NMToolEvent(NMTool):
         self.__uniqueness_window: float = c.uniqueness_window
         self.__search_skip:   int   = c.search_skip
         self.__save_rejected: bool  = c.save_rejected
+        self.__waveforms_to:  str   = c.waveforms_to  # #670
 
         self._xbgn = self._config.xbgn
         self._xend = self._config.xend
@@ -983,6 +1113,592 @@ class NMToolEvent(NMTool):
     def save_rejected(self, value: bool) -> None:
         self._set_option("save_rejected", value, bool)
 
+    # ------------------------------------------------------------------
+    # Event waveforms (#670): Event2's Waveforms...
+
+    @property
+    def waveforms_to(self) -> str:
+        """Where :meth:`waveforms` saves a subfolder's waveforms: "subfolder"
+        (default) or "folder" (a data series to analyse with its data)."""
+        return self.__waveforms_to
+
+    @waveforms_to.setter
+    @nmch.records_command
+    def waveforms_to(self, value: str) -> None:
+        if not isinstance(value, str):
+            raise TypeError(nmu.type_error_str(value, "waveforms_to", "string"))
+        if value not in WAVEFORMS_TO:
+            raise ValueError("waveforms_to: %r; one of %s" % (value, ", ".join(WAVEFORMS_TO)))
+        self.__waveforms_to = value
+        nmch.add_nm_command("%s.waveforms_to = %r" % (self._name, value))
+
+    @nmch.records_command
+    def delete_waveforms(self, toolfolder: NMToolFolder) -> list[str]:
+        """Delete *toolfolder*'s event waveforms from its folder, and their
+        data series (e.g. Delete Subfolder's "Also delete its arrays in the
+        folder"); those in the subfolder go with it. One command. Returns the
+        names deleted."""
+        deleted = delete_event_waveforms(toolfolder)
+        nmch.add_nm_command("%s.delete_waveforms(%s)" % (self._name, nm_ref(toolfolder)))
+        return deleted
+
+    def waveforms_destination(self, toolfolder: NMToolFolder, rejected: bool = False,
+                              to: str | None = None,
+                              prefix: str | None = None) -> tuple[str, str]:
+        """(where, prefix) :meth:`waveforms` would save *toolfolder*'s
+        waveforms (or rejected events'): "subfolder" or "folder" (*to*, else
+        :attr:`waveforms_to`), and the data series' prefix: *prefix* if
+        given (the rejected events': "x" + it), else in the subfolder EVT_
+        (xEVT_), in the folder its own if it has them there, else the first
+        of EVT_, EVT1_, EVT2_... not in use. Nothing is changed (e.g. for
+        the dialog's note).
+
+        Raises:
+            ValueError: *to* not one of its choices; *prefix* not a data
+                series prefix (e.g. "EVT_"), or holding arrays that aren't
+                *toolfolder*'s own waveforms there.
+        """
+        where = to or self.__waveforms_to
+        if where not in WAVEFORMS_TO:
+            raise ValueError("to: %r; one of %s" % (where, ", ".join(WAVEFORMS_TO)))
+        home = toolfolder if where == "subfolder" else toolfolder._parent
+        own = waveforms_prefix_of(toolfolder, rejected)
+        own_here = own is not None and waveforms_in_subfolder(toolfolder, rejected) == (
+            where == "subfolder")
+        if prefix is not None:  # typed (#670)
+            if not isinstance(prefix, str):
+                raise TypeError(nmu.type_error_str(prefix, "prefix", "string"))
+            parsed = nmu.parse_data_name(prefix + "A0")
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prefix) or parsed is None
+                    or parsed[0] != prefix):
+                raise ValueError("prefix: %r isn't a data series prefix, e.g. 'EVT_'"
+                                 % prefix)
+            chosen = "x" + prefix if rejected else prefix
+            taken = _prefix_arrays(home, chosen)
+            if taken and not (own_here and own.lower() == chosen.lower()):
+                raise ValueError("%s is in use in the %s (%s...)"
+                                 % (chosen, where, taken[0]))
+            return where, chosen
+        base = REJECTED_WAVEFORMS_PREFIX if rejected else WAVEFORMS_PREFIX
+        if own_here:
+            return where, own
+        if where == "subfolder":
+            return where, base
+        stem = base[:-1]
+        for n in range(0, 1000):
+            chosen = "%s%s_" % (stem, n if n else "")
+            if not _prefix_arrays(home, chosen):
+                return where, chosen
+        raise ValueError("no free prefix for the waveforms in %s" % home.name)
+
+    WAVEFORM_EDGES = ("skip", "pad")
+    # A waveform's x (#670), as Spike's: 0 at the event (the time aligned
+    # on), starting at 0, or its times as recorded
+    WAVEFORM_X_ORIGINS = ("event", "start", "recording")
+
+    @nmch.records_command
+    def waveforms(self, toolfolder: NMToolFolder, before: float, after: float,
+                  align: str = "x", rejected: bool = False, to: str | None = None,
+                  prefix: str | None = None, edge: str = "skip",
+                  clip_to_next: bool = False, x_origin: str = "event") -> list[NMData]:
+        """Each event's waveform (#670): a window of its recording (as
+        plotted: the channel's filters and transforms, as a run), *before*
+        and *after* its crossing (*align* "x", the default), onset
+        ("onset") or peak ("peak"), at x = 0; saved as a data series, EVT_A0,
+        EVT_A1... (EVT_, a row per event in order), in *toolfolder* or its
+        folder (*to*, else :attr:`waveforms_to`; see
+        :meth:`waveforms_destination`). With *rejected*, the rejected
+        events' too, as xEVT_. Made again: the subfolder's waveforms are
+        replaced. One command, e.g.::
+
+            nm.event.waveforms(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                               before=2.0, after=20.0)
+
+        Measure them in Stats (e.g. amplitudes: #668), or average them in Main.
+
+        Args:
+            prefix: The data series, e.g. "PSC_" (the rejected events':
+                "xPSC_"); None: EVT_, or the next free in the folder.
+            edge: An event whose window runs past its recording: "skip"
+                (default, left out) or "pad" (NaN where it's outside).
+            clip_to_next: NaN after the next event's crossing (accepted or
+                rejected, in the same trace), so a waveform doesn't show the
+                next event; the trace's last isn't clipped.
+            x_origin: Each waveform's x: "event" (default, 0 at the time
+                aligned on: -before to +after), "start" (0 at the window's
+                start: 0 to before + after) or "recording" (its times as
+                recorded).
+
+        An event without the time aligned on (no onset, or no peak) is left
+        out; the subfolder's note says how many, and how many were padded
+        or clipped.
+
+        Returns:
+            The waveforms made (the events', then the rejected events').
+
+        Raises:
+            ValueError: *before* / *after* not > 0, *align*, *to* or *edge*
+                not one of its choices, *prefix* unusable, or no waveforms
+                (none fit).
+        """
+        for name, value in (("before", before), ("after", after)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(nmu.type_error_str(value, name, "float"))
+            if not (math.isfinite(value) and value > 0):
+                raise ValueError("%s must be > 0, got %r" % (name, value))
+        if align not in WAVEFORM_ALIGNS:
+            raise ValueError("align: %r; one of %s" % (align, ", ".join(WAVEFORM_ALIGNS)))
+        if edge not in self.WAVEFORM_EDGES:
+            raise ValueError("edge: %r; one of %s" % (edge, ", ".join(self.WAVEFORM_EDGES)))
+        if x_origin not in self.WAVEFORM_X_ORIGINS:
+            raise ValueError("x_origin: %r; one of %s"
+                             % (x_origin, ", ".join(self.WAVEFORM_X_ORIGINS)))
+        for name, value in (("rejected", rejected), ("clip_to_next", clip_to_next)):
+            if not isinstance(value, bool):
+                raise TypeError(nmu.type_error_str(value, name, "bool"))
+        folder = toolfolder._parent
+        if not isinstance(folder, NMFolder):
+            raise ValueError("%s isn't in a folder" % toolfolder.name)
+        kinds = (False, True) if rejected else (False,)
+        # Every prefix checked first: nothing changed if one can't be used
+        destinations = {kind: self.waveforms_destination(toolfolder, kind, to, prefix)
+                        for kind in kinds}
+        made: list[NMData] = []
+        for kind in kinds:
+            made += self._save_waveforms(toolfolder, folder, float(before), float(after),
+                                         align, kind, destinations[kind], edge, clip_to_next,
+                                         x_origin)
+        if not made:
+            raise ValueError("no waveforms: no event's window fits its recording")
+        call = "%s, before=%r, after=%r" % (nm_ref(toolfolder), float(before), float(after))
+        if align != "x":
+            call += ", align=%r" % align
+        if rejected:
+            call += ", rejected=True"
+        if to is not None:
+            call += ", to=%r" % to
+        if prefix is not None:
+            call += ", prefix=%r" % prefix
+        if edge != "skip":
+            call += ", edge=%r" % edge
+        if clip_to_next:
+            call += ", clip_to_next=True"
+        if x_origin != "event":
+            call += ", x_origin=%r" % x_origin
+        nmch.add_nm_command("%s.waveforms(%s)" % (self._name, call))
+        return made
+
+    def _save_waveforms(self, toolfolder: NMToolFolder, folder: NMFolder, before: float,
+                        after: float, align: str, rejected: bool,
+                        destination: tuple[str, str], edge: str,
+                        clip_to_next: bool, x_origin: str = "event") -> list:
+        where, prefix = destination
+        pending, missing, outside, padded, clipped = [], 0, 0, 0, 0
+        numbers = self._values(toolfolder, "EV_epoch_num")
+        names = self._row_names(toolfolder)
+        table = self.table(toolfolder, rejected)
+        every = self.table(toolfolder) + self.table(toolfolder, rejected=True)
+        channel = "A"
+        for row, name in enumerate(names):
+            source = folder.data.get(name) if name else None
+            if source is None or source.nparray is None or numbers is None:
+                continue
+            parsed = nmu.parse_data_name(name)
+            if parsed is not None:
+                channel = parsed[1]
+            data = self.as_plotted(source)
+            y = np.asarray(data.nparray, dtype=float)
+            if data.xarray is not None:
+                xs = np.asarray(data.xarray, dtype=float)
+                delta = abs(float(np.median(np.diff(xs)))) if xs.size > 1 else 1.0
+            else:
+                delta = abs(float(data.xscale.delta or 1.0))
+                xs = float(data.xscale.start or 0.0) + float(data.xscale.delta) * np.arange(y.size)
+            n_before, n_after = int(round(before / delta)), int(round(after / delta))
+            epoch = float(numbers[row])
+            crossings = sorted(e["x"] for e in every if e["epoch"] == epoch)
+            for event in table:
+                if event["epoch"] != epoch:
+                    continue
+                t = event[align]
+                if not math.isfinite(t):
+                    missing += 1
+                    continue
+                centre = int(np.argmin(np.abs(xs - t)))
+                i0, i1 = centre - n_before, centre + n_after
+                inside = 0 <= i0 and i1 < y.size
+                if not inside and edge == "skip":
+                    outside += 1
+                    continue
+                # The window, NaN where it's outside the recording ("pad")
+                snippet = np.full(n_before + n_after + 1, np.nan)
+                lo, hi = max(i0, 0), min(i1, y.size - 1)
+                if hi >= lo:
+                    snippet[lo - i0:hi - i0 + 1] = y[lo:hi + 1]
+                if not inside:
+                    padded += 1
+                rel = np.arange(-n_before, n_after + 1) * delta  # x, 0 at the alignment
+                if clip_to_next:  # NaN from the next event's crossing on
+                    later = [c for c in crossings if c > event["x"] + delta / 2]
+                    if later:
+                        cut = later[0] - xs[centre]
+                        beyond = rel >= cut
+                        if beyond.any():
+                            snippet[beyond] = np.nan
+                            clipped += 1
+                arrays = {"nparray": snippet,
+                          "yscale": {"label": data.yscale.label, "units": data.yscale.units}}
+                # Its x: 0 at the event, at the window's start, or as recorded
+                origin = {"event": float(xs[centre]),
+                          "start": float(xs[centre]) - n_before * delta,
+                          "recording": 0.0}[x_origin]
+                if data.xarray is not None and inside:
+                    arrays["xarray"] = xs[i0:i1 + 1] - origin
+                    arrays["xscale"] = {"label": data.xscale.label, "units": data.xscale.units}
+                else:
+                    start = float(xs[centre]) - n_before * delta - origin
+                    arrays["xscale"] = {"start": float(f"{start:.12g}"), "delta": delta,
+                                        "label": data.xscale.label, "units": data.xscale.units}
+                note = ("%s%s, %s event at %g (its %s at 0), %s"
+                        % (_WAVEFORM_NOTE, name, "rejected" if rejected else "an",
+                           event["x"], WAVEFORM_ALIGNS[align], toolfolder.name))
+                pending.append((arrays, note))
+        home = toolfolder if where == "subfolder" else folder
+        old = waveforms_prefix_of(toolfolder, rejected)
+        if old is not None:  # replaced (wherever they were)
+            _clear_waveforms(waveforms_home(toolfolder, rejected) or home, old)
+        _clear_waveforms(home, prefix)
+        made: list[NMData] = []
+        matches: dict[tuple[str, int], NMData] = {}
+        for number, (arrays, note) in enumerate(pending):
+            d = home.data.new("%s%s%d" % (prefix, channel, number), **arrays)
+            d.notes.add(note, readonly=True)
+            matches[channel, number] = d
+            made.append(d)
+        what = "rejected events" if rejected else "events"
+        if made:
+            text = ("%s%s%s: %d %s, %g before to %g after their %s"
+                    % (_WAVEFORMS_NOTE[rejected], prefix,
+                       _IN_SUBFOLDER if where == "subfolder" else "", len(made), what,
+                       before, after, WAVEFORM_ALIGNS[align]))
+            if padded:
+                text += "; %d padded with NaN (at an edge)" % padded
+            if clipped:
+                text += "; %d clipped at the next event" % clipped
+            left = []
+            if missing:
+                left.append("%d without a %s" % (missing, WAVEFORM_ALIGNS[align]))
+            if outside:
+                left.append("%d not within the recording" % outside)
+            if left:
+                text += "; left out: " + ", ".join(left)
+            toolfolder.notes.add(text, readonly=True)
+            if where == "subfolder":
+                toolfolder.build_dataseries(prefix, matches)
+            else:
+                folder.build_dataseries(prefix, matches, by_number=True)
+        elif old is not None:
+            toolfolder.notes.add("%snone (none fit)" % _WAVEFORMS_NOTE[rejected],
+                                 readonly=True)
+        return made
+
+    # ------------------------------------------------------------------
+    # Intervals (#670): Event2's Interval histogram..., as Spike's ISI...
+
+    INTERVALS_NAME = "H_EV_intervals"
+    OUTPUT_MODES = ("count", "probability")
+
+    def intervals(self, toolfolder: NMToolFolder, xbgn: float | None = None,
+                  xend: float | None = None) -> list[np.ndarray]:
+        """The intervals between *toolfolder*'s events, each epoch's (a row
+        per epoch, in order; not across epochs): the differences of its
+        events' times (EV_x, sorted), those from *xbgn* to *xend* only (None
+        or infinite: no limit). An epoch with fewer than two events has
+        none."""
+        times = self._values(toolfolder, "EV_x")
+        epochs = self._values(toolfolder, "EV_epoch")
+        numbers = self._values(toolfolder, "EV_epoch_num")
+        if times is None or epochs is None or numbers is None:
+            return []
+        times = np.asarray(times, dtype=float)
+        epochs = np.asarray(epochs, dtype=float)
+        keep = np.isfinite(times)
+        if xbgn is not None and math.isfinite(xbgn):
+            keep &= times >= xbgn
+        if xend is not None and math.isfinite(xend):
+            keep &= times <= xend
+        return [np.diff(np.sort(times[keep & (epochs == float(n))])) for n in numbers]
+
+    @nmch.records_command
+    def intervals_histogram(self, toolfolder: NMToolFolder, bins: int = 100,
+                            binwidth: float | None = None, xbgn: float | None = None,
+                            xend: float | None = None,
+                            min_interval: float | None = None,
+                            max_interval: float | None = None,
+                            output_mode: str = "count") -> NMData | None:
+        """A histogram of the intervals between *toolfolder*'s events
+        (#670), as Spike's ISI: each epoch's intervals (:meth:`intervals`,
+        not across epochs) pooled; saved as H_EV_intervals in the subfolder
+        (replaced if made again). One command, e.g.::
+
+            nm.event.intervals_histogram(
+                nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], binwidth=5.0)
+
+        Args:
+            bins: Equal bins over the intervals' range (or *min_interval*
+                to *max_interval*). Default 100.
+            binwidth: Bins of this width instead, on its multiples (or from
+                *min_interval*).
+            xbgn, xend: Only the events from *xbgn* to *xend* (their times).
+            min_interval, max_interval: The intervals binned (None or
+                infinite: the shortest, the longest).
+            output_mode: "count" (default, intervals per bin) or
+                "probability" (count / intervals: heights add up to 1).
+
+        Returns:
+            H_EV_intervals; None if no epoch has two events.
+
+        Raises:
+            ValueError: *output_mode* not one of its choices, or *bins* /
+                *binwidth* not > 0.
+        """
+        if output_mode not in self.OUTPUT_MODES:
+            raise ValueError("output_mode: %r; one of %s"
+                             % (output_mode, ", ".join(self.OUTPUT_MODES)))
+        if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
+            raise ValueError("bins must be a whole number > 0, got %r" % (bins,))
+        if binwidth is not None and not (math.isfinite(binwidth) and binwidth > 0):
+            raise ValueError("binwidth must be > 0, got %r" % (binwidth,))
+        valid = [iv for iv in self.intervals(toolfolder, xbgn, xend) if len(iv)]
+        result = None
+        if valid:
+            values = np.concatenate(valid)
+            lo = None if min_interval is None or math.isinf(min_interval) else min_interval
+            hi = None if max_interval is None or math.isinf(max_interval) else max_interval
+            xrange = None
+            if lo is not None or hi is not None:
+                xrange = (lo if lo is not None else float(values.min()),
+                          hi if hi is not None else float(values.max()))
+            if binwidth is None:
+                made = nm_math.histogram(values, bins=bins, xrange=xrange)
+            else:
+                made = nm_math.histogram_round_edges(values, binwidth=binwidth,
+                                                     xrange=xrange)
+            counts = np.asarray(made["counts"], dtype=float)
+            edges = np.asarray(made["edges"], dtype=float)
+            n = int(counts.sum())
+            ydata = counts / float(values.size) if output_mode == "probability" else counts
+            times = toolfolder.data.get("EV_x")
+            units = times.yscale.units if times is not None else None
+            name = self.INTERVALS_NAME
+            if name in toolfolder.data:
+                toolfolder.data.pop(name, quiet=True)
+            result = toolfolder.data.new(
+                name, nparray=ydata,
+                xscale={"start": float(edges[0]), "delta": float(edges[1] - edges[0]),
+                        "label": "Interval", "units": units},
+                yscale={"label": "Probability" if output_mode == "probability" else "Count"})
+            bins_text = ("bins=%d" % len(counts) if binwidth is None
+                         else "binwidth=%g, bins=%d" % (binwidth, len(counts)))
+            parts = [bins_text]  # the ranges set only, e.g. "events 40 to 100"
+            for label, a, b in (("events", xbgn, xend),
+                                ("intervals", min_interval, max_interval)):
+                if a is not None or b is not None:
+                    parts.append("%s %s to %s" % (label, "%g" % a if a is not None else "-inf",
+                                                  "%g" % b if b is not None else "inf"))
+            parts.append(output_mode)
+            result.notes.add("NMEvent intervals: %s; %d intervals in %d epochs"
+                             % (", ".join(parts), n, len(valid)), readonly=True)
+        values = {"bins": bins, "binwidth": binwidth, "xbgn": xbgn, "xend": xend,
+                  "min_interval": min_interval, "max_interval": max_interval,
+                  "output_mode": output_mode}
+        call = nmu.kwargs_repr(self.intervals_histogram, values)
+        nmch.add_nm_command("%s.intervals_histogram(%s%s)"
+                            % (self._name, nm_ref(toolfolder), call))
+        return result
+
+    # ------------------------------------------------------------------
+    # Time histogram (#670): Event2's Time histogram..., as Spike's PST...
+
+    TIME_HISTOGRAM_NAME = "H_EV_time"
+    TIME_OUTPUT_MODES = ("count", "rate", "probability")
+
+    def epochs_analysed(self, toolfolder: NMToolFolder) -> int:
+        """How many of *toolfolder*'s epochs were analysed (its rows with a
+        data name), with or without events: a time histogram's rate is per
+        epoch."""
+        return sum(1 for name in self._row_names(toolfolder) if name)
+
+    def _data_range(self, toolfolder: NMToolFolder) -> tuple[float, float] | None:
+        """The x range of the data analysed (its rows' data, in the
+        subfolder's folder): the earliest start to the latest end (a sample
+        past the last point); None if none is found."""
+        folder = getattr(toolfolder, "_parent", None)
+        found = getattr(folder, "data", None)
+        if found is None:
+            return None
+        lo, hi = math.inf, -math.inf
+        for name in self._row_names(toolfolder):
+            data = found.get(name) if name else None
+            if data is None or data.nparray is None or data.nparray.size == 0:
+                continue
+            first, last = data.get_xvalue(0), data.get_xvalue(data.nparray.size - 1)
+            if first is None or last is None:
+                continue
+            if data.xarray is None:
+                last = float(last) + abs(float(data.xscale.delta))
+            lo, hi = min(lo, float(first)), max(hi, float(last))
+        return (lo, hi) if hi > lo else None
+
+    def time_range(self, toolfolder: NMToolFolder) -> tuple[float, float] | None:
+        """A time histogram's default range: the x range the run searched
+        (its note) within the data analysed (e.g. 0 to 200 ms); else the
+        first to last event's time; None if neither is known."""
+        times = self._values(toolfolder, "EV_x")
+        times = (np.asarray(times, dtype=float)[np.isfinite(np.asarray(times, dtype=float))]
+                 if times is not None else np.array([]))
+        xbgn, xend = self._searched_range(toolfolder)
+        lo = float(xbgn) if xbgn is not None and math.isfinite(xbgn) else None
+        hi = float(xend) if xend is not None and math.isfinite(xend) else None
+        data = self._data_range(toolfolder)
+        if data is not None:
+            lo = data[0] if lo is None else max(lo, data[0])
+            hi = data[1] if hi is None else min(hi, data[1])
+        if times.size == 0:
+            return (lo, hi) if lo is not None and hi is not None else None
+        return (lo if lo is not None else float(times.min()),
+                hi if hi is not None else float(times.max()))
+
+    @nmch.records_command
+    def time_histogram(self, toolfolder: NMToolFolder, bins: int = 100,
+                       binwidth: float | None = None, xbgn: float | None = None,
+                       xend: float | None = None,
+                       output_mode: str = "count") -> NMData | None:
+        """A histogram of *toolfolder*'s event times (EV_x), pooled over its
+        epochs (#670), as Spike's PST; saved as H_EV_time in the subfolder
+        (replaced if made again). One command, e.g.::
+
+            nm.event.time_histogram(
+                nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                binwidth=10.0, output_mode='rate')
+
+        Args:
+            bins: Equal bins over the range. Default 100.
+            binwidth: Bins of this width instead, on its multiples (or from
+                *xbgn*).
+            xbgn, xend: The range binned; events outside it are left out.
+                None (or infinite): the x range the run searched, within the
+                data analysed (e.g. 0 to 200 ms); else the first or last
+                event's time (:meth:`time_range`).
+            output_mode: "count" (default, events per bin), "rate" (count /
+                (epochs x bin width), in Hz for times in s or ms) or
+                "probability" (count / epochs). The epochs are those
+                analysed, with or without events.
+
+        Returns:
+            H_EV_time; None if the subfolder has no events.
+
+        Raises:
+            ValueError: *output_mode* not one of its choices, *bins* /
+                *binwidth* not > 0, or *xend* not after *xbgn*.
+        """
+        if output_mode not in self.TIME_OUTPUT_MODES:
+            raise ValueError("output_mode: %r; one of %s"
+                             % (output_mode, ", ".join(self.TIME_OUTPUT_MODES)))
+        if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
+            raise ValueError("bins must be a whole number > 0, got %r" % (bins,))
+        if binwidth is not None and not (math.isfinite(binwidth) and binwidth > 0):
+            raise ValueError("binwidth must be > 0, got %r" % (binwidth,))
+        values = self._values(toolfolder, "EV_x")
+        values = np.asarray(values if values is not None else [], dtype=float)
+        values = values[np.isfinite(values)]
+        result = None
+        default = self.time_range(toolfolder)
+        if values.size and default is not None:
+            lo = xbgn if xbgn is not None and math.isfinite(xbgn) else default[0]
+            hi = xend if xend is not None and math.isfinite(xend) else default[1]
+            if not hi > lo:
+                raise ValueError("xend (%g) must be after xbgn (%g)" % (hi, lo))
+            if binwidth is None:
+                made = nm_math.histogram(values, bins=bins, xrange=(lo, hi))
+            else:  # bins from lo, the last ending at hi (or the bin past it)
+                n = max(int(math.ceil((hi - lo) / binwidth - 1e-9)), 1)
+                made = nm_math.histogram_round_edges(
+                    values, bins=list(lo + binwidth * np.arange(n + 1)))
+            counts = np.asarray(made["counts"], dtype=float)
+            edges = np.asarray(made["edges"], dtype=float)
+            delta = float(edges[1] - edges[0])
+            n_epochs = max(self.epochs_analysed(toolfolder), 1)
+            times = toolfolder.data.get("EV_x")
+            units = times.yscale.units if times is not None else None
+            if output_mode == "rate":
+                factor, rate_units = _rate_units(units or "")
+                ydata = counts / (n_epochs * delta) * factor
+                yscale = {"label": "Rate", "units": rate_units}
+            elif output_mode == "probability":
+                ydata = counts / n_epochs
+                yscale = {"label": "Probability"}
+            else:
+                ydata = counts
+                yscale = {"label": "Count"}
+            name = self.TIME_HISTOGRAM_NAME
+            if name in toolfolder.data:
+                toolfolder.data.pop(name, quiet=True)
+            result = toolfolder.data.new(
+                name, nparray=ydata,
+                xscale={"start": float(edges[0]), "delta": delta,
+                        "label": "Time", "units": units},
+                yscale=yscale)
+            bins_text = ("bins=%d" % len(counts) if binwidth is None
+                         else "binwidth=%g, bins=%d" % (binwidth, len(counts)))
+            result.notes.add("NMEvent time histogram: %s, x %g to %g, %s; %d events "
+                             "in %d epochs" % (bins_text, edges[0], edges[-1], output_mode,
+                                               int(counts.sum()), n_epochs),
+                             readonly=True)
+        values = {"bins": bins, "binwidth": binwidth, "xbgn": xbgn, "xend": xend,
+                  "output_mode": output_mode}
+        call = nmu.kwargs_repr(self.time_histogram, values)
+        nmch.add_nm_command("%s.time_histogram(%s%s)"
+                            % (self._name, nm_ref(toolfolder), call))
+        return result
+
+    # ------------------------------------------------------------------
+    # Histogram (#670): Event2's Histogram..., as Stats2's
+
+    @nmch.records_command
+    def histogram(self, toolfolder: NMToolFolder, name: str,
+                  bins: int | str | list = "auto", binwidth: float | None = None,
+                  xrange: tuple | None = None, pad: int = 1,
+                  output: str = "count") -> dict[str, Any]:
+        """A histogram of *toolfolder*'s array *name* (#670): an event or
+        rejection table column (e.g. EV_peak_y, EV_intervals, EVR_x) or a
+        row array (e.g. EV_rate); saved as ``H_{name}`` in the subfolder
+        (replacing an earlier one), as Stats2's Histogram... (#492). One
+        command, e.g.::
+
+            nm.event.histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'],
+                               'EV_peak_y', binwidth=2)
+
+        See :meth:`NMToolStats2.histogram` for the arguments and result.
+
+        Raises:
+            ValueError: *name* isn't an EV_ or EVR_ array, has no finite
+                values, or bad bins or output.
+            KeyError: *name* isn't in *toolfolder*.
+        """
+        if not isinstance(name, str) or not name.startswith(("EV_", "EVR_")):
+            raise ValueError("not an EV_ or EVR_ array: %r" % (name,))
+        if name == "EV_data_names":
+            raise ValueError("EV_data_names has no values to histogram")
+        result = NMToolStats2.histogram(toolfolder, name, bins=bins, binwidth=binwidth,
+                                        xrange=xrange, pad=pad, output=output)
+        call = nmu.kwargs_repr(self.histogram,
+                               {"bins": bins, "binwidth": binwidth, "xrange": xrange,
+                                "pad": pad, "output": output})
+        nmch.add_nm_command("%s.histogram(%s, %r%s)"
+                            % (self._name, nm_ref(toolfolder), name, call))
+        return result
+
     # What reset() resets: Event1's detection settings (not its Settings ›
     # Event preferences, e.g. refractory, search skip)
     RESET_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline_avg",
@@ -1265,8 +1981,8 @@ class NMToolEvent(NMTool):
     def _write_results_to_numpy(self) -> NMToolFolder | None:
         """The run's subfolder (``Event_{series}_{channel}_{epochs}_N``,
         #656): its note (how the run was made), the event table (``EV_x``,
-        ``EV_onset``, ``EV_peak``, ``EV_base``, each time's y, ``EV_epoch``:
-        a row per event, in epoch then time order), the rejection table
+        ``EV_onset``, ``EV_peak``, ``EV_base``, each time's y, ``EV_epoch``,
+        ``EV_intervals``: a row per event, in epoch then time order), the rejection table
         (``EVR_x``, ``EVR_onset``, ``EVR_peak``, ``EVR_epoch``) and a row per
         epoch analysed: ``EV_count``, ``EV_reject_count``, ``EV_rate``
         (events per second, over the x range searched; per x unit for other

@@ -1554,6 +1554,7 @@ class FolderActions(TierActions):
         curves, a Spike subfolder's waveforms) and their data series; one
         that can't be (e.g. a locked data series) is kept, and said."""
         from pyneuromatic.tools.nm_tool_fit import curve_prefixes, delete_curves
+        from pyneuromatic.tools.nm_tool_event import delete_event_waveforms
         from pyneuromatic.tools.nm_tool_spike import delete_waveforms, waveform_prefix
 
         toolfolder = folder.toolfolders[name]
@@ -1569,6 +1570,10 @@ class FolderActions(TierActions):
             if waveform_prefix(toolfolder) is not None:
                 deleted += (spike.delete_waveforms(toolfolder) if spike is not None
                             else delete_waveforms(toolfolder))
+            if toolfolder.name.startswith("Event_") and folder_arrays(toolfolder)[1]:
+                event = getattr(manager, "event", None)  # #670
+                deleted += (event.delete_waveforms(toolfolder) if event is not None
+                            else delete_event_waveforms(toolfolder))
             return deleted
         except RuntimeError as error:
             self._show_message("Delete Subfolder", "Some arrays were kept: %s" % error,
@@ -1588,7 +1593,9 @@ def folder_arrays(toolfolder) -> tuple[str, list[str]]:
     """What *toolfolder* saved in its folder, as (what they are, their data
     series): a Fit subfolder's ("fit curves and residuals", ["Fit1_Record",
     "Res1_Record"], #622), a Spike subfolder's ("spike waveforms", ["SPK1_"],
-    #617); ("", []) if none."""
+    #617), an Event subfolder's ("event waveforms", ["EVT_", "xEVT_"], #670);
+    ("", []) if none."""
+    from pyneuromatic.tools import nm_tool_event as event
     from pyneuromatic.tools.nm_tool_fit import curve_series_names
     from pyneuromatic.tools.nm_tool_spike import waveform_data, waveform_prefix
 
@@ -1597,6 +1604,11 @@ def folder_arrays(toolfolder) -> tuple[str, list[str]]:
         return "fit curves and residuals", series
     if [d for d in waveform_data(toolfolder) if d is not None]:
         return "spike waveforms", [waveform_prefix(toolfolder)]
+    series = [event.waveforms_prefix_of(toolfolder, rejected) for rejected in (False, True)
+              if not event.waveforms_in_subfolder(toolfolder, rejected)
+              and [d for d in event.waveforms_of(toolfolder, rejected) if d is not None]]
+    if series:
+        return "event waveforms", series
     return "", []
 
 

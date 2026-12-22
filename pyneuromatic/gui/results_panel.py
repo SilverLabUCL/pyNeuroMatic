@@ -306,6 +306,11 @@ class ResultsPanel(QtWidgets.QWidget):
         """The arrays listed for the subfolder chosen (none)."""
         return []
 
+    def _array_groups(self) -> list[list[str]]:
+        """The Array list's groups, divided by a line (one: all of
+        :meth:`_array_names`)."""
+        return [self._array_names()]
+
     def _array_label(self, name: str) -> str:
         """How array *name* is shown in the Array list (itself; Main2: with
         its run, e.g. "Avg_Record_All_A1 (run 1)")."""
@@ -470,10 +475,14 @@ class ResultsPanel(QtWidgets.QWidget):
         remembered = self._chosen_arrays.get(key) if key else None
         self.array_combo.blockSignals(True)
         self.array_combo.clear()
-        names = self._array_names()
+        groups = [group for group in self._array_groups() if group]
+        names = [name for group in groups for name in group]
         labels = [self._array_label(name) for name in names]
-        for name, label in zip(names, labels):
-            self.array_combo.addItem(label, name)
+        for number, group in enumerate(groups):
+            if number:  # a line between groups (not selectable)
+                self.array_combo.insertSeparator(self.array_combo.count())
+            for name in group:
+                self.array_combo.addItem(self._array_label(name), name)
         metrics = self.array_combo.fontMetrics()
         longest = max(labels, key=metrics.horizontalAdvance) if labels else self.EXAMPLE_ARRAY
         self.array_combo.setFixedWidth(metrics.horizontalAdvance(longest) + 44)
