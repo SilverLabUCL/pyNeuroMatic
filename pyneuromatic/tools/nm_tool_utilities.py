@@ -195,6 +195,22 @@ def filter_bessel_nmdata(
     return nm_math.filter_bessel(data.nparray, cutoff, sr, order, btype)
 
 
+def next_event_search_x(t_event: float, t_peak: float | None, xdelta: float,
+                        search_skip: int = 5, refractory: float = 0.0) -> float:
+    """Where the search after an event starts (#674), as iNM's: its peak (or,
+    with none, its crossing *t_event*) plus *search_skip* points (at least
+    one); at least *refractory* after the crossing.
+
+    For Threshold and Nstdv this is the next baseline window's midpoint, so
+    the next crossing is at least *baseline_dt* later; for Level, the next
+    crossing itself.
+    """
+    xdelta = abs(float(xdelta)) or 1.0
+    from_x = t_peak if t_peak is not None and math.isfinite(t_peak) else t_event
+    return max(float(from_x) + max(int(search_skip), 1) * xdelta,
+               float(t_event) + float(refractory))
+
+
 def find_events_nmdata(
     data: NMData,
     algorithm: str,
@@ -219,6 +235,7 @@ def find_events_nmdata(
     max_events: int = 0,
     match_criterion: np.ndarray | None = None,
     search_slope: bool = False,
+    search_skip: int = 5,
 ) -> dict:
     """Find spontaneous events in an NMData array.
 
@@ -251,7 +268,9 @@ def find_events_nmdata(
             to occur *B* before the true event onset, and this shift recovers
             that offset. Default 0.0 (no shift). Note: the baseline prepending
             itself is the caller's responsibility (see above).
-        refractory: Minimum inter-event interval (x-units, all algorithms).
+        refractory: Minimum inter-event interval (x-units, all algorithms):
+            the next search starts at least this far after an event's
+            crossing.
         xbgn: Search start (x-units). Default ``-inf``.
         xend: Search end (x-units). Default ``+inf``.
         onset_search: If True, search backward from each t_event for onset.
@@ -267,6 +286,12 @@ def find_events_nmdata(
         search_slope: Threshold and Nstdv: a crossing counts only on the
             event's slope (#658, iNM SearchSlope; Level's always is).
             Default False.
+        search_skip: Threshold, Nstdv and Level search one event at a time,
+            as iNM (#674): a crossing, its onset and peak, then the next
+            search starts at its peak (or crossing, with no peak) plus this
+            many points (at least one; :func:`next_event_search_x`).
+            Default 5 (iNM's SearchSkip). Template matching takes each
+            criterion crossing in turn (#674: step 6).
         match_criterion: Pre-computed template criterion array (template algorithm
             only). When provided, ``match_template()`` is skipped. Pass the
             cached result of a prior call to avoid recomputing for long
@@ -336,37 +361,40 @@ def find_events_nmdata(
                 if t - filtered[-1] >= refractory:
                     filtered.append(t)
             candidate_times = filtered
+        candidates = iter(candidate_times)  # each in turn (step 6: as iNM)
+
+        def next_crossing(_start: float) -> float | None:
+            return next(candidates, None)
     elif algorithm == "level":  # a level crossing on the event's slope (#656)
         func_name = "level-" if polarity == "negative" else "level+"
-        _idxs, candidate_times = nm_math.find_level_crossings(
+        _idxs, crossings = nm_math.find_level_crossings(
             yarray, value, func_name=func_name, xstart=xstart, xdelta=xdelta,
             xbgn=xbgn, xend=xend)
-        candidate_times = [float(t) for t in candidate_times]
-        if refractory > 0 and len(candidate_times) > 1:
-            filtered = [candidate_times[0]]
-            for t in candidate_times[1:]:
-                if t - filtered[-1] >= refractory:
-                    filtered.append(t)
-            candidate_times = filtered
+        crossings = [float(t) for t in crossings]
+        tolerance = 1e-9 * abs(xdelta)
+
+        def next_crossing(start: float) -> float | None:
+            # As iNM's FindLevel from the search start (#674)
+            return next((t for t in crossings if t >= start - tolerance), None)
     else:
         mode = "nstdv" if algorithm == "nstdv" else "threshold"
-        candidate_times = nm_math.find_events_sliding_baseline(
-            yarray,
-            xstart=xstart,
-            xdelta=xdelta,
-            polarity=polarity,
-            mode=mode,
-            threshold=value,
-            baseline_avg=baseline_avg,
-            baseline_dt=baseline_dt,
-            refractory=refractory,
-            xbgn=xbgn,
-            xend=xend,
-            max_events=max_events,
-            slope=search_slope,
-        )
 
-    for t_event in candidate_times:
+        def next_crossing(start: float) -> float | None:
+            # The baseline window's midpoint starts at *start* (#674)
+            found = nm_math.find_events_sliding_baseline(
+                yarray, xstart=xstart, xdelta=xdelta, polarity=polarity,
+                mode=mode, threshold=value, baseline_avg=baseline_avg,
+                baseline_dt=baseline_dt, xbgn=start, xend=xend, max_events=1,
+                slope=search_slope)
+            return found[0] if found else None
+
+    # One event at a time, as iNM (#674): a crossing, its onset and peak,
+    # then the next search from its peak (or crossing) + search_skip points
+    start = -math.inf if xbgn is None else float(xbgn)
+    while True:
+        t_event = next_crossing(start)
+        if t_event is None:
+            break
         t_onset = None
         t_peak  = None
         rejected = False
@@ -383,7 +411,7 @@ def find_events_nmdata(
                 rejected = True
 
         # The peak is searched for even if the onset wasn't found (#666): a
-        # rejected event still shows its peak (and amplitude), to see why
+        # rejected event still shows its peak, to see why
         if peak_search:
             t_peak = nm_math.find_event_peak(
                 yarray, xstart, xdelta, t_event,
@@ -405,6 +433,11 @@ def find_events_nmdata(
             result["peak_times"].append(t_peak)
             if max_events > 0 and len(result["detect_times"]) >= max_events:
                 break
+
+        if algorithm != "template":
+            following = next_event_search_x(t_event, t_peak, xdelta,
+                                            search_skip, refractory)
+            start = max(following, start + abs(xdelta))  # always moves on
 
     return result
 

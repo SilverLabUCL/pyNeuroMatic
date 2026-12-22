@@ -36,7 +36,7 @@ import pyneuromatic.core.nm_command_history as nmch
 import pyneuromatic.core.nm_configurations as nmc
 import pyneuromatic.core.nm_history as nmh
 import pyneuromatic.core.nm_utilities as nmu
-from pyneuromatic.tools.nm_tool_utilities import find_events_nmdata
+from pyneuromatic.tools.nm_tool_utilities import find_events_nmdata, next_event_search_x
 import pyneuromatic.core.nm_math as nm_math
 
 _VALID_ALGORITHMS: frozenset[str] = frozenset(
@@ -330,7 +330,8 @@ class NMToolEventConfig(NMToolConfig):
             saved is the same event (iNM UniquenessWindow, #658): saving
             replaces it; reject and delete find it. Default 0.02.
         search_skip: After an event, the next search starts this many
-            points past its crossing (iNM SearchSkip, #658). Default 5.
+            points past its peak (or its crossing, with no peak), as iNM's
+            SearchSkip (#658, #674): a run's and Find next's. Default 5.
         save_rejected: A run keeps the rejection table (iNM SaveRejected,
             #658). Default True.
         view_width: Event1 (#659): the Plot's x view around the event
@@ -1722,14 +1723,16 @@ class NMToolEvent(NMTool):
         self._xbgn, self._xend = defaults.xbgn, defaults.xend
         nmch.add_nm_command("%s.reset()" % self._name)
 
-    def next_search_x(self, data: NMData, event_x: float) -> float:
-        """Where the search after an event at *event_x* starts (#658): the
-        search skip's points past it (at least one), so Find next doesn't
-        find the same event again; or the refractory period past it, if
-        that's further (#659), so Find next finds the events a run would."""
+    def next_search_x(self, data: NMData, event_x: float,
+                      peak_x: float | None = None) -> float:
+        """Where the search after an event at *event_x* (its peak at
+        *peak_x*) starts, as a run's (#674, as iNM): its peak (or its
+        crossing, with no peak) plus the search skip's points (at least
+        one); at least the refractory period past its crossing (#659). So
+        Find next finds the events a run does."""
         delta = abs(float(data.xscale.delta or 1.0))
-        return float(event_x) + max(max(self.__search_skip, 1) * delta,
-                                    self.__refractory)
+        return next_event_search_x(event_x, peak_x, delta, self.__search_skip,
+                                   self.__refractory)
 
     def _detection_value(self) -> float:
         """Return the active detection value for the current algorithm."""
@@ -1843,6 +1846,7 @@ class NMToolEvent(NMTool):
             max_events=max_events,
             match_criterion=self._get_match_criterion(data),
             search_slope=self.__search_slope,
+            search_skip=self.__search_skip,
         )
         events = [self._event(data, x, onset, peak) for x, onset, peak in zip(
             res["detect_times"], res["onset_times"], res["peak_times"])]

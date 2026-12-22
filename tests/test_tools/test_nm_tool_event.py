@@ -38,6 +38,7 @@ def _make_epsc_data(
     baseline: float = 0.0,
     noise_std: float = 0.0,
     seed: int = 0,
+    rise_ms: float = 0.0,
 ) -> NMData:
     """NMData containing a flat baseline with EPSC-like decaying exponentials.
 
@@ -53,6 +54,9 @@ def _make_epsc_data(
         baseline: Baseline y-value.
         noise_std: Standard deviation of Gaussian noise added to baseline.
         seed: Random seed for reproducible noise.
+        rise_ms: A rise time constant (ms): each event rises to *amplitude*
+            (a difference of exponentials) instead of jumping to it; 0 (the
+            default) jumps.
     """
     rng = np.random.default_rng(seed)
     t = np.arange(n) * _DELTA
@@ -63,7 +67,12 @@ def _make_epsc_data(
     for t0_ms in (event_times_ms or []):
         t0 = t0_ms * _MS
         mask = t >= t0
-        y[mask] += amplitude * np.exp(-(t[mask] - t0) / decay_s)
+        dt = t[mask] - t0
+        if rise_ms > 0:  # rises to its peak (#674: iNM's peak search needs one)
+            shape = np.exp(-dt / decay_s) - np.exp(-dt / (rise_ms * _MS))
+            y[mask] += amplitude * shape / shape.max()
+        else:
+            y[mask] += amplitude * np.exp(-dt / decay_s)
     return NMData(
         NM,
         name=name,
@@ -636,12 +645,15 @@ class TestNMToolEventPeakSearch(unittest.TestCase):
         self.tool.peak_limit = 20e-3   # 20 ms forward
 
     def test_peak_found_for_clear_events(self):
-        # peak_nstdv algorithm needs baseline noise so Y_stdv > 0
+        # peak_nstdv algorithm needs baseline noise so Y_stdv > 0; and a rise,
+        # as iNM's peak search starts after the crossing, the event still
+        # falling (#674)
         data = _make_epsc_data(
             event_times_ms=[30.0],
             amplitude=-100.0,
             decay_ms=5.0,
             noise_std=3.0,
+            rise_ms=0.5,
         )
         folder = _run(self.tool, [data])
         tf = list(folder.toolfolders.values())[0]
