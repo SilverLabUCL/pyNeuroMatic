@@ -13,7 +13,8 @@ below. Folder ⋯ › Edit in Event1… edits the subfolder in Event1 (#662).
 Array ⋯ › Waveforms... (#670) saves each event's waveform as a data series
 (EVT_; the rejected events' xEVT_), listed as one entry in the Array list,
 plotted on top of each other, and a table of a column each; measure them in
-Stats (amplitudes, #668).
+Stats (amplitudes, #668). Intervals... a histogram of the intervals between
+events (within each epoch), H_EV_intervals, listed and plotted as bars.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core import nm_utilities as nmu
-from pyneuromatic.gui.event2_dialogs import EventWaveformsDialog
+from pyneuromatic.gui.event2_dialogs import EventIntervalsDialog, EventWaveformsDialog
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.results_tables import ResultsTables
 from pyneuromatic.tools.nm_tool_event import (
@@ -39,20 +40,32 @@ TABLE_EVENTS, TABLE_REJECTED, TABLE_EPOCHS = "events", "rejected", "epochs"
 TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS = "waveforms", "rejected waveforms"
 
 
+# ... and a histogram's (#670): "histogram:H_EV_intervals", a row per bin
+TABLE_HISTOGRAM = "histogram:"
+
+
 def _is_waveforms_key(key) -> bool:
     return key in (TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS)
 
+
+def _histogram_of_key(key) -> str | None:
+    """The histogram a table *key* shows (e.g. "H_EV_intervals"), or None."""
+    if isinstance(key, str) and key.startswith(TABLE_HISTOGRAM):
+        return key[len(TABLE_HISTOGRAM):]
+    return None
+
 # Each table's columns: the shorter set (the decision in #666), or all
 # (Settings › Event › "Event2: all event table columns", with each time's y)
-SHORT_EVENT_COLUMNS = ("x", "onset", "peak", "epoch")  # no amplitude (#668)
+# No amplitude (#668); the intervals (#670)
+SHORT_EVENT_COLUMNS = ("x", "onset", "peak", "epoch", "intervals")
 SHORT_REJECT_COLUMNS = ("x", "onset", "peak", "epoch")
 EVENT_ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate")
 
 # Column headers (the array names less their prefix, but clearer)
 _HEADERS = {"x": "time", "y": "time y", "onset": "onset", "onset_y": "onset y",
             "peak": "peak", "peak_y": "peak y", "base": "baseline",
-            "epoch": "epoch", "count": "count", "reject_count": "rejected",
-            "rate": "rate"}
+            "epoch": "epoch", "intervals": "interval", "count": "count",
+            "reject_count": "rejected", "rate": "rate"}
 
 
 def _columns(toolfolder: NMToolFolder, prefix: str, columns) -> list[str]:
@@ -65,7 +78,10 @@ class EventTables(ResultsTables):
     - ``"events"``: the event table, a row per event (numbered 0, 1...);
     - ``"rejected"``: the rejection table, a row per rejected event;
     - ``"epochs"`` (default): count, rejected count and rate, a row per
-      epoch (its data name, or its epoch number if not analysed).
+      epoch (its data name, or its epoch number if not analysed);
+    - ``"waveforms"``, ``"rejected waveforms"``: a column per waveform;
+    - ``"histogram:H_EV_intervals"``: a histogram, a row per bin (named by
+      its left edge).
 
     *all_columns*: the event and rejection tables' every column (each time's
     y and the baseline too), else the shorter set.
@@ -82,6 +98,9 @@ class EventTables(ResultsTables):
                         else SHORT_REJECT_COLUMNS)
 
     def _column_names(self, toolfolder: NMToolFolder, key, **_options) -> list[str]:
+        histogram = _histogram_of_key(key)
+        if histogram is not None:
+            return [histogram] if histogram in toolfolder.data else []
         if _is_waveforms_key(key):  # a column each (#670)
             return [d.name for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
                     if d is not None]
@@ -92,6 +111,9 @@ class EventTables(ResultsTables):
         return [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
 
     def _title(self, toolfolder: NMToolFolder, key) -> str:
+        histogram = _histogram_of_key(key)
+        if histogram is not None:
+            return f"{toolfolder.name}  {histogram} (a row per bin)"
         if _is_waveforms_key(key):
             rejected = key == TABLE_REJECTED_WAVEFORMS
             what = "rejected event" if rejected else "event"
@@ -114,6 +136,17 @@ class EventTables(ResultsTables):
         return None
 
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
+        histogram = _histogram_of_key(key)
+        if histogram is not None:  # each bin's left edge
+            data = toolfolder.data.get(histogram)
+            if data is None or data.nparray is None:
+                return []
+            edges = toolfolder.data.get(f"{histogram}_edges")  # unequal bins only
+            if edges is not None and edges.nparray is not None:
+                lefts = edges.nparray[:len(data.nparray)]
+            else:
+                lefts = data.xscale.start + data.xscale.delta * np.arange(len(data.nparray))
+            return [self._value_text(x) for x in lefts]
         if _is_waveforms_key(key):  # named by their times, if they share them
             waves = [d for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
                      if d is not None]
@@ -140,6 +173,9 @@ class EventTables(ResultsTables):
         return rows
 
     def _header(self, name: str, key) -> str:
+        if _histogram_of_key(key) is not None:  # count, or probability
+            data = self.toolfolder.data.get(name) if self.toolfolder is not None else None
+            return (data.yscale.label if data is not None else "") or "count"
         if _is_waveforms_key(key):  # EVT_A0: A0
             parsed = nmu.parse_data_name(name)
             return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
@@ -147,9 +183,10 @@ class EventTables(ResultsTables):
         return _HEADERS.get(short, short)
 
     def _cell_value(self, name: str, value):
-        # Counts and epochs are whole numbers (their arrays are float, for NaN)
-        if (name.endswith(("_count", "_epoch")) and np.isfinite(value)
-                and float(value).is_integer()):
+        # Counts and epochs are whole numbers (their arrays are float, for
+        # NaN), as are a histogram's counts
+        whole = name.endswith(("_count", "_epoch")) or name.startswith("H_EV_")
+        if whole and np.isfinite(value) and float(value).is_integer():
             return int(value)
         return value
 
@@ -181,7 +218,9 @@ class Event2Panel(ResultsPanel):
         self.tables.column_selected.connect(self._on_table_column_selected)
         self.raster_action.triggered.connect(lambda _checked=False: self.plot_raster())
         self.waveforms_action.triggered.connect(lambda _checked=False: self.waveforms_dialog())
-        self._waveform_settings: dict = {}  # the dialog's last, shown again
+        self.intervals_action.triggered.connect(lambda _checked=False: self.intervals_dialog())
+        self._waveform_settings: dict = {}  # the dialogs' last, shown again
+        self._interval_settings: dict = {}
         self.refresh()
 
     def _request_review(self, _checked: bool = False) -> None:
@@ -212,6 +251,10 @@ class Event2Panel(ResultsPanel):
             "Each event's waveform, aligned on its crossing (or onset, peak), saved "
             "as a data series (EVT_) and plotted on top of each other: measure them "
             "in Stats (amplitudes, rise times...)")
+        self.intervals_action = menu.addAction("Intervals...")
+        self.intervals_action.setToolTip(
+            "A histogram of the intervals between events, within each epoch (not "
+            "across), pooled; saved as H_EV_intervals")
 
     def _add_details(self, layout: QtWidgets.QVBoxLayout) -> None:
         group = QtWidgets.QGroupBox(self)  # untitled, as Spike2's
@@ -259,6 +302,8 @@ class Event2Panel(ResultsPanel):
         rejected = self.is_waveforms(name)
         if rejected is not None:
             return TABLE_REJECTED_WAVEFORMS if rejected else TABLE_WAVEFORMS
+        if self.is_histogram(name):  # its own table, a row per bin
+            return TABLE_HISTOGRAM + name
         if name.startswith("EVR_"):
             return TABLE_REJECTED
         if name.startswith("EV_") and name not in EVENT_ROW_ARRAYS:
@@ -289,6 +334,9 @@ class Event2Panel(ResultsPanel):
         tables = self.tables
         return (tables.event_columns(toolfolder) + tables.reject_columns(toolfolder)
                 + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
+                # Histograms (H_EV_intervals...), not their bin edges
+                + [name for name in toolfolder.data.keys()
+                   if name.startswith("H_EV_") and not name.endswith("_edges")]
                 + [entry for entry, _rejected in self.waveform_entries(toolfolder)])
 
     @staticmethod
@@ -333,6 +381,7 @@ class Event2Panel(ResultsPanel):
     def _update_array_tools(self, name: str | None) -> None:
         self.raster_action.setEnabled(self.raster_plot() is not None)
         self.waveforms_action.setEnabled(sum(self._event_counts()) > 0)
+        self.intervals_action.setEnabled(self._event_counts()[0] > 1)
 
     def _event_counts(self) -> tuple[int, int]:
         """(events, rejected events) in the subfolder chosen."""
@@ -360,6 +409,13 @@ class Event2Panel(ResultsPanel):
         if rejected is not None:  # on top of each other (#670)
             self._enable_plot_x(False)
             return self.waveforms_plot(toolfolder, rejected)
+        if self.is_histogram(name):  # bars over its bins (#670)
+            self._enable_plot_x(False)
+            title, counts, x, xlabel, ylabel, style = self.histogram_plot(toolfolder, name)
+            scale = toolfolder.data.get(name).xscale
+            if scale.label:  # e.g. "Interval (ms)", not "EV_intervals (ms)"
+                xlabel = f"{scale.label} ({scale.units})" if scale.units else scale.label
+            return title, counts, x, xlabel, ylabel, style
         values = toolfolder.data.get(name).nparray
         if self.table_key(name) != TABLE_EPOCHS:  # a row per event
             self._enable_plot_x(False)
@@ -474,6 +530,42 @@ class Event2Panel(ResultsPanel):
         self._say(f"Saved {len(made)} waveforms in the {where} "
                   f"({made[0].name}...): measure them in Stats")
 
+    def _ask_intervals(self, toolfolder: NMToolFolder) -> dict | None:
+        """The dialog's arguments, or None if cancelled (replaced in tests)."""
+        valid = [iv for iv in self._tool.intervals(toolfolder) if len(iv)]
+        intervals = np.concatenate(valid) if valid else np.array([])
+        times = toolfolder.data.get("EV_x")
+        dialog = EventIntervalsDialog(
+            toolfolder.name, times.nparray if times is not None else np.array([]),
+            intervals, self._event_units(toolfolder), self._interval_settings, self)
+        if not dialog.exec():
+            return None
+        self._interval_settings = dialog.settings()
+        return dialog.kwargs()
+
+    def intervals_dialog(self) -> None:
+        """Intervals... (Array ⋯, #670): the histogram of the intervals between
+        events, saved (one command, nm.event.intervals_histogram), then
+        chosen, so it's plotted."""
+        toolfolder = self.toolfolder()
+        if toolfolder is None or self._tool is None:
+            return
+        kwargs = self._ask_intervals(toolfolder)
+        if kwargs is None:
+            return
+        try:
+            result = self._tool.intervals_histogram(toolfolder, **kwargs)
+        except (ValueError, TypeError) as error:
+            self._say(f"No intervals: {error}")
+            return
+        if result is None:
+            self._say(f"No intervals of {toolfolder.name}: no epoch has two events.")
+            return
+        self._show_message()
+        self._refresh_array_combo()
+        self.select_array(result.name)
+        self.plot_selected()
+
     def _say(self, text: str) -> None:
         self.message_label.setText(text)
         self.message_label.show()
@@ -537,6 +629,9 @@ class Event2Panel(ResultsPanel):
         data = toolfolder.data.get(name)
         if data is None:
             return ""
+        if self.is_histogram(name):  # its note: how it was made
+            return "\n".join([self.summary_text(toolfolder), "", name]
+                             + [str(note["note"]) for note in data.notes])
         lines = [self.summary_text(toolfolder), ""]
         label, units = data.yscale.label, data.yscale.units
         given = ", ".join(part for part in (label, units or "") if part)

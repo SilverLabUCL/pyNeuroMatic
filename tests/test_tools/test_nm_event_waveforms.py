@@ -216,3 +216,59 @@ def test_x_origin(x_origin, first_x):
     assert command.endswith("x_origin=%r)" % x_origin) == (x_origin != "event")
     with pytest.raises(ValueError):
         nm.event.waveforms(tf, before=2.0, after=20.0, x_origin="zero")
+
+
+# --- Intervals (#670) ---------------------------------------------------------
+
+
+def test_intervals_within_each_epoch():
+    nm, folder, series, tf = _run(events=((30, 50, 90), (60, 70)))
+    intervals = nm.event.intervals(tf)
+    assert [list(np.round(a, 1)) for a in intervals] == [[20.0, 40.0], [10.1]]
+    assert [len(a) for a in nm.event.intervals(tf, xbgn=40.0)] == [1, 1]  # 50-90; 60-70
+
+
+def test_intervals_array():
+    # EV_intervals: a row per event, the time since its epoch's event before
+    nm, folder, series, tf = _run(events=((30, 50, 90), (60, 70)))
+    data = tf.data.get("EV_intervals")
+    assert data.xscale is not None and data.yscale.units == "ms"
+    assert data.yscale.label == "Interval"
+    values = data.nparray
+    assert np.isnan(values[0]) and np.isnan(values[3])  # each epoch's first
+    assert list(np.round(values[[1, 2, 4]], 1)) == [20.0, 40.0, 10.1]
+    # Kept up to date: deleting the middle event of epoch 0
+    x = tf.data.get("EV_x").nparray[1]
+    nm.event.delete_event(tf, series.channels["A"].data[0], x)
+    values = tf.data.get("EV_intervals").nparray
+    assert len(values) == 4 and np.isnan(values[0])
+    assert round(values[1], 1) == 60.0
+
+
+def test_intervals_histogram_one_command():
+    nm, folder, series, tf = _run(events=((30, 50, 90), (60, 70)))
+    h = nm.event.intervals_histogram(tf, binwidth=10.0)
+    assert h.name == "H_EV_intervals" and h.name in tf.data
+    assert list(h.nparray) == [1, 1, 1] and h.xscale.start == 10.0 and h.xscale.delta == 10.0
+    assert h.xscale.units == "ms" and h.yscale.label == "Count"
+    assert _commands(nm) == [
+        "nm.event.intervals_histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "binwidth=10.0)"]
+    assert h.notes[0]["note"] == ("NMEvent intervals: binwidth=10, bins=3, count; "
+                                  "3 intervals in 2 epochs")
+    # Again: replaced; probability adds up to 1
+    h = nm.event.intervals_histogram(tf, bins=4, output_mode="probability")
+    assert [n for n in tf.data.keys() if n.startswith("H_EV_")] == ["H_EV_intervals"]
+    assert h.nparray.sum() == pytest.approx(1.0) and len(h.nparray) == 4
+    # An interval range
+    h = nm.event.intervals_histogram(tf, binwidth=10.0, min_interval=15.0)
+    assert h.nparray.sum() == 2  # 20 and 40, not 10.1
+    assert "intervals 15 to inf, count;" in h.notes[0]["note"]
+
+
+def test_intervals_histogram_none_and_bad():
+    nm, folder, series, tf = _run(events=((30,), (60,)))  # one event per epoch
+    assert nm.event.intervals_histogram(tf) is None
+    for kwargs in ({"output_mode": "density"}, {"bins": 0}, {"binwidth": -1.0}):
+        with pytest.raises(ValueError):
+            nm.event.intervals_histogram(tf, **kwargs)

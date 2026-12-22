@@ -251,17 +251,31 @@ def _rate_units(xunits: str | None) -> tuple[float, str | None]:
 
 _COLUMN_LABELS = {"x": "Time", "y": "Crossing", "onset": "Onset", "onset_y": "Onset",
                   "peak": "Peak", "peak_y": "Peak", "base": "Baseline",
-                  "epoch": "Epoch"}
+                  "epoch": "Epoch", "intervals": "Interval"}
+
+
+def _intervals(rows: list[dict]) -> list[float]:
+    """Each row's interval (EV_intervals, #670): its time (x) less the time
+    of the event before it in its epoch; NaN for an epoch's first event."""
+    intervals, previous = [], {}
+    for row in rows:
+        before = previous.get(row["epoch"])
+        intervals.append(row["x"] - before if before is not None else math.nan)
+        previous[row["epoch"]] = row["x"]
+    return intervals
 
 
 def _write_table(folder, prefix: str, columns, rows: list[dict], xunits: str,
                  yunits: str) -> None:
     """Table *prefix* (EV_, EVR_) of *rows* in *folder*: an array per column,
-    a row each; times in *xunits*, the y values and baseline in *yunits*."""
+    a row each; times (and intervals) in *xunits*, the y values and baseline
+    in *yunits*. Its intervals (if a column) are worked out from its times;
+    *rows* are in epoch then time order."""
     for column in columns:
-        units = (xunits if column in ("x", "onset", "peak") else
+        units = (xunits if column in ("x", "onset", "peak", "intervals") else
                  yunits if column in ("y", "onset_y", "peak_y", "base") else None)
-        values = np.array([row[column] for row in rows], dtype=float)
+        values = np.array(_intervals(rows) if column == "intervals"
+                          else [row[column] for row in rows], dtype=float)
         array = folder.data.get(prefix + column)
         if array is None:
             folder.data.new(prefix + column, nparray=values,
@@ -409,7 +423,9 @@ class NMToolEvent(NMTool):
     new Event subfolder (e.g. ``Event_Record_A_All_0``, #656) as an event
     table, a row per event: ``EV_x`` (the threshold crossing), ``EV_onset``,
     ``EV_peak``, ``EV_base`` (the baseline average), each time's y
-    (``EV_y``, ``EV_onset_y``, ``EV_peak_y``) and ``EV_epoch``; no amplitude
+    (``EV_y``, ``EV_onset_y``, ``EV_peak_y``), ``EV_epoch`` and
+    ``EV_intervals`` (the time since the epoch's event before, NaN for its
+    first, #670); no amplitude
     (#668: none is right for every event; measure the events' waveforms in
     Stats); the events rejected (an
     onset or peak not found) in a rejection table, ``EVR_x``, ``EVR_onset``,
@@ -461,7 +477,8 @@ class NMToolEvent(NMTool):
     # Each time with its data value (#658): EV_x, EV_y, EV_onset, EV_onset_y...
     # No amplitude (#668): no one measure suits every event (a baseline on an
     # earlier event's decay, a noisy onset); the events' waveforms in Stats
-    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch")
+    EVENT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch",
+                     "intervals")
     REJECT_COLUMNS = ("x", "y", "onset", "onset_y", "peak", "peak_y", "epoch")
     ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate", "EV_epoch_num",
                   "EV_data_names")
@@ -1383,6 +1400,121 @@ class NMToolEvent(NMTool):
                                  readonly=True)
         return made
 
+    # ------------------------------------------------------------------
+    # Intervals (#670): Event2's Intervals..., as Spike's ISI...
+
+    INTERVALS_NAME = "H_EV_intervals"
+    OUTPUT_MODES = ("count", "probability")
+
+    def intervals(self, toolfolder: NMToolFolder, xbgn: float | None = None,
+                  xend: float | None = None) -> list[np.ndarray]:
+        """The intervals between *toolfolder*'s events, each epoch's (a row
+        per epoch, in order; not across epochs): the differences of its
+        events' times (EV_x, sorted), those from *xbgn* to *xend* only (None
+        or infinite: no limit). An epoch with fewer than two events has
+        none."""
+        times = self._values(toolfolder, "EV_x")
+        epochs = self._values(toolfolder, "EV_epoch")
+        numbers = self._values(toolfolder, "EV_epoch_num")
+        if times is None or epochs is None or numbers is None:
+            return []
+        times = np.asarray(times, dtype=float)
+        epochs = np.asarray(epochs, dtype=float)
+        keep = np.isfinite(times)
+        if xbgn is not None and math.isfinite(xbgn):
+            keep &= times >= xbgn
+        if xend is not None and math.isfinite(xend):
+            keep &= times <= xend
+        return [np.diff(np.sort(times[keep & (epochs == float(n))])) for n in numbers]
+
+    @nmch.records_command
+    def intervals_histogram(self, toolfolder: NMToolFolder, bins: int = 100,
+                            binwidth: float | None = None, xbgn: float | None = None,
+                            xend: float | None = None,
+                            min_interval: float | None = None,
+                            max_interval: float | None = None,
+                            output_mode: str = "count") -> NMData | None:
+        """A histogram of the intervals between *toolfolder*'s events
+        (#670), as Spike's ISI: each epoch's intervals (:meth:`intervals`,
+        not across epochs) pooled; saved as H_EV_intervals in the subfolder
+        (replaced if made again). One command, e.g.::
+
+            nm.event.intervals_histogram(
+                nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], binwidth=5.0)
+
+        Args:
+            bins: Equal bins over the intervals' range (or *min_interval*
+                to *max_interval*). Default 100.
+            binwidth: Bins of this width instead, on its multiples (or from
+                *min_interval*).
+            xbgn, xend: Only the events from *xbgn* to *xend* (their times).
+            min_interval, max_interval: The intervals binned (None or
+                infinite: the shortest, the longest).
+            output_mode: "count" (default, intervals per bin) or
+                "probability" (count / intervals: heights add up to 1).
+
+        Returns:
+            H_EV_intervals; None if no epoch has two events.
+
+        Raises:
+            ValueError: *output_mode* not one of its choices, or *bins* /
+                *binwidth* not > 0.
+        """
+        if output_mode not in self.OUTPUT_MODES:
+            raise ValueError("output_mode: %r; one of %s"
+                             % (output_mode, ", ".join(self.OUTPUT_MODES)))
+        if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
+            raise ValueError("bins must be a whole number > 0, got %r" % (bins,))
+        if binwidth is not None and not (math.isfinite(binwidth) and binwidth > 0):
+            raise ValueError("binwidth must be > 0, got %r" % (binwidth,))
+        valid = [iv for iv in self.intervals(toolfolder, xbgn, xend) if len(iv)]
+        result = None
+        if valid:
+            values = np.concatenate(valid)
+            lo = None if min_interval is None or math.isinf(min_interval) else min_interval
+            hi = None if max_interval is None or math.isinf(max_interval) else max_interval
+            xrange = None
+            if lo is not None or hi is not None:
+                xrange = (lo if lo is not None else float(values.min()),
+                          hi if hi is not None else float(values.max()))
+            if binwidth is None:
+                made = nm_math.histogram(values, bins=bins, xrange=xrange)
+            else:
+                made = nm_math.histogram_round_edges(values, binwidth=binwidth,
+                                                     xrange=xrange)
+            counts = np.asarray(made["counts"], dtype=float)
+            edges = np.asarray(made["edges"], dtype=float)
+            n = int(counts.sum())
+            ydata = counts / float(values.size) if output_mode == "probability" else counts
+            times = toolfolder.data.get("EV_x")
+            units = times.yscale.units if times is not None else None
+            name = self.INTERVALS_NAME
+            if name in toolfolder.data:
+                toolfolder.data.pop(name, quiet=True)
+            result = toolfolder.data.new(
+                name, nparray=ydata,
+                xscale={"start": float(edges[0]), "delta": float(edges[1] - edges[0]),
+                        "label": "Interval", "units": units},
+                yscale={"label": "Probability" if output_mode == "probability" else "Count"})
+            bins_text = ("bins=%d" % len(counts) if binwidth is None
+                         else "binwidth=%g, bins=%d" % (binwidth, len(counts)))
+            parts = [bins_text]  # the ranges set only, e.g. "events 40 to 100"
+            for label, a, b in (("events", xbgn, xend),
+                                ("intervals", min_interval, max_interval)):
+                if a is not None or b is not None:
+                    parts.append("%s %s to %s" % (label, "%g" % a if a is not None else "-inf",
+                                                  "%g" % b if b is not None else "inf"))
+            parts.append(output_mode)
+            result.notes.add("NMEvent intervals: %s; %d intervals in %d epochs"
+                             % (", ".join(parts), n, len(valid)), readonly=True)
+        values = {"bins": bins, "binwidth": binwidth, "xbgn": xbgn, "xend": xend,
+                  "min_interval": min_interval, "max_interval": max_interval,
+                  "output_mode": output_mode}
+        call = nmu.kwargs_repr(self.intervals_histogram, values)
+        nmch.add_nm_command("%s.intervals_histogram(%s%s)"
+                            % (self._name, nm_ref(toolfolder), call))
+        return result
+
     # What reset() resets: Event1's detection settings (not its Settings ›
     # Event preferences, e.g. refractory, search skip)
     RESET_KEYS = ("algorithm", "polarity", "threshold", "nstdv", "level", "baseline_avg",
@@ -1665,8 +1797,8 @@ class NMToolEvent(NMTool):
     def _write_results_to_numpy(self) -> NMToolFolder | None:
         """The run's subfolder (``Event_{series}_{channel}_{epochs}_N``,
         #656): its note (how the run was made), the event table (``EV_x``,
-        ``EV_onset``, ``EV_peak``, ``EV_base``, each time's y, ``EV_epoch``:
-        a row per event, in epoch then time order), the rejection table
+        ``EV_onset``, ``EV_peak``, ``EV_base``, each time's y, ``EV_epoch``,
+        ``EV_intervals``: a row per event, in epoch then time order), the rejection table
         (``EVR_x``, ``EVR_onset``, ``EVR_peak``, ``EVR_epoch``) and a row per
         epoch analysed: ``EV_count``, ``EV_reject_count``, ``EV_rate``
         (events per second, over the x range searched; per x unit for other

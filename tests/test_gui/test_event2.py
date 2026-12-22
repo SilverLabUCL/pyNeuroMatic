@@ -88,7 +88,7 @@ def test_after_a_run_event2_and_its_raster(app):
 def test_the_array_list_by_table(app):
     tf = _run(app)
     panel = app.event.event2
-    events = ["EV_x", "EV_onset", "EV_peak", "EV_epoch"]  # no amplitude (#668)
+    events = ["EV_x", "EV_onset", "EV_peak", "EV_epoch", "EV_intervals"]  # no amplitude (#668)
     rejected = ["EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch"]
     rows = ["EV_count", "EV_reject_count", "EV_rate"]
     assert _arrays(panel) == events + rejected + rows  # the shorter set
@@ -123,7 +123,7 @@ def test_the_tables(app):
     tables = panel.tables
     assert app.table_panel.tool_page("Event") is tables
     panel.select_array("EV_peak")  # Events: a row per event
-    assert tables.columns == ["EV_x", "EV_onset", "EV_peak", "EV_epoch"]
+    assert tables.columns == ["EV_x", "EV_onset", "EV_peak", "EV_epoch", "EV_intervals"]
     headers = [tables.arrays_table.horizontalHeaderItem(c).text() for c in range(4)]
     assert headers == ["time", "onset", "peak", "epoch"]
     assert tables.arrays_table.rowCount() == 6
@@ -347,3 +347,52 @@ def test_waveforms_dialog_counts_from_the_subfolder(app):
     tf = _run(app)
     panel = app.event.event2
     assert panel._aligned_counts(tf) == {"x": (6, 0), "onset": (6, 0), "peak": (6, 0)}
+
+
+# --- Intervals... (#670) ----------------------------------------------------------
+
+
+def test_intervals_listed_and_plotted(app, monkeypatch):
+    tf = _run(app)
+    panel = app.event.event2
+    assert panel.intervals_action.isEnabled()
+    monkeypatch.setattr(panel, "_ask_intervals",
+                        lambda _tf: {"binwidth": 10.0, "output_mode": "count"})
+    app.manager.command_history.clear()
+    panel.intervals_action.trigger()
+    commands = [e["command"] for e in app.manager.command_history.buffer]
+    assert commands == [
+        "nm.event.intervals_histogram(nm.folders['Demo'].toolfolders['Event_Record_A_All_0'], "
+        "binwidth=10.0)"]
+    assert "H_EV_intervals" in _arrays(panel) and panel.selected_array() == "H_EV_intervals"
+    title, y, x, xlabel, ylabel, style = panel.selected_plot()
+    assert style == "histogram" and xlabel == "Interval (ms)" and y.sum() == 3
+    assert "NMEvent intervals:" in panel.details.toPlainText()
+    # Its table: a row per bin, named by its left edge (#670)
+    tables = panel.tables
+    h = tf.data.get("H_EV_intervals")
+    assert tables.columns == ["H_EV_intervals"]
+    assert "H_EV_intervals (a row per bin)" in tables.title_label.text()
+    table = tables.arrays_table
+    assert table.rowCount() == len(h.nparray)
+    assert table.horizontalHeaderItem(0).text() == "Count"
+    assert table.verticalHeaderItem(0).text() == tables._value_text(h.xscale.start)
+    assert sum(int(table.item(r, 0).text()) for r in range(table.rowCount())) == 3
+    panel.select_array("EV_count")  # back to the epochs table
+    assert "EV_count" in tables.columns
+
+
+def test_the_intervals_dialog(qtbot):
+    from pyneuromatic.gui.event2_dialogs import EventIntervalsDialog
+    dialog = EventIntervalsDialog("Event_0", np.array([30.0, 90.0, 150.0]),
+                                  np.array([60.0, 60.0]), "ms")
+    qtbot.addWidget(dialog)
+    assert dialog.kwargs() == {"binwidth": float(dialog.width_edit.text()),
+                               "output_mode": "count"}
+    dialog.interval_checkbox.setChecked(True)
+    dialog.min_edit.setText("10")
+    dialog.max_edit.setText("100")
+    assert dialog.kwargs()["min_interval"] == 10.0
+    dialog.width_edit.setText("0")
+    dialog.accept()
+    assert dialog.error_label.text() == "The bin width must be more than 0."

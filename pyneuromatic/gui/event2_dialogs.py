@@ -1,5 +1,6 @@
-"""Event2's analysis dialogs (#670), from its Array ⋯ menu: Waveforms...,
-for ``nm.event.waveforms``.
+"""Event2's analysis dialogs (#670), from its Array ⋯ menu: Waveforms...
+and Intervals..., for ``nm.event.waveforms`` and
+``nm.event.intervals_histogram``.
 
 It shows its last settings again (see *previous*), so two subfolders'
 waveforms can be made with the same window and compared.
@@ -8,9 +9,10 @@ from __future__ import annotations
 
 from typing import Callable
 
+import numpy as np
 from PyQt6 import QtWidgets
 
-from pyneuromatic.gui.spike2_dialogs import _AnalysisDialog, _number, _text
+from pyneuromatic.gui.spike2_dialogs import _AnalysisDialog, _number, _span, _text
 from pyneuromatic.tools.nm_tool_event import WAVEFORM_ALIGNS
 
 
@@ -212,4 +214,51 @@ class EventWaveformsDialog(_AnalysisDialog):
         return settings
 
 
-__all__ = ["EventWaveformsDialog"]
+class EventIntervalsDialog(_AnalysisDialog):
+    """Intervals...: a histogram of the intervals between events, within
+    each epoch, pooled (``nm.event.intervals_histogram``), saved as
+    H_EV_intervals; as Spike2's ISI..."""
+
+    OUTPUT_LABELS = {"count": "Count", "probability": "Probability"}
+
+    def __init__(self, name: str, times: np.ndarray, intervals: np.ndarray,
+                 units: str = "", previous: dict | None = None,
+                 parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__("Intervals", f"Inter-event interval histogram of {name}", parent)
+        previous = previous or {}
+        self.width_edit = self._width_edit(
+            intervals, units, previous,
+            "Bins of this width, from a multiple of it (or the interval range's start)")
+        times, intervals = _span(times), _span(intervals)
+        self.times_checkbox, self.xbgn_edit, self.xend_edit = self._range_row(
+            "Event times", "Only the events in this range of times (the intervals "
+            "between them)",
+            (previous.get("xbgn", times[0]), previous.get("xend", times[1])),
+            "xbgn" in previous, units)
+        self.interval_checkbox, self.min_edit, self.max_edit = self._range_row(
+            "Interval range", "Bins over this range of intervals (otherwise the "
+            "shortest to longest)",
+            (previous.get("min_interval", intervals[0]),
+             previous.get("max_interval", intervals[1])),
+            "min_interval" in previous, units)
+        self.output_combo = self._output_combo(
+            self.OUTPUT_LABELS,
+            "Count: intervals per bin. Probability: count ÷ intervals (heights add "
+            "up to 1).", previous)
+        self._finish()
+
+    def kwargs(self) -> dict:
+        kwargs: dict = {"binwidth": self._binwidth()}
+        times = self._range(self.times_checkbox, self.xbgn_edit, self.xend_edit,
+                            "The event times")
+        if times is not None:
+            kwargs["xbgn"], kwargs["xend"] = times
+        intervals = self._range(self.interval_checkbox, self.min_edit, self.max_edit,
+                                "The interval range")
+        if intervals is not None:
+            kwargs["min_interval"], kwargs["max_interval"] = intervals
+        kwargs["output_mode"] = self.output_combo.currentData()
+        return kwargs
+
+
+__all__ = ["EventIntervalsDialog", "EventWaveformsDialog"]
