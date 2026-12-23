@@ -628,6 +628,17 @@ class TestNMTransformFilter(unittest.TestCase):
         self.assertEqual(result.shape, self.y_dc.shape)
         np.testing.assert_allclose(result[100:-100], 5.0, atol=1e-6)
 
+    def test_sample_rate_from_msec_xscale(self):
+        # iNM's "msec" x units (e.g. a channel from an iNM file)
+        from pyneuromatic.core.nm_scale import NMScaleX
+        t = NMTransformFilter(filter_type="butterworth", cutoff=1000.0)
+        xscale = NMScaleX()
+        xscale.delta = 1000.0 / self.SR  # 0.1 msec
+        xscale.units = "msec"
+        self.assertAlmostEqual(t._resolve_sample_rate(xscale), self.SR)
+        result = t.apply(self.y_dc, xscale=xscale)
+        np.testing.assert_allclose(result[100:-100], 5.0, atol=1e-6)
+
     # --- Serialisation / equality ---
 
     def test_to_dict_butterworth(self):
