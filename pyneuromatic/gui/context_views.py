@@ -331,8 +331,9 @@ class ValuesPlot(QtWidgets.QWidget):
 
         ``style`` is ``"points"``, ``"histogram"`` (x holds the bin edges,
         one more than y), ``"raster"`` (a tick at each spike: x its time,
-        y its epoch, #529) or ``"waveforms"`` (y and x are lists, a trace
-        each, drawn on top of each other in a rainbow, with their mean, #530).
+        y its epoch, #529), ``"waveforms"`` (y and x are lists, a trace
+        each, drawn on top of each other in a rainbow, with their mean, #530)
+        or ``"line"`` (a trace, e.g. an event template, #673).
         """
         if self.plot_widget is None:
             return
@@ -356,6 +357,10 @@ class ValuesPlot(QtWidgets.QWidget):
         elif not _any_finite_point(x, y):
             pass  # e.g. a new Fit subfolder's FT_ array, all NaN: no points
             # (pyqtgraph warns "All-NaN slice" sizing them)
+        elif style == "line":  # a trace, e.g. an event template (#673)
+            if x is None:
+                x = list(range(len(y)))
+            self.plot_widget.plot(x, y, pen=pg.mkPen(color="#2563eb", width=2))
         elif style == "raster":
             self.plot_widget.plot(
                 x,

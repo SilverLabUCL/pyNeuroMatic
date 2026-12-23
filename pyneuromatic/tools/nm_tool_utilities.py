@@ -196,19 +196,32 @@ def filter_bessel_nmdata(
 
 
 def next_event_search_x(t_event: float, t_peak: float | None, xdelta: float,
-                        search_skip: int = 5, refractory: float = 0.0) -> float:
+                        search_skip: int = 5, refractory: float = 0.0,
+                        t_onset: float | None = None) -> float:
     """Where the search after an event starts (#674), as iNM's: its peak (or,
-    with none, its crossing *t_event*) plus *search_skip* points (at least
-    one); at least *refractory* after the crossing.
+    with none, its onset *t_onset* if given, else its crossing *t_event*)
+    plus *search_skip* points (at least one); at least *refractory* after
+    the crossing.
 
     For Threshold and Nstdv this is the next baseline window's midpoint, so
     the next crossing is at least *baseline_dt* later; for Level, the next
-    crossing itself.
+    crossing itself. Template matching (#673) passes its onset and a skip of
+    1, as iNM: one point past the peak, else the onset.
     """
     xdelta = abs(float(xdelta)) or 1.0
-    from_x = t_peak if t_peak is not None and math.isfinite(t_peak) else t_event
+    from_x = t_event
+    for x in (t_onset, t_peak):  # the peak, then the onset, then the crossing
+        if x is not None and math.isfinite(x):
+            from_x = x
     return max(float(from_x) + max(int(search_skip), 1) * xdelta,
                float(t_event) + float(refractory))
+
+
+def template_baseline_points(baseline: float, xdelta: float) -> int:
+    """How many points a template's *baseline* (x units) is (#673), at
+    *xdelta*: its first points, which normalization averages."""
+    xdelta = abs(float(xdelta or 1.0))
+    return max(int(round(float(baseline) / xdelta)), 0) if baseline > 0 else 0
 
 
 def find_events_nmdata(
@@ -255,19 +268,19 @@ def find_events_nmdata(
             Ignored for template algorithm.
         baseline_avg: Baseline averaging window (x-units, threshold/nstdv).
         baseline_dt: Detection window after t0 (x-units, threshold/nstdv).
-        template: 1-D numpy array (template algorithm only). Normalized to
-            [0, 1] internally before calling match_template. If a baseline
-            window is desired, it must already be included in this array
-            (e.g. leading zeros prepended by the caller). Used only when
-            *match_criterion* is ``None``.
-        criterion_threshold: Criterion threshold for template matching (default 4).
-        template_baseline: Offset (x-units) applied to shift detected times
-            forward after criterion level-crossing detection. Use this to
-            correct for a baseline window included at the start of the
-            template: a baseline of length *B* causes the criterion crossing
-            to occur *B* before the true event onset, and this shift recovers
-            that offset. Default 0.0 (no shift). Note: the baseline prepending
-            itself is the caller's responsibility (see above).
+        template: 1-D numpy array (template algorithm only), with its
+            baseline (*template_baseline* long) at its start. Normalized to
+            rise from 0 to +1 (:func:`nm_math.normalize_template`) before
+            matching. Used only when *match_criterion* is ``None``.
+        criterion_threshold: Criterion threshold for template matching
+            (default 4; negative events, its negative).
+        template_baseline: The length (x units) of the template's baseline,
+            at its start (#673): as iNM, an event's onset is where the
+            criterion peaks between its crossing of the criterion threshold
+            and its crossing back (or the crossing + *onset_limit*), plus
+            this. Its peak is searched from its onset (with *peak_search*),
+            and the next search starts one point past the peak (or the
+            onset). *onset_search* isn't used. Default 0.0.
         refractory: Minimum inter-event interval (x-units, all algorithms):
             the next search starts at least this far after an event's
             crossing.
@@ -290,8 +303,7 @@ def find_events_nmdata(
             as iNM (#674): a crossing, its onset and peak, then the next
             search starts at its peak (or crossing, with no peak) plus this
             many points (at least one; :func:`next_event_search_x`).
-            Default 5 (iNM's SearchSkip). Template matching takes each
-            criterion crossing in turn (#674: step 6).
+            Default 5 (iNM's SearchSkip). Template matching: one point (#673).
         match_criterion: Pre-computed template criterion array (template algorithm
             only). When provided, ``match_template()`` is skipped. Pass the
             cached result of a prior call to avoid recomputing for long
@@ -328,50 +340,49 @@ def find_events_nmdata(
     if yarray is None or len(yarray) == 0:
         return result
 
+    tolerance = 1e-9 * abs(xdelta)
     if algorithm == "template":
+        # As iNM (#673): the criterion's level crossings
         if match_criterion is None:
             if template is None:
                 raise ValueError("template must be provided when algorithm='template'")
-            tpl = template.astype(float, copy=True)
-            tpl_min = tpl.min()
-            tpl_max = tpl.max()
-            if tpl_max != tpl_min:
-                tpl = (tpl - tpl_min) / (tpl_max - tpl_min)
+            tpl = nm_math.normalize_template(
+                template, template_baseline_points(template_baseline, xdelta))
             match_criterion = nm_math.match_template(yarray, tpl)
-        result["match_criterion"] = match_criterion
-        func_name = "level-" if polarity == "negative" else "level+"
-        thresh = -criterion_threshold if polarity == "negative" else criterion_threshold
-        _idxs, candidate_times = nm_math.find_level_crossings(
-            match_criterion,
-            thresh,
-            func_name=func_name,
-            xstart=xstart,
-            xdelta=xdelta,
-            xbgn=xbgn,
-            xend=xend,
-        )
-        candidate_times = list(candidate_times)
-        # Shift times to recover true event onset (baseline offset correction)
-        if template_baseline > 0:
-            candidate_times = [t + template_baseline for t in candidate_times]
-        # Apply refractory filter
-        if refractory > 0 and len(candidate_times) > 1:
-            filtered = [candidate_times[0]]
-            for t in candidate_times[1:]:
-                if t - filtered[-1] >= refractory:
-                    filtered.append(t)
-            candidate_times = filtered
-        candidates = iter(candidate_times)  # each in turn (step 6: as iNM)
+        criterion = match_criterion
+        result["match_criterion"] = criterion
+        negative = polarity == "negative"
+        thresh = -criterion_threshold if negative else criterion_threshold
+        crossings = {}
+        for func_name in ("level+", "level-"):
+            _idxs, times = nm_math.find_level_crossings(
+                criterion, thresh, func_name=func_name, xstart=xstart,
+                xdelta=xdelta, xbgn=xbgn, xend=xend)
+            crossings[func_name] = [float(t) for t in times]
+        ups = crossings["level-" if negative else "level+"]  # into the event
+        downs = crossings["level+" if negative else "level-"]  # and out
 
-        def next_crossing(_start: float) -> float | None:
-            return next(candidates, None)
+        def next_crossing(start: float) -> float | None:
+            return next((t for t in ups if t >= start - tolerance), None)
+
+        def template_onset(t_event: float) -> float:
+            # The criterion's peak between its crossing in and out (or, with
+            # none out, the onset limit after the crossing), + the baseline
+            out = next((t for t in downs if t > t_event), t_event + onset_limit)
+            n = len(criterion)
+            lo = max(int(math.ceil((t_event - xstart) / xdelta - 1e-9)), 0)
+            hi = min(int(math.floor((out - xstart) / xdelta + 1e-9)), n - 1)
+            if hi < lo:
+                hi = lo = min(max(int(round((t_event - xstart) / xdelta)), 0), n - 1)
+            window = criterion[lo:hi + 1]
+            i = lo + int(np.argmin(window) if negative else np.argmax(window))
+            return xstart + i * xdelta + template_baseline
     elif algorithm == "level":  # a level crossing on the event's slope (#656)
         func_name = "level-" if polarity == "negative" else "level+"
         _idxs, crossings = nm_math.find_level_crossings(
             yarray, value, func_name=func_name, xstart=xstart, xdelta=xdelta,
             xbgn=xbgn, xend=xend)
         crossings = [float(t) for t in crossings]
-        tolerance = 1e-9 * abs(xdelta)
 
         def next_crossing(start: float) -> float | None:
             # As iNM's FindLevel from the search start (#674)
@@ -399,7 +410,9 @@ def find_events_nmdata(
         t_peak  = None
         rejected = False
 
-        if onset_search:
+        if algorithm == "template":  # its onset from the criterion (#673)
+            t_onset = template_onset(t_event)
+        elif onset_search:
             t_onset = nm_math.find_event_onset(
                 yarray, xstart, xdelta, t_event,
                 polarity=polarity,
@@ -413,8 +426,10 @@ def find_events_nmdata(
         # The peak is searched for even if the onset wasn't found (#666): a
         # rejected event still shows its peak, to see why
         if peak_search:
+            # Template matching: from the onset, as iNM (#673)
             t_peak = nm_math.find_event_peak(
-                yarray, xstart, xdelta, t_event,
+                yarray, xstart, xdelta,
+                t_onset if algorithm == "template" else t_event,
                 polarity=polarity,
                 avg=peak_avg,
                 nstdv=peak_nstdv,
@@ -434,10 +449,13 @@ def find_events_nmdata(
             if max_events > 0 and len(result["detect_times"]) >= max_events:
                 break
 
-        if algorithm != "template":
+        if algorithm == "template":  # one point past its peak, or onset (#673)
+            following = next_event_search_x(t_event, t_peak, xdelta, 1, refractory,
+                                            t_onset=t_onset)
+        else:
             following = next_event_search_x(t_event, t_peak, xdelta,
                                             search_skip, refractory)
-            start = max(following, start + abs(xdelta))  # always moves on
+        start = max(following, start + abs(xdelta))  # always moves on
 
     return result
 

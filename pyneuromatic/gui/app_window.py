@@ -634,7 +634,8 @@ class PlotPanel(QtWidgets.QWidget):
             # The chosen tool's X ranges, with draggable edges (#436)
             self.range_overlay = RangeOverlay(self.plot_widget, self)
             # ... its Y levels, as draggable lines (#527)
-            self.level_overlay = LevelOverlay(self.plot_widget, self)
+            self.level_overlay = LevelOverlay(self.plot_widget, self,
+                                              pane_widget=self.residuals_widget)
             # ... and its measurements of the trace shown (#463)
             self.mark_overlay = MarkOverlay(self.plot_widget, self,
                                             residuals_widget=self.residuals_widget)

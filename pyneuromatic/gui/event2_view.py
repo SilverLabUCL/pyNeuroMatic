@@ -48,6 +48,9 @@ TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS = "waveforms", "rejected waveforms"
 
 # ... and a histogram's (#670): "histogram:H_EV_intervals", a row per bin
 TABLE_HISTOGRAM = "histogram:"
+# ... and a template matching run's template (#673), a row per point
+TABLE_TEMPLATE = "template"
+TEMPLATE_ARRAY = "EV_template"
 
 
 def _is_waveforms_key(key) -> bool:
@@ -87,7 +90,9 @@ class EventTables(ResultsTables):
       epoch (its data name, or its epoch number if not analysed);
     - ``"waveforms"``, ``"rejected waveforms"``: a column per waveform;
     - ``"histogram:H_EV_intervals"``: a histogram, a row per bin (named by
-      its left edge).
+      its left edge);
+    - ``"template"``: a template matching run's template (EV_template, #673),
+      a row per point (named by its time).
 
     *all_columns*: the event and rejection tables' every column (each time's
     y and the baseline too), else the shorter set.
@@ -107,6 +112,8 @@ class EventTables(ResultsTables):
         histogram = _histogram_of_key(key)
         if histogram is not None:
             return [histogram] if histogram in toolfolder.data else []
+        if key == TABLE_TEMPLATE:
+            return [TEMPLATE_ARRAY] if TEMPLATE_ARRAY in toolfolder.data else []
         if _is_waveforms_key(key):  # a column each (#670)
             return [d.name for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
                     if d is not None]
@@ -120,6 +127,8 @@ class EventTables(ResultsTables):
         histogram = _histogram_of_key(key)
         if histogram is not None:
             return f"{toolfolder.name}  {histogram} (a row per bin)"
+        if key == TABLE_TEMPLATE:
+            return f"{toolfolder.name}  {TEMPLATE_ARRAY} (the template matched)"
         if _is_waveforms_key(key):
             rejected = key == TABLE_REJECTED_WAVEFORMS
             what = "rejected event" if rejected else "event"
@@ -153,6 +162,12 @@ class EventTables(ResultsTables):
             else:
                 lefts = data.xscale.start + data.xscale.delta * np.arange(len(data.nparray))
             return [self._value_text(x) for x in lefts]
+        if key == TABLE_TEMPLATE:  # each point's time
+            data = toolfolder.data.get(TEMPLATE_ARRAY)
+            if data is None or data.nparray is None:
+                return []
+            return [self._value_text(data.xscale.start + i * data.xscale.delta)
+                    for i in range(len(data.nparray))]
         if _is_waveforms_key(key):  # named by their times, if they share them
             waves = [d for d in waveforms_of(toolfolder, key == TABLE_REJECTED_WAVEFORMS)
                      if d is not None]
@@ -182,6 +197,8 @@ class EventTables(ResultsTables):
         if _histogram_of_key(key) is not None:  # count, or probability
             data = self.toolfolder.data.get(name) if self.toolfolder is not None else None
             return (data.yscale.label if data is not None else "") or "count"
+        if key == TABLE_TEMPLATE:
+            return "template"
         if _is_waveforms_key(key):  # EVT_A0: A0
             parsed = nmu.parse_data_name(name)
             return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
@@ -326,6 +343,8 @@ class Event2Panel(ResultsPanel):
             return TABLE_REJECTED_WAVEFORMS if rejected else TABLE_WAVEFORMS
         if self.is_histogram(name):  # its own table, a row per bin
             return TABLE_HISTOGRAM + name
+        if name == TEMPLATE_ARRAY:
+            return TABLE_TEMPLATE
         if name.startswith("EVR_"):
             return TABLE_REJECTED
         if name.startswith("EV_") and name not in EVENT_ROW_ARRAYS:
@@ -349,15 +368,17 @@ class Event2Panel(ResultsPanel):
 
     def _array_groups(self) -> list[list[str]]:
         """The Array list's groups, divided by a line: the EV_ arrays (the
-        event table's columns, then the row arrays), the EVR_ arrays (the
-        rejection table's), the histograms (H_EV_intervals..., not their bin
-        edges), then the waveforms (EVT_, xEVT_)."""
+        event table's columns, then the row arrays, then the template:
+        EV_template, #673), the EVR_ arrays (the rejection table's), the
+        histograms (H_EV_intervals..., not their bin edges), then the
+        waveforms (EVT_, xEVT_)."""
         toolfolder = self.toolfolder()
         if toolfolder is None:
             return []
         tables = self.tables
         return [tables.event_columns(toolfolder)
-                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data],
+                + [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
+                + ([TEMPLATE_ARRAY] if TEMPLATE_ARRAY in toolfolder.data else []),
                 tables.reject_columns(toolfolder),
                 [name for name in toolfolder.data.keys()
                  if name.startswith(("H_EV_", "H_EVR_")) and not name.endswith("_edges")],
@@ -446,6 +467,14 @@ class Event2Panel(ResultsPanel):
             if scale.label:  # e.g. "Interval (ms)", not "EV_intervals (ms)"
                 xlabel = f"{scale.label} ({scale.units})" if scale.units else scale.label
             return title, counts, x, xlabel, ylabel, style
+        if name == TEMPLATE_ARRAY:  # a line over its times (#673)
+            self._enable_plot_x(False)
+            data = toolfolder.data.get(name)
+            y = np.asarray(data.nparray, dtype=float)
+            x = data.xscale.start + data.xscale.delta * np.arange(len(y))
+            units = data.xscale.units
+            return (f"{toolfolder.name}: {name}", y, x,
+                    f"Time ({units})" if units else "Time", "Normalized template", "line")
         values = toolfolder.data.get(name).nparray
         if self.table_key(name) != TABLE_EPOCHS:  # a row per event
             self._enable_plot_x(False)
@@ -601,7 +630,7 @@ class Event2Panel(ResultsPanel):
         EVR_ array with a finite value; else None."""
         toolfolder = self.toolfolder()
         if (toolfolder is None or not name or not name.startswith(("EV_", "EVR_"))
-                or name == "EV_data_names"):
+                or name in ("EV_data_names", TEMPLATE_ARRAY)):  # a trace, not values
             return None
         data = toolfolder.data.get(name)
         if data is None or data.nparray is None:
