@@ -34,6 +34,8 @@ import pyneuromatic.core.nm_command_history as nmch
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.context_views import ValuesPlot
 from pyneuromatic.gui.event2_view import Event2Panel
+from pyneuromatic.gui.event_template_dialogs import (
+    TemplateDataDialog, TemplateFunctionDialog)
 from pyneuromatic.gui.notes_view import NotesChoices, NotesDialog, notes_owner
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_marks import SAVED_COLOR, UNSAVED_COLOR, PlotMark
@@ -44,12 +46,12 @@ from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_event import (
     NMToolEvent, NMToolEventConfig, event_baseline)
 
-# The algorithms shown (Template matching: step 6), and their value's name
 # The algorithms shown. Nstdv (the core's, as iNM) isn't, for now (#659):
 # its SD, each baseline window's, rises on an earlier event's decay, so it
 # misses events close together; and a fixed SD makes it Threshold by another
-# name. Template matching: step 6.
-EVENT_ALGORITHMS = (("threshold", "Threshold"), ("level", "Level"))
+# name. Template matching (#673): its value the criterion threshold.
+EVENT_ALGORITHMS = (("threshold", "Threshold"), ("level", "Level"),
+                    ("template", "Template"))
 EVENT_POLARITIES = (("negative", "Negative"), ("positive", "Positive"))
 _VALUE_TIPS = {
     "threshold": "The event's amplitude from the baseline that it must cross "
@@ -58,7 +60,13 @@ _VALUE_TIPS = {
              "cross (set by a script: Nstdv isn't one of Event1's algorithms)",
     "level": "The y level an event crosses (or drag it on the Plot); suits a "
              "steady baseline",
+    "criterion_threshold": "The detection criterion an event must cross (the "
+                           "template's fitted scale ÷ its standard error; 4 as "
+                           "Clements & Bekkers; negative events: −this)",
 }
+# The value's name in a warning
+_VALUE_NAMES = {"threshold": "Threshold", "nstdv": "Nstdv", "level": "Level",
+                "criterion_threshold": "Criterion threshold"}
 
 # The settings kept between sessions (#659): beside the user's settings file
 CONFIG_FILE = "event.toml"
@@ -134,12 +142,15 @@ class EventToolTab(SelectionRunTab):
         for key, shown in EVENT_ALGORITHMS:
             self.algorithm_combo.addItem(shown, key)
         self.algorithm_combo.setToolTip(
-            "Threshold: an amplitude from a sliding baseline; Level: a y level")
+            "Threshold: an amplitude from a sliding baseline; Level: a y level; "
+            "Template: matching an event template (Clements & Bekkers), its value "
+            "the criterion threshold")
         row.addWidget(self.algorithm_combo)
         self.value_edit = self._number_edit("eventValue", "")
         row.addWidget(self.value_edit)
         row.addStretch(1)
         layout.addLayout(row)
+        self._build_template_row(layout)  # Template: shown with Template (#673)
 
         row = QtWidgets.QHBoxLayout()
         self.baseline_label = QtWidgets.QLabel("Baseline avg", self)
@@ -293,6 +304,171 @@ class EventToolTab(SelectionRunTab):
         layout.addLayout(row)
         return (box, *edits)
 
+    def _build_template_row(self, layout: QtWidgets.QVBoxLayout) -> None:
+        """Template (#673): what's chosen (a function and its values, or a
+        data array and its baseline) and its ⋯; shown with Template."""
+        self.template_row = QtWidgets.QWidget(self)
+        row = QtWidgets.QHBoxLayout(self.template_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QtWidgets.QLabel("Template", self.template_row))
+        self.template_label = QtWidgets.QLabel("", self.template_row)
+        self.template_label.setObjectName("eventTemplate")
+        self.template_label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self.template_label)
+        menu = QtWidgets.QMenu("Template", self)
+        menu.setToolTipsVisible(True)
+        self.template_function_action = menu.addAction("Make from function…")
+        self.template_function_action.setToolTip(
+            "A 2-exp or alpha function as the template, after a baseline of zeros "
+            "(as iNM's)")
+        self.template_data_action = menu.addAction("Use data array…")
+        self.template_data_action.setToolTip(
+            "A data array of the folder as the template, e.g. the average of a "
+            "Threshold run's event waveforms (Event2 › Waveforms..., then Main › "
+            "Average), with its baseline")
+        menu.addSeparator()
+        self.template_show_action = menu.addAction("Show template")
+        self.template_show_action.setToolTip(
+            "Plot the template as it's matched to the trace: normalized, from its "
+            "baseline's 0 to +1")
+        self.template_function_action.triggered.connect(
+            lambda: self.make_template_function())
+        self.template_data_action.triggered.connect(lambda: self.use_template_data())
+        self.template_show_action.triggered.connect(lambda: self.show_template())
+        self.template_menu = menu
+        self.template_menu_button = menu_button(menu, "Template actions", self.template_row)
+        row.addWidget(self.template_menu_button)
+        row.addStretch(1)
+        layout.addWidget(self.template_row)
+
+    def template_text(self) -> str:
+        """The Template row's text, e.g. "2-exp: τ1 2, τ2 3, duration 8;
+        baseline 4" or "Avg_EVT_B; baseline 1"."""
+        tool = self._tool
+        base = f"baseline {tool.template_baseline:g}"
+        source = tool.template_source
+        if source == "function":
+            f = tool.template_function
+            taus = (f"τ1 {f['tau1']:g}, τ2 {f['tau2']:g}" if f["function"] == "2-exp"
+                    else f"τ1 {f['tau1']:g}")
+            return f"{f['function']}: {taus}, duration {f['duration']:g}; {base}"
+        if source == "data":
+            data = tool.template_data
+            return f"{data.name if data is not None else '(none)'}; {base}"
+        template = tool.template
+        n = len(template) if template is not None else 0
+        return f"a script's array (n={n}); {base}"
+
+    def _load_template_row(self) -> None:
+        self.template_row.setVisible(self._tool.algorithm == "template")
+        self.template_label.setText(self.template_text())
+        tip = {"function": "The template: a function (⋯ › Make from function…)",
+               "data": "The template: a data array (⋯ › Use data array…)",
+               "array": "The template: a numpy array set by a script"}
+        self.template_label.setToolTip(tip.get(self._tool.template_source, ""))
+
+    def _template_changed(self) -> None:
+        """A new template: kept, the events found with the old one forgotten."""
+        self._keep_config()
+        self._found.clear()
+        if self._shown is not None and not self._shown.get("saved"):
+            self._shown = None
+        self._load_controls()
+
+    def _xunits(self) -> str:
+        data = self._trace
+        return (data.xscale.units or "") if data is not None else ""
+
+    def _ask_template_function(self) -> dict | None:
+        """The dialog's values, or None if cancelled (replaced in tests)."""
+        dialog = TemplateFunctionDialog(self._tool.template_function, self._xunits(), self)
+        return dialog.kwargs() if dialog.exec() else None
+
+    def make_template_function(self) -> bool:
+        """⋯ › Make from function…: a function as the template (one
+        command, nm.event.set_template_function). True if set."""
+        values = self._ask_template_function()
+        if values is None:
+            return False
+        try:
+            self._tool.set_template_function(**values)
+        except (TypeError, ValueError) as error:
+            self.show_warning(str(error))
+            return False
+        self._template_changed()
+        return True
+
+    def template_arrays(self) -> list:
+        """The folder's arrays Use data array… lists: numeric, 1-D, 2 or
+        more points, at the trace's sample interval (as iNM's)."""
+        folder = self._folder()
+        if folder is None:
+            return []
+        delta = None
+        if self._trace is not None and self._trace.xscale.delta:
+            delta = abs(float(self._trace.xscale.delta))
+        arrays = []
+        for data in folder.data.values():
+            array = getattr(data, "nparray", None)
+            if (not isinstance(array, np.ndarray) or array.ndim != 1 or array.size < 2
+                    or not np.issubdtype(array.dtype, np.number)
+                    or data.xarray is not None or not data.xscale.delta):
+                continue
+            if delta is not None and not math.isclose(abs(float(data.xscale.delta)), delta,
+                                                      rel_tol=1e-3):
+                continue
+            arrays.append(data)
+        return arrays
+
+    def _ask_template_data(self) -> dict | None:
+        """The dialog's values, or None if cancelled (replaced in tests)."""
+        tool = self._tool
+        dialog = TemplateDataDialog(self.template_arrays(), tool.template_data,
+                                    tool.template_baseline, self._xunits(), self)
+        return dialog.kwargs() if dialog.exec() else None
+
+    def use_template_data(self) -> bool:
+        """⋯ › Use data array…: a data array as the template, and its
+        baseline (two commands: nm.event.template_data, template_baseline).
+        True if set."""
+        if not self.template_arrays():
+            self.show_warning("The folder has no array at the trace's sample interval "
+                              "to use as a template (e.g. the average of a run's event "
+                              "waveforms: Event2 › Waveforms..., then Main › Average)")
+            return False
+        values = self._ask_template_data()
+        if values is None:
+            return False
+        try:
+            self._tool.template_data = values["data"]
+            self._tool.template_baseline = values["baseline"]
+        except (TypeError, ValueError) as error:
+            self.show_warning(str(error))
+            return False
+        self._template_changed()
+        return True
+
+    def show_template(self) -> bool:
+        """⋯ › Show template: the template as it's matched to the trace
+        (normalized), in the Plot panel. True if shown."""
+        data = self._trace
+        if data is None:
+            self.show_warning("No trace: the template is made at its sample interval")
+            return False
+        try:
+            template = self._tool.template_for(data)
+        except ValueError as error:
+            self.show_warning(str(error))
+            return False
+        delta = abs(float(data.xscale.delta))
+        x = np.arange(len(template)) * delta - self._tool.template_baseline
+        units = self._xunits()
+        self._show_plot_values(f"Event template: {self.template_text()}", template, x,
+                               f"Time ({units})" if units else "Time",
+                               "Normalized template", "line")
+        return True
+
     def _step_button(self, text: str, tip: str) -> QtWidgets.QToolButton:
         button = QtWidgets.QToolButton(self)
         button.setText(text)
@@ -322,7 +498,8 @@ class EventToolTab(SelectionRunTab):
 
     def _value_key(self, algorithm: str | None = None) -> str:
         algorithm = algorithm or self._tool.algorithm
-        return {"nstdv": "nstdv", "level": "level"}.get(algorithm, "threshold")
+        return {"nstdv": "nstdv", "level": "level",
+                "template": "criterion_threshold"}.get(algorithm, "threshold")
 
     def _load_controls(self) -> None:
         """The controls show the tool's settings (without saving them)."""
@@ -346,23 +523,35 @@ class EventToolTab(SelectionRunTab):
             edit.setText(self._format(getattr(tool, name)))
         self.onset_box.setChecked(tool.onset_search)
         self.peak_box.setChecked(tool.peak_search)
+        self._load_template_row()
         for control in self._controls():
             control.blockSignals(False)
         self._enable_controls()
         self._after_change()
 
     def _enable_controls(self) -> None:
-        """The baseline isn't used by Level; the searches' values by theirs."""
-        baseline = self._tool.algorithm != "level"
+        """The baseline isn't used by Level or Template; the onset search by
+        Template (its onset is the criterion's peak + the template's
+        baseline, as iNM, #673); the searches' values by theirs."""
+        algorithm = self._tool.algorithm
+        baseline = algorithm not in ("level", "template")
         for widget in (self.baseline_label, self.baseline_avg_edit, self.baseline_dt_label,
                        self.baseline_dt_edit):
             widget.setEnabled(baseline)
-        for box, edits in ((self.onset_box, (self.onset_avg_edit, self.onset_nstdv_edit,
-                                             self.onset_limit_edit)),
+        onset = algorithm != "template"
+        self.onset_box.setEnabled(onset)
+        self.onset_box.setToolTip(
+            "Search for the event's onset (back from the crossing)" if onset else
+            "Template: the onset is where the criterion peaks, + the template's "
+            "baseline (as iNM); the onset limit is how far the criterion's peak is "
+            "searched for if it doesn't cross back")
+        for box, edits in ((self.onset_box, (self.onset_avg_edit, self.onset_nstdv_edit)),
                            (self.peak_box, (self.peak_avg_edit, self.peak_nstdv_edit,
                                             self.peak_limit_edit))):
             for edit in edits:
-                edit.setEnabled(box.isChecked())
+                edit.setEnabled(box.isChecked() and box.isEnabled())
+        # Template uses the onset limit (the criterion's peak search), not the box
+        self.onset_limit_edit.setEnabled(self.onset_box.isChecked() or not onset)
 
     @staticmethod
     def _number(edit: QtWidgets.QLineEdit, name: str, empty: float | None = None,
@@ -390,8 +579,10 @@ class EventToolTab(SelectionRunTab):
         if algorithm is not None:  # (Template, set by a script: kept)
             values["algorithm"] = algorithm
         key = self._value_key(algorithm)
-        values[key] = self._number(self.value_edit, key.title(),
+        values[key] = self._number(self.value_edit, _VALUE_NAMES[key],
                                    minimum=None if key == "level" else 0.0)
+        if key == "criterion_threshold" and values[key] <= 0:
+            raise ValueError("Criterion threshold must be more than 0")
         for edit, name, label in (
                 (self.baseline_avg_edit, "baseline_avg", "Baseline avg"),
                 (self.baseline_dt_edit, "baseline_dt", "Baseline dt"),
@@ -790,10 +981,11 @@ class EventToolTab(SelectionRunTab):
             return ""
         if event is None:
             return f"{data.name}: Find next searches from {self._x_text(self.search_start())}"
-        x = self._x_text(event["x"])
+        x = self._x_text(self._mark_xy(event)[0])  # where its mark is (Template: onset)
         if not event["accepted"]:
-            why = ("no onset" if self._tool.onset_search and not math.isfinite(event["onset"])
-                   else "no peak")
+            template = self._tool.algorithm == "template"  # its onset always found
+            why = ("no onset" if self._tool.onset_search and not template
+                   and not math.isfinite(event["onset"]) else "no peak")
             text = f"{data.name}: rejected ({why}) at {x}"
         else:
             accepted = [e["x"] for e in self.events() if e["accepted"]]
@@ -897,6 +1089,16 @@ class EventToolTab(SelectionRunTab):
     def plot_lines_locked(self) -> bool:
         return False
 
+    def _mark_xy(self, event: dict) -> tuple[float, float]:
+        """Where an event's mark is drawn on the trace: its crossing; with
+        Template (#673), its onset (the end of the template's baseline where
+        it fits best), as its crossing is the criterion's, a baseline earlier."""
+        if self._tool.algorithm == "template":
+            onset, onset_y = event.get("onset", math.nan), event.get("onset_y", math.nan)
+            if math.isfinite(onset) and math.isfinite(onset_y):
+                return onset, onset_y
+        return event["x"], event["y"]
+
     def plot_marks(self, data) -> list[PlotMark]:
         """The trace's events (a run's green, found red), the event shown's
         crossing, onset and peak, and the guides: the baseline window and
@@ -911,17 +1113,19 @@ class EventToolTab(SelectionRunTab):
         # click one to show it
         for key, label in (("saved", "events saved"), ("rejected", "events rejected"),
                            ("found", "events found")):
-            chosen = [e for e in events if self._kind(e) == key and e["x"] != shown_x
-                      and math.isfinite(e["y"])]
+            chosen = [self._mark_xy(e) for e in events
+                      if self._kind(e) == key and e["x"] != shown_x]
+            chosen = [(x, y) for x, y in chosen if math.isfinite(y)]
             if chosen:
                 marks.append(PlotMark(
-                    "points", [e["x"] for e in chosen], [e["y"] for e in chosen],
+                    "points", [x for x, _y in chosen], [y for _x, y in chosen],
                     self._kind_color(key), label=label, filled=key != "found", size=7,
                     key=key))
         x = self._guide_x()
         if not math.isfinite(x):
             return marks
-        if tool.algorithm != "level":
+        template = tool.algorithm == "template"
+        if tool.algorithm not in ("level", "template"):  # (Template: no baseline)
             base = self._base(data)
             if math.isfinite(base):
                 centre = x - tool.baseline_dt
@@ -944,24 +1148,34 @@ class EventToolTab(SelectionRunTab):
             y = y[np.isfinite(y)]
             if y.size:
                 low, high = float(y.min()), float(y.max())
+                # Template: the peak searched from the onset; no onset search
+                peak_from = event["onset"] if template else x
                 for on, limit_x, label in (
-                        (tool.onset_search, x - tool.onset_limit, "onset limit"),
-                        (tool.peak_search, x + tool.peak_limit, "peak limit")):
+                        (tool.onset_search and not template, x - tool.onset_limit,
+                         "onset limit"),
+                        (tool.peak_search and math.isfinite(peak_from),
+                         peak_from + tool.peak_limit, "peak limit")):
                     if on:
                         marks.append(PlotMark("line", [limit_x, limit_x], [low, high],
                                               self.LIMIT_COLOR, dashed=True, label=label,
                                               width=1))
             # The crossing: red (found) or green (saved); the onset and peak
             # as their limits, cyan; filled if saved
+            # (Template: the event's mark at its onset, #673, so no onset's)
             crossing = self._kind_color(self._kind(event))
-            for key, y_key, label, color in (
-                    ("x", "y", "event crossing", crossing),
-                    ("onset", "onset_y", "event onset", self.LIMIT_COLOR),
-                    ("peak", "peak_y", "event peak", self.LIMIT_COLOR)):
+            mark_x, mark_y = self._mark_xy(event)
+            if math.isfinite(mark_x) and math.isfinite(mark_y):
+                marks.append(PlotMark("points", [mark_x], [mark_y], crossing,
+                                      label="event onset" if template else "event crossing",
+                                      filled=bool(event.get("saved")), size=11))
+            for key, y_key, label in (("onset", "onset_y", "event onset"),
+                                      ("peak", "peak_y", "event peak")):
+                if key == "onset" and template:
+                    continue
                 if math.isfinite(event[key]) and math.isfinite(event[y_key]):
-                    marks.append(PlotMark("points", [event[key]], [event[y_key]], color,
-                                          label=label, filled=bool(event.get("saved")),
-                                          size=11))
+                    marks.append(PlotMark("points", [event[key]], [event[y_key]],
+                                          self.LIMIT_COLOR, label=label,
+                                          filled=bool(event.get("saved")), size=11))
         return marks
 
     # --- Edit an Event subfolder (#662), as Spike1's and Fit1's ------------------
@@ -1417,7 +1631,9 @@ class EventToolTab(SelectionRunTab):
         if key not in ("saved", "rejected", "found") or not xs or self._trace is None:
             return
         events = self.events()
-        near = [e for e in events if abs(e["x"] - xs[0]) <= 1e-9 * max(1.0, abs(xs[0]))]
+        # By its mark (Template: at its onset, #673)
+        near = [e for e in events
+                if abs(self._mark_xy(e)[0] - xs[0]) <= 1e-9 * max(1.0, abs(xs[0]))]
         if near:
             self._search_x = self._tool.next_search_x(self._trace, near[0]["x"],
                                                       near[0].get("peak"),
@@ -1441,9 +1657,10 @@ class EventToolTab(SelectionRunTab):
         if reviewed is None or data is None:
             return []
         near = None
-        events = [e for e in self.events() if math.isfinite(e["y"])]
-        if events and px and py:
-            distance = [math.hypot((e["x"] - x) / px, (e["y"] - y) / py) for e in events]
+        events = [e for e in self.events() if math.isfinite(self._mark_xy(e)[1])]
+        if events and px and py:  # by its mark (Template: at its onset, #673)
+            distance = [math.hypot((self._mark_xy(e)[0] - x) / px,
+                                   (self._mark_xy(e)[1] - y) / py) for e in events]
             index = int(np.argmin(distance))
             if distance[index] <= 8:  # pixels: on its mark
                 near = events[index]
@@ -1456,7 +1673,7 @@ class EventToolTab(SelectionRunTab):
             actions.append(item)
 
         if near is not None:
-            at = self._x_text(near["x"])
+            at = self._x_text(self._mark_xy(near)[0])  # where its mark is
 
             def show_then(method):
                 def slot():

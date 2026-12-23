@@ -448,7 +448,7 @@ def test_nstdv_not_an_algorithm(app):
     script, its value is still shown (and the core's still runs it)."""
     tab = app.event
     shown = [tab.algorithm_combo.itemData(i) for i in range(tab.algorithm_combo.count())]
-    assert shown == ["threshold", "level"]
+    assert shown == ["threshold", "level", "template"]  # Template: #673
     app.manager.event.algorithm = "nstdv"
     tab.refresh()
     assert tab.algorithm_combo.currentIndex() == -1
