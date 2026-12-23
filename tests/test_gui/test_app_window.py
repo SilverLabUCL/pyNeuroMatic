@@ -672,3 +672,25 @@ def test_subfolder_fills_its_row_to_line_up_with_folder(qtbot, nm):
 
     assert right("toolfolder") == right("folder")
     assert strip.combo("toolfolder").width() > strip.combo("toolfolder").minimumSizeHint().width()
+
+
+def test_plot_axis_units_as_they_are(qtbot, nm):
+    """The x and y units as the data's, with no SI prefix added: 1000 msec
+    is 1000 msec, not 1 "kmsec"."""
+    pytest.importorskip("pyqtgraph")
+    folder = nm.folders.new("Demo", select=False)
+    folder.data.new("RecordA0", nparray=np.zeros(1001),
+                    xscale={"start": 0.0, "delta": 1.0, "units": "msec"},
+                    yscale={"units": "pA"})
+    win = NMAppWindow(nm)
+    qtbot.addWidget(win)
+    win.selection_model.update(folder=folder, data=folder.data["RecordA0"])
+    plot = win.plot_widget.plot_widget
+    plot.setXRange(0, 1000, padding=0)
+    plot.setYRange(0, 5000, padding=0)
+    for name, units in (("bottom", "msec"), ("left", "pA")):
+        axis = plot.getAxis(name)
+        assert not axis.autoSIPrefix
+        assert axis.labelUnits == units
+        assert axis.labelUnitPrefix == ""
+        assert axis.autoSIPrefixScale == 1.0

@@ -215,6 +215,8 @@ class InfoPanel(QtWidgets.QScrollArea):
             self.preview = pg.PlotWidget(self._body)
             self.preview.setBackground("w")
             self.preview.setMenuEnabled(False)
+            for axis in ("left", "bottom"):  # units as they are: msec, not "kmsec"
+                self.preview.getAxis(axis).enableAutoSIPrefix(False)
             self.preview.setMinimumHeight(220)
             self.preview.hide()
             layout.addWidget(self.preview, stretch=1)
