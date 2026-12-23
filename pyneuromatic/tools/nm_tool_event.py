@@ -2094,12 +2094,26 @@ class NMToolEvent(NMTool):
                                              res["reject_peak_times"])]
         return events, rejects, res["match_criterion"]
 
+    def baseline_window(self, x: float, onset: float | None = None) -> tuple[float, float]:
+        """An event's baseline window, as (centre, width) in x units: for
+        Threshold (and Level, Nstdv), baseline_avg wide, centred baseline_dt
+        before its crossing *x* (#656); for Template (#673), the template's
+        baseline (template_baseline wide) just before its *onset* (else its
+        crossing + the baseline), where the template's baseline was matched."""
+        if self.__algorithm == "template":
+            width = self.__template_baseline
+            end = onset if onset is not None and math.isfinite(onset) \
+                else float(x) + width
+            return end - width / 2.0, width
+        return float(x) - self.__baseline_dt, self.__baseline_avg
+
     def _event(self, data: NMData, x: float, onset, peak) -> dict:
         """An accepted event at *x*: its onset and peak (NaN if not searched
-        or found), its baseline (the average over the baseline window,
-        baseline_avg wide, centred baseline_dt before *x*; the point there,
-        if 0), #656, and each time's y (#658). No amplitude (#668)."""
-        base = event_baseline(data, x, self.__baseline_avg, self.__baseline_dt)
+        or found), its baseline (the average over its baseline window, see
+        :meth:`baseline_window`; the point there, if 0 wide), #656, and each
+        time's y (#658). No amplitude (#668)."""
+        centre, width = self.baseline_window(x, _nan(onset))
+        base = event_baseline(data, centre, width, 0.0)
         return _with_y(data, {"x": float(x), "onset": _nan(onset), "peak": _nan(peak),
                               "base": base})
 

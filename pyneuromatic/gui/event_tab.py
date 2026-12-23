@@ -97,6 +97,7 @@ class EventToolTab(SelectionRunTab):
     MARK_COLOR = UNSAVED_COLOR  # events found, not saved: hollow red
     SAVED_COLOR = SAVED_COLOR  # a subfolder's events: filled green
     REJECTED_COLOR = "#9ca3af"  # a subfolder's rejected events: filled grey (#662)
+    CRITERION_COLOR = "#000000"  # Template's criterion, in the pane above (#673): as the trace
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__("Event", manager, parent)
@@ -805,6 +806,9 @@ class EventToolTab(SelectionRunTab):
         self.search_edit.setText(self._format(start) if math.isfinite(start) else "")
 
     def _on_search_typed(self) -> None:
+        """X = typed: the search time, and the Plot's view from it (its left
+        edge, View width wide), so its green line is in view; e.g. 0 shows
+        the trace from 0."""
         text = self.search_edit.text().strip()
         if not text:
             self.set_search_x(None)
@@ -815,7 +819,11 @@ class EventToolTab(SelectionRunTab):
             self.show_warning("X = must be a number")
             self._show_search()
             return
+        changed = self._search_x is None or x != self._search_x
         self.set_search_x(x)
+        width = float(self._option("view_width"))
+        if changed and width > 0 and math.isfinite(x):
+            self.x_view_requested.emit(x, x + width)
 
     # --- the events ------------------------------------------------------------
 
@@ -1058,20 +1066,36 @@ class EventToolTab(SelectionRunTab):
         x = self._guide_x()
         if data is None or not math.isfinite(x):
             return math.nan
-        tool = self._tool
-        return event_baseline(data, x, tool.baseline_avg, tool.baseline_dt)
+        centre, width = self._tool.baseline_window(x)
+        return event_baseline(data, centre, width, 0.0)
 
     def plot_levels(self, data) -> list[PlotLevel]:
         """Level's level, a line across the trace (draggable): the level
         everywhere. Threshold's follows each event's own baseline, so it's
-        not a line across the trace (see :meth:`plot_marks`)."""
+        not a line across the trace (see :meth:`plot_marks`). Template's
+        criterion threshold (#673): across the criterion, in the pane above,
+        draggable (blue, as Level's)."""
         tool = self._tool
         if tool.algorithm == "level":
             return [PlotLevel("detect", "Event level", tool.level, self.LEVEL_COLOR)]
+        if tool.algorithm == "template":  # in the criterion's pane (#673)
+            sign = -1.0 if tool.polarity == "negative" else 1.0
+            return [PlotLevel("criterion", "Criterion threshold",
+                              sign * tool.criterion_threshold, self.LEVEL_COLOR, pane=True)]
         return []
 
     def set_plot_level(self, key: str, y: float, final: bool) -> None:
-        """Level's line dragged: the level follows, saved when released."""
+        """Level's line dragged: the level follows, saved when released; or
+        Template's criterion threshold, in the pane above (#673): its size
+        (the polarity gives its sign), more than 0."""
+        if key == "criterion" and self._tool.algorithm == "template":
+            size = abs(y)
+            if size <= 0:
+                return
+            self.value_edit.setText(f"{size:.10g}")
+            if final:
+                self._save_controls()
+            return
         if key != "detect" or self._tool.algorithm != "level":
             return
         self.value_edit.setText(f"{y:.10g}")
@@ -1089,6 +1113,68 @@ class EventToolTab(SelectionRunTab):
     def plot_lines_locked(self) -> bool:
         return False
 
+    def residuals_pane(self) -> bool:
+        """The Plot keeps a pane above the trace for Template's criterion
+        (#673), like residuals above a fit."""
+        return self._tool.algorithm == "template"
+
+    def pane_label(self) -> str:
+        return "Criterion"
+
+    def pane_yrange(self) -> tuple[float, float] | None:
+        """The criterion pane's y range (#673): the criterion's bulk (0.5th to
+        99.5th percentile) with its threshold and 0, so the threshold can be
+        read; a rare sharp match's peak runs off the top."""
+        return getattr(self, "_pane_range", None)
+
+    def criterion_marks(self, data, events: list[dict]) -> list[PlotMark]:
+        """Template (#673), in the pane above the trace: the trace's
+        criterion (the template's fitted scale ÷ its SE, each point the
+        template's start there; none where the template runs past the
+        trace's end) and each event's crossing of the criterion threshold
+        (as its mark's kind; the event shown's larger). The threshold itself
+        is a level (:meth:`plot_levels`)."""
+        tool = self._tool
+        try:
+            criterion = np.asarray(tool._get_match_criterion(data), dtype=float).copy()
+            n_template = len(tool.template_for(data))
+        except (TypeError, ValueError):  # e.g. a template at another sample interval
+            return []
+        n = criterion.size
+        if n_template > 1:
+            criterion[max(n - n_template + 1, 0):] = np.nan  # not matched there
+        if data.xarray is not None:
+            x = np.asarray(data.xarray, dtype=float)
+        else:
+            x = float(data.xscale.start or 0.0) + float(data.xscale.delta) * np.arange(n)
+        level = -tool.criterion_threshold if tool.polarity == "negative" \
+            else tool.criterion_threshold
+        finite = criterion[np.isfinite(criterion)]
+        low, high = min(0.0, level), max(0.0, level)
+        if finite.size:
+            low = min(low, float(np.percentile(finite, 0.5)))
+            high = max(high, float(np.percentile(finite, 99.5)))
+        span = (high - low) or 1.0
+        self._pane_range = (low - 0.1 * span, high + 0.1 * span)
+        # (Its threshold: a level, blue and draggable, as Level's: plot_levels)
+        marks = [PlotMark("line", x.tolist(), criterion.tolist(), self.CRITERION_COLOR,
+                          label="criterion", width=1, pane=True)]
+        shown_x = self._shown["x"] if self._shown is not None else None
+        for key, label in (("saved", "crossings saved"), ("rejected", "crossings rejected"),
+                           ("found", "crossings found")):
+            xs = [e["x"] for e in events if self._kind(e) == key and e["x"] != shown_x
+                  and math.isfinite(e["x"])]
+            if xs:
+                marks.append(PlotMark("points", xs, [level] * len(xs), self._kind_color(key),
+                                      label=label, filled=key != "found", size=7,
+                                      pane=True))
+        if self._shown is not None and math.isfinite(self._shown["x"]):
+            marks.append(PlotMark("points", [self._shown["x"]], [level],
+                                  self._kind_color(self._kind(self._shown)),
+                                  label="event crossing", size=11, pane=True,
+                                  filled=bool(self._shown.get("saved"))))
+        return marks
+
     def _mark_xy(self, event: dict) -> tuple[float, float]:
         """Where an event's mark is drawn on the trace: its crossing; with
         Template (#673), its onset (the end of the template's baseline where
@@ -1102,7 +1188,8 @@ class EventToolTab(SelectionRunTab):
     def plot_marks(self, data) -> list[PlotMark]:
         """The trace's events (a run's green, found red), the event shown's
         crossing, onset and peak, and the guides: the baseline window and
-        its average, the onset and peak search limits."""
+        its average, the onset and peak search limits. Template (#673): the
+        criterion, its threshold and the crossings, in the pane above."""
         if data is None or data.nparray is None or data.nparray.size == 0:
             return []
         tool = self._tool
@@ -1121,15 +1208,26 @@ class EventToolTab(SelectionRunTab):
                     "points", [x for x, _y in chosen], [y for _x, y in chosen],
                     self._kind_color(key), label=label, filled=key != "found", size=7,
                     key=key))
+        template = tool.algorithm == "template"
+        if template:  # the criterion, in the pane above the trace (#673)
+            marks.extend(self.criterion_marks(data, events))
         x = self._guide_x()
         if not math.isfinite(x):
             return marks
-        template = tool.algorithm == "template"
-        if tool.algorithm not in ("level", "template"):  # (Template: no baseline)
+        if template:
+            # The event shown's baseline (#673): over the template's baseline,
+            # just before its onset (its threshold is the criterion's, above)
+            if self._shown is not None and math.isfinite(self._shown["base"]):
+                centre, width = tool.baseline_window(x, self._shown["onset"])
+                base = self._shown["base"]
+                marks.append(PlotMark("line", [centre - width / 2, centre + width / 2],
+                                      [base, base], self.BASELINE_COLOR,
+                                      label="event baseline"))
+        elif tool.algorithm != "level":
             base = self._base(data)
             if math.isfinite(base):
-                centre = x - tool.baseline_dt
-                half = tool.baseline_avg / 2
+                centre, width = tool.baseline_window(x)
+                half = width / 2
                 marks.append(PlotMark("line", [centre - half, centre + half], [base, base],
                                       self.BASELINE_COLOR, label="event baseline"))
                 # The event's threshold (dashed): up (or down) from the

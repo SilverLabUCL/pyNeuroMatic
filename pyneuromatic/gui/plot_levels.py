@@ -29,12 +29,15 @@ except ImportError:  # pragma: no cover - optional GUI dependency
 
 @dataclass
 class PlotLevel:
-    """One Y level of a tool, e.g. ("level", "w0 Y level", -40.0, "#2563eb")."""
+    """One Y level of a tool, e.g. ("level", "w0 Y level", -40.0, "#2563eb");
+    *pane*: in the pane above the trace (e.g. Event's criterion threshold,
+    #673), else on the trace."""
 
     key: str
     label: str
     y: float
     color: str
+    pane: bool = False
 
 
 def round_level(value: float, span: float) -> float:
@@ -53,9 +56,11 @@ class LevelOverlay(QtCore.QObject):
     LINE_WIDTH = 2
     LINE_HOVER_WIDTH = 4
 
-    def __init__(self, plot_widget: Any, parent: QtCore.QObject | None = None) -> None:
+    def __init__(self, plot_widget: Any, parent: QtCore.QObject | None = None,
+                 pane_widget: Any = None) -> None:
         super().__init__(parent)
         self._plot_widget = plot_widget
+        self._pane_widget = pane_widget  # the pane above the trace (#673)
         self._source: Any = None
         self._data: Any = None
         self._mode = "on"
@@ -113,22 +118,29 @@ class LevelOverlay(QtCore.QObject):
 
     def redraw(self) -> None:
         """Draw the levels again (e.g. after the plot was cleared)."""
-        for line, _level in self._items.values():
+        for line, level in self._items.values():
             if line.scene() is not None:
-                self._plot_widget.removeItem(line)
+                self._widget(level).removeItem(line)
         self._items = {}
         if self._plot_widget is None or pg is None or self._mode == "off":
             return
         for level in self._levels():
+            widget = self._widget(level)
+            if widget is None:
+                continue
             line = pg.InfiniteLine(angle=0, movable=self._movable)
-            line.setZValue(5)  # over the traces, under the marks
-            self._plot_widget.addItem(line, ignoreBounds=True)
+            line.setZValue(5 if not level.pane else 20)  # over the traces (the pane's too)
+            widget.addItem(line, ignoreBounds=True)
             self._items[level.key] = (line, level)
             self._show(level)
             line.sigPositionChanged.connect(
                 lambda _l, key=level.key: self._on_dragged(key, final=False))
             line.sigPositionChangeFinished.connect(
                 lambda _l, key=level.key: self._on_dragged(key, final=True))
+
+    def _widget(self, level: PlotLevel) -> Any:
+        """The plot *level* is drawn in: the pane's, or the trace's."""
+        return self._pane_widget if level.pane else self._plot_widget
 
     def update(self) -> None:
         """The tool's levels changed (e.g. a typed value): move the lines."""
@@ -161,10 +173,11 @@ class LevelOverlay(QtCore.QObject):
         line.blockSignals(False)
         self._items[level.key] = (line, level)
 
-    def _span(self) -> float:
-        """The Y axis shown: its span."""
+    def _span(self, widget: Any = None) -> float:
+        """The Y axis shown (the trace's, or *widget*'s): its span."""
         try:
-            low, high = self._plot_widget.getPlotItem().getViewBox().viewRange()[1]
+            plot = widget if widget is not None else self._plot_widget
+            low, high = plot.getPlotItem().getViewBox().viewRange()[1]
         except AttributeError:
             return math.nan
         return float(high - low)
@@ -172,8 +185,8 @@ class LevelOverlay(QtCore.QObject):
     def _on_dragged(self, key: str, final: bool) -> None:
         if self._source is None or key not in self._items:
             return
-        line = self._items[key][0]
-        y = round_level(float(line.value()), self._span())
+        line, level = self._items[key]
+        y = round_level(float(line.value()), self._span(self._widget(level)))
         self._source.set_plot_level(key, y, final)
         if final:
             self.update()  # rounded, and as the tool saved it

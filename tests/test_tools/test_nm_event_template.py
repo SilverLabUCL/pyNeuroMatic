@@ -289,3 +289,24 @@ def test_threshold_then_the_average_as_template():
     nm.event.run_selection(series, channel="B", epochs="all")
     found = nm.event.table(nm.event.toolfolder)
     assert len(found) >= len(nm.event.table(tf)) * 0.8  # most of Threshold's, at least
+
+
+def test_baseline_over_the_templates_baseline(nm):
+    # Template (#673): EV_base is the data's mean over the template's
+    # baseline just before each onset (Threshold's window isn't used)
+    from pyneuromatic.tools.nm_tool_event import event_baseline
+    nm.event.set_template_function("2-exp", tau1=0.3, tau2=3.0, baseline=2.0, duration=10.0)
+    nm.event.baseline_avg, nm.event.baseline_dt = 0.5, 10.0  # (not used)
+    series = nm.folders["T"].dataseries["Record"]
+    nm.event.run_selection(series, channel="A", epochs=["E0"])
+    data = series.channels["A"].data[0]
+    for event in nm.event.table(nm.event.toolfolder):
+        expected = event_baseline(data, event["onset"] - 1.0, 2.0, 0.0)
+        assert event["base"] == pytest.approx(expected)
+        x = np.arange(len(data.nparray)) * DX
+        window = (x >= event["onset"] - 2.0 - 1e-9) & (x <= event["onset"] + 1e-9)
+        assert event["base"] == pytest.approx(float(np.mean(data.nparray[window])))
+    assert nm.event.baseline_window(10.0, 12.0) == (11.0, 2.0)
+    assert nm.event.baseline_window(10.0) == (11.0, 2.0)  # no onset: crossing + baseline
+    nm.event.algorithm = "threshold"
+    assert nm.event.baseline_window(10.0, 12.0) == (0.0, 0.5)  # dt before, avg wide

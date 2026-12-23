@@ -234,7 +234,8 @@ def test_event2_lists_and_plots_ev_template(app):
 
 
 def _labelled(tab, label):
-    return [m for m in tab.plot_marks(tab._trace) if m.label == label]
+    """The trace's marks *label* (not the criterion pane's, 6c)."""
+    return [m for m in tab.plot_marks(tab._trace) if m.label == label and not m.pane]
 
 
 def test_marks_at_the_onset(app):
@@ -251,7 +252,7 @@ def test_marks_at_the_onset(app):
     assert shown["x"] < shown["onset"] - 1.0  # the crossing: before the event
     (mark,) = _labelled(tab, "event onset")
     assert list(mark.x) == [shown["onset"]] and list(mark.y) == [shown["onset_y"]]
-    assert _labelled(tab, "event crossing") == [] and _labelled(tab, "event baseline") == []
+    assert _labelled(tab, "event crossing") == []  # (its baseline: before the onset)
     assert "at 30" in tab.info_text()
     # The peak limit from the onset; no onset limit
     (limit,) = _labelled(tab, "peak limit")
@@ -273,3 +274,114 @@ def test_marks_at_the_crossing_for_threshold(app):
     tab.find_next()
     (mark,) = _labelled(tab, "event crossing")
     assert list(mark.x) == [tab._shown["x"]]
+
+
+# --- 6c: the criterion, in a pane above the trace ------------------------------------
+
+def _use_function(tab):
+    _choose_template(tab)
+    tab._ask_template_function = lambda: {"function": "2-exp", "tau1": 0.5, "tau2": 5.0,
+                                          "baseline": 2.0, "duration": 20.0}
+    tab.make_template_function()
+
+
+def _pane(app, label):
+    return [m for m in app.plot_widget.mark_overlay.residuals if m.label == label]
+
+
+def test_criterion_pane(app):
+    tab, plot = app.event, app.plot_widget
+    pane = plot.residuals_widget
+    assert not tab.residuals_pane() and pane.isHidden()  # Threshold: none
+    _use_function(tab)
+    assert tab.residuals_pane() and not pane.isHidden()
+    assert pane.getPlotItem().getAxis("left").labelText == "Criterion"
+    assert pane.getViewBox().linkedView(0) is plot.plot_widget.getViewBox()  # x linked
+    (criterion,) = _pane(app, "criterion")
+    data = tab._trace
+    expected = app.manager.event._get_match_criterion(data)
+    n_template = len(app.manager.event.template_for(data))
+    y = np.asarray(criterion.y)
+    assert len(y) == len(data.nparray)
+    np.testing.assert_allclose(y[:len(y) - n_template + 1],
+                               expected[:len(y) - n_template + 1])
+    assert np.isnan(y[len(y) - n_template + 1:]).all()  # the template past the end
+    # The criterion threshold: a level in the pane (blue, draggable, as
+    # Level's), at -4 for negative events; the criterion black
+    assert criterion.color == "#000000"
+    (level,) = tab.plot_levels(data)
+    assert level.pane and level.y == -4.0 and level.color == tab.LEVEL_COLOR
+    line = plot.level_overlay.lines["criterion"]
+    assert line.getViewBox() is pane.getViewBox() and line.movable
+    assert _pane(app, "criterion threshold") == []  # (not a mark)
+    # Its y range: the criterion's bulk, with the threshold and 0
+    low, high = tab.pane_yrange()
+    assert low < -4.0 and high > 0.0
+    # The event shown: its crossing on the criterion's threshold
+    tab.find_next()
+    (crossing,) = _pane(app, "event crossing")
+    assert crossing.x == [tab._shown["x"]] and crossing.y == [-4.0]
+    # The pane redrawn (Find next): the level's line stays in it
+    assert plot.level_overlay.lines["criterion"].scene() is not None
+    # Dragged: the criterion threshold follows (its size), saved when released
+    tab.set_plot_level("criterion", -3.0, False)
+    assert tab.value_edit.text() == "3" and app.manager.event.criterion_threshold == 4.0
+    tab.set_plot_level("criterion", -3.0, True)
+    assert app.manager.event.criterion_threshold == 3.0
+    assert "nm.event.criterion_threshold = 3.0" in _commands(app)
+    assert plot.level_overlay.lines["criterion"].value() == -3.0
+    tab.set_plot_level("criterion", 0.0, True)  # not more than 0: ignored
+    assert app.manager.event.criterion_threshold == 3.0
+    # Back to Threshold: the pane goes
+    tab.algorithm_combo.setCurrentIndex(tab.algorithm_combo.findData("threshold"))
+    assert pane.isHidden() and plot.mark_overlay.residuals == []
+
+
+def test_crossings_of_a_run(app):
+    tab = app.event
+    _use_function(tab)
+    tab._execute()
+    tab._shown = None
+    tab.refresh()
+    (saved,) = _pane(app, "crossings saved")
+    events = [e for e in app.manager.event.table(app.manager.event.toolfolder)
+              if e["epoch"] == 0]
+    assert saved.x == [e["x"] for e in events] and saved.filled
+    assert set(saved.y) == {-4.0}
+
+
+def test_edit_with_template(app):
+    # Find next, Save, Reject and Delete, as for Threshold
+    tab, tool = app.event, app.manager.event
+    _use_function(tab)
+    tab._confirm = lambda *_a: True  # New Subfolder…: OK
+    for key in ("find_next_after_saving", "find_next_after_deleting"):
+        tab.set_config_option(key, False)
+    tab.review_box.setChecked(True)  # New Subfolder… (an empty one)
+    tf = tab.reviewed()
+    event = tab.find_next()
+    tab.save_button.click()
+    assert [round(e["onset"], 1) for e in tool.table(tf)] == [30.0]
+    assert tab.shown_event()["saved"]
+    (crossing,) = _pane(app, "event crossing")
+    assert crossing.filled and crossing.x == [event["x"]]
+    tab.find_next()  # the next: 90
+    assert tab._shown["onset"] == pytest.approx(90.0, abs=0.15)
+    tab.reject_button.click()
+    assert [round(e["onset"], 1) for e in tool.table(tf, True)] == [90.0]
+    tab.delete_button.click()
+    assert tool.table(tf, True) == []
+
+
+def test_baseline_drawn_before_the_onset(app):
+    # Template (#673): the event shown's baseline over the template's
+    # baseline, just before its onset, as Threshold's baseline line
+    tab = app.event
+    _use_function(tab)  # baseline 2
+    tab.find_next()
+    shown = tab._shown
+    (line,) = _labelled(tab, "event baseline")
+    assert line.x == pytest.approx([shown["onset"] - 2.0, shown["onset"]])
+    assert line.y == [shown["base"], shown["base"]]
+    assert abs(shown["base"]) < 0.5  # the noise's mean, before the event
+    assert _labelled(tab, "event threshold") == []  # its threshold: the criterion's

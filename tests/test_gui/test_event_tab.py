@@ -197,6 +197,28 @@ def test_step_through_the_events_found(app):
     assert _epoch(app) == "RecordA1"
 
 
+def test_x_typed_moves_the_view(app):
+    # X = typed: the view from it (its left edge, View width wide), so the
+    # search time's green line is in view; e.g. 0
+    tab = app.event
+    tab.find_next()  # the view around the first event (30)
+    view = app.plot_widget.plot_widget.getPlotItem().getViewBox()
+    tab.search_edit.setText("0")
+    tab.search_edit.editingFinished.emit()
+    assert tab.search_start() == 0.0
+    (x0, x1), _y = view.viewRange()
+    assert (x0, x1) == pytest.approx((0.0, 50.0))
+    tab.set_config_option("view_width", 20.0)
+    tab.search_edit.setText("100")
+    tab.search_edit.editingFinished.emit()
+    (x0, x1), _y = view.viewRange()
+    assert (x0, x1) == pytest.approx((100.0, 120.0))
+    # The same value again (e.g. focus lost): the view the user panned to stays
+    view.setXRange(130.0, 150.0, padding=0)
+    tab.search_edit.editingFinished.emit()
+    assert view.viewRange()[0] == pytest.approx([130.0, 150.0])
+
+
 def test_the_view_and_the_marks(app):
     tab = app.event
     event = tab.find_next()
