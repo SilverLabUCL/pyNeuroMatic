@@ -1419,10 +1419,33 @@ def bandpass_example(sample_rate: float | None) -> list[float]:
 
 def _sosfiltfilt(sos: np.ndarray, y: np.ndarray) -> np.ndarray:
     """``scipy.signal.sosfiltfilt`` on *y*, with a plain message when *y* has
-    too few points for the filter (rather than SciPy's "padlen")."""
+    too few points for the filter (rather than SciPy's "padlen").
+
+    NaNs (and infs) stay where they are, and each run of finite points
+    between them is filtered on its own; otherwise one NaN (e.g. at the end
+    of a last, short epoch) would make the whole array NaN. A run too short
+    for the filter is NaN.
+    """
+    y = np.asarray(y, dtype=float)
+    finite = np.isfinite(y)
+    if finite.all():
+        return _sosfiltfilt_finite(sos, y)
+    out = np.full_like(y, np.nan)
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], finite.astype(np.int8), [0]))))
+    for start, stop in zip(edges[::2], edges[1::2]):
+        try:
+            out[start:stop] = _sosfiltfilt_finite(sos, y[start:stop])
+        except ValueError:  # too few points for the filter
+            pass
+    out[~finite] = y[~finite]
+    return out
+
+
+def _sosfiltfilt_finite(sos: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """``_sosfiltfilt`` of an array with no NaNs."""
     from scipy.signal import sosfiltfilt
     try:
-        return sosfiltfilt(sos, y.astype(float))
+        return sosfiltfilt(sos, y)
     except ValueError as error:
         found = re.search(r"padlen, which is (\d+)", str(error))
         if found is None:

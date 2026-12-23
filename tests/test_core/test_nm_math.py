@@ -1493,6 +1493,48 @@ def _sine(freq):
 # ---------------------------------------------------------------------------
 
 
+class TestFilterNaNs:
+    """NaNs stay where they are; the finite runs between them are filtered
+    on their own (e.g. a last epoch ending in NaNs), not all NaN."""
+
+    @pytest.mark.parametrize("filt", [
+        lambda y: nm_math.filter_butterworth(y, 1000.0, _SR),
+        lambda y: nm_math.filter_bessel(y, 1000.0, _SR),
+        lambda y: nm_math.filter_notch(y, 60.0, _SR),
+    ])
+    def test_nans_at_the_end(self, filt):
+        y = _dc()
+        y[-3:] = np.nan
+        out = filt(y)
+        assert np.isnan(out[-3:]).all()
+        np.testing.assert_allclose(out[:-3], filt(_dc()[:-3]))
+        np.testing.assert_allclose(out[100:-100], 5.0, atol=1e-6)
+
+    def test_nans_in_the_middle(self):
+        y = _dc()
+        y[400:410] = np.nan
+        y[600] = np.inf
+        out = nm_math.filter_butterworth(y, 1000.0, _SR)
+        assert np.isnan(out[400:410]).all() and out[600] == np.inf
+        np.testing.assert_allclose(
+            out[:400], nm_math.filter_butterworth(_dc()[:400], 1000.0, _SR))
+        np.testing.assert_allclose(
+            out[410:600], nm_math.filter_butterworth(_dc()[410:600], 1000.0, _SR))
+        np.testing.assert_allclose(
+            out[601:], nm_math.filter_butterworth(_dc()[601:], 1000.0, _SR))
+
+    def test_run_too_short_is_nan(self):
+        y = _dc()
+        y[5] = np.nan  # points 0-4: too few for the filter
+        out = nm_math.filter_butterworth(y, 1000.0, _SR)
+        assert np.isnan(out[:6]).all()
+        np.testing.assert_allclose(out[100:-100], 5.0, atol=1e-6)
+
+    def test_all_nan(self):
+        out = nm_math.filter_butterworth(np.full(_N, np.nan), 1000.0, _SR)
+        assert np.isnan(out).all()
+
+
 class TestFilterButterworth:
     """Tests for nm_math.filter_butterworth."""
 
