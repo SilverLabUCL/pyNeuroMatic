@@ -416,6 +416,8 @@ def test_plot_previews_a_data_array(app):
     assert np.allclose(x, [0.0, 0.1, 0.2]) and np.allclose(y, [1.0, -2.5, 4.0])
     assert panel.preview.getPlotItem().getAxis("bottom").labelText == "Time"
     assert panel.preview.getPlotItem().getAxis("left").labelUnits == "mV"
+    for axis in ("left", "bottom"):  # units as they are: no SI prefix added
+        assert not panel.preview.getPlotItem().getAxis(axis).autoSIPrefix
     assert not panel.edit_scales_button.isVisibleTo(panel)  # to look at, not edit
     # Kept while clicking through arrays; another object hides it
     browser.show_object(app.series.channels["A"].data[0])

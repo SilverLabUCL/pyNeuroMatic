@@ -621,6 +621,8 @@ class PlotPanel(QtWidgets.QWidget):
 
         if pg is not None:
             self.plot_widget = pg.PlotWidget(self)
+            for axis in ("left", "bottom"):  # units as they are: msec, not "kmsec"
+                self.plot_widget.getAxis(axis).enableAutoSIPrefix(False)
             # A pane above it for a tool's residuals (e.g. Fit's, #589): a
             # quarter of the height, its x the trace's; shown only with some
             self.residuals_widget = pg.PlotWidget(self)
