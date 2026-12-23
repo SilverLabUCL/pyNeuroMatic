@@ -861,6 +861,12 @@ class TestParseSiUnits:
         with pytest.raises(ValueError):
             parse_si_units("")
 
+    def test_sec_spellings(self):
+        # iNM's time units, e.g. "msec"
+        assert parse_si_units("msec") == ("m", "s")
+        assert parse_si_units("sec") == ("", "s")
+        assert parse_si_units("usec") == ("u", "s")
+
 
 # ---------------------------------------------------------------------------
 # TestSiScaleFactor
@@ -898,6 +904,10 @@ class TestSiScaleFactor:
 
     def test_ohm_units(self):
         assert si_scale_factor("MOhm", "kOhm") == pytest.approx(1e3)
+
+    def test_msec_to_s(self):
+        assert si_scale_factor("msec", "s") == pytest.approx(1e-3)
+        assert si_scale_factor("sec", "ms") == pytest.approx(1e3)
 
     def test_femto_to_base(self):
         assert si_scale_factor("fA", "A") == pytest.approx(1e-15)

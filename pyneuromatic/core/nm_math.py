@@ -430,6 +430,12 @@ _SI_PREFIX_EXPONENTS: dict[str, int] = {
     "T": 12,        # tera
 }
 
+# Spelled-out base units → their SI symbol, e.g. iNM's "msec" (ms)
+_BASE_UNIT_ALIASES: dict[str, str] = {
+    "sec": "s",
+    "secs": "s",
+}
+
 
 def parse_si_units(units: str) -> tuple[str, str]:
     """Split an SI-prefixed units string into ``(prefix, base_unit)``.
@@ -444,6 +450,7 @@ def parse_si_units(units: str) -> tuple[str, str]:
         parse_si_units("V")   → ("",   "V")
         parse_si_units("ms")  → ("m",  "s")
         parse_si_units("kHz") → ("k",  "Hz")
+        parse_si_units("msec") → ("m", "s")   (as iNM's; "sec" → ("", "s"))
 
     Args:
         units: Non-empty units string (e.g. ``"pA"``, ``"mV"``).
@@ -459,8 +466,10 @@ def parse_si_units(units: str) -> tuple[str, str]:
         raise ValueError("units string is empty")
     first = units[0]
     if len(units) > 1 and first in _SI_PREFIX_EXPONENTS:
-        return (first, units[1:])
-    return ("", units)
+        prefix, base = first, units[1:]
+    else:
+        prefix, base = "", units
+    return (prefix, _BASE_UNIT_ALIASES.get(base, base))
 
 
 def si_scale_factor(from_units: str, to_units: str) -> float:
