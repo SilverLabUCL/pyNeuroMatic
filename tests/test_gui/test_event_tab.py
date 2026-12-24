@@ -313,7 +313,7 @@ def test_run_then_step_through_its_events(app):
     assert peak.color == EventToolTab.LIMIT_COLOR and peak.filled
     saved, = _marks(app, "events saved")
     assert len(saved.x) == 2
-    assert tab.info_label.text().endswith(f", saved in {folder.name}")  # #662
+    assert tab.info_label.text().endswith(f", accepted in {folder.name}")  # #662, #683
     for _ in range(3):
         event = tab.step_event("next")
     assert _epoch(app) == "RecordA1" and round(event["x"], 1) == 60.2

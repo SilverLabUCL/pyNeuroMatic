@@ -22,7 +22,7 @@ EVENTS = {0: (30, 90, 150), 1: (60,), 2: ()}
 @pytest.fixture
 def app(qtbot):
     """Series Record: channel A x 3 epochs, all; Event chosen: negative,
-    threshold 5; Find next after Save/Delete off (each test says)."""
+    threshold 5; Find next after Accept/Delete off (each test says)."""
     manager = NMManager(quiet=True, command_history=True)
     folder = manager.folders.new("Demo", select=False)
     series = folder.new_dataseries("Record", n_channels=1, n_epochs=3, n_points=2000)
@@ -86,6 +86,8 @@ def test_the_edit_row(app):
         "channel='A', epochs='all')"]
     assert tab.subfolder_kind_label.text() == "Manual"
     assert tab.edit_buttons_row.isVisibleTo(tab)
+    assert [b.text() for b in (tab.save_button, tab.reject_button, tab.delete_button)] == [
+        "Accept", "Reject", "Delete"]  # Accept was Save (#683)
     assert not tab.run_button.isEnabled()  # Edit on: Run greyed
     assert [tab.review_combo.itemData(i) for i in range(tab.review_combo.count())] == [
         tf.name]
@@ -104,7 +106,7 @@ def test_save_reject_delete_each_one_command(app):
         f"nm.folders['Demo'].data['RecordA0'], {event['x']:.12g})"]
     assert tf.notes[-1]["note"] == "RecordA0 edited: 1 saved, 0 rejected (1 save)"
     assert tab.shown_event()["saved"]
-    assert tab.info_label.text().endswith(f"saved in {tf.name}")
+    assert tab.info_label.text().endswith(f"accepted in {tf.name}")
     mark, = _marks(app, "event crossing")
     assert mark.color == EventToolTab.SAVED_COLOR and mark.filled
     assert tf.data["EV_count"].nparray[0] == 1
@@ -190,13 +192,17 @@ def test_the_plot_click_menu_and_delete_key(app):
     # Click a saved event's mark: shown
     tab.mark_clicked("saved", [tab.events()[0]["x"]], add=False)
     assert round(tab.shown_event()["x"], 1) == 30.2
-    # Right-click on it: Reject, Delete (saved: no Save)
+    # Right-click on it: Reject, Delete (accepted: no Accept)
     event = tab.shown_event()
     texts = [a.text() for a in tab.plot_menu_actions(event["x"], event["y"], 0.01, 0.01)]
     assert texts == ["Reject Event at 30.2 ms", "Delete Event at 30.2 ms"]
-    # Off the events: Save Event Here (the event at or after)
+    tab.reject_button.click()  # rejected: Accept offered
+    texts = [a.text() for a in tab.plot_menu_actions(event["x"], event["y"], 0.01, 0.01)]
+    assert texts[0] == "Accept Event at 30.2 ms"
+    tab.save_button.click()  # accepted again
+    # Off the events: Accept Event Here (the event at or after)
     actions = tab.plot_menu_actions(140.0, 5.0, 0.01, 0.01)
-    assert [a.text() for a in actions] == ["Save Event Here"]
+    assert [a.text() for a in actions] == ["Accept Event Here"]
     actions[0].trigger()
     assert _table(app) == [30.2, 90.2, 150.2]
     # The Delete key: the event shown
@@ -222,7 +228,7 @@ def test_choosing_a_run_subfolder_applies_its_settings(app):
     assert tab.subfolder_kind_label.text() == "Run"
     # Its events: saved, green; < > step through them
     event = tab.step_event("next")
-    assert event["saved"] and tab.info_label.text().endswith(f"saved in {tf.name}")
+    assert event["saved"] and tab.info_label.text().endswith(f"accepted in {tf.name}")
 
 
 def test_subfolder_menu(app, monkeypatch):
@@ -254,3 +260,105 @@ def test_edit_options_kept(app):
     assert options["find_next_after_saving"][2] is True
     assert options["find_next_after_deleting"][2] is False
     assert math.isinf(app.manager.event.xbgn)
+
+
+def _saved_rejected_found(app):
+    """E0: 30 saved, 90 rejected, 150 found; E1: 60 found; shown: E1's 60."""
+    tab = app.event
+    _manual(app)
+    for action in ("save", "reject", None):
+        tab.find_next()
+        if action == "save":
+            tab.save_button.click()
+        elif action == "reject":
+            tab.reject_button.click()
+    tab.find_next()  # on to E1
+    assert app.plot_widget.shown_trace.name == "RecordA1"
+    return tab
+
+
+def test_step_accepted_or_rejected_only(app):
+    """All, Accepted or Rejected beside Edit (#683): the events < > |< >|
+    step through, also into other traces; kept in the config, not a
+    command; the Plot still marks them all."""
+    tab = _saved_rejected_found(app)
+    combo = tab.review_events_combo
+    assert combo.isVisibleTo(tab) and tab.review_events() == "all"
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "All", "Accepted", "Rejected"]
+    app.manager.command_history.clear()
+    combo.setCurrentIndex(combo.findData("accepted"))
+    assert app.manager.event.config.review_events == "accepted"
+    assert _commands(app) == []
+    xs = []
+    event = tab.step_event("previous")
+    while event is not None:
+        xs.append(round(event["x"], 1))
+        event = tab.step_event("previous")
+    assert xs == [150.2, 30.2]  # E0's, back from E1's 60: not 90 (rejected)
+    assert app.plot_widget.shown_trace.name == "RecordA0"
+    assert _marks(app, "events rejected")  # still marked
+    # Rejected only: 90; none after it, here or in later traces
+    tab.set_review_events("rejected")
+    assert combo.currentData() == "rejected"
+    assert round(tab.step_event("first")["x"], 1) == 90.2
+    assert round(tab.step_event("last")["x"], 1) == 90.2
+    assert tab.step_event("next") is None
+    assert "no more rejected events found" in tab.info_label.text()
+    # Find next finds either kind
+    tab.set_review_events("accepted")
+    app.plot_widget.trace_previous_button.click()
+    while app.plot_widget.shown_trace.name != "RecordA0":
+        app.plot_widget.trace_previous_button.click()
+    tab.set_search_x(80.0)
+    assert round(tab.find_next()["x"], 1) == 90.2  # rejected, found
+    # All: as before
+    tab.set_review_events("all")
+    assert round(tab.step_event("first")["x"], 1) == 30.2
+    assert round(tab.step_event("next")["x"], 1) == 90.2
+    with pytest.raises(ValueError):
+        tab.set_review_events("both")
+
+
+def test_review_events_loaded_from_the_config(app):
+    tab = app.event
+    app.manager.event.config.review_events = "rejected"
+    tab._load_controls()  # e.g. event.toml loaded
+    assert tab.review_events_combo.currentData() == "rejected"
+
+
+def test_rejected_events_magenta(app):
+    """Rejected events in magenta (#683): filled if saved, hollow if found;
+    the event shown's onset and peak too (cyan if accepted)."""
+    tab = _saved_rejected_found(app)
+    assert EventToolTab.REJECTED_COLOR == "#c026d3"
+    tab.step_event("previous")  # 150, found
+    rejected, = _marks(app, "events rejected")  # 90, saved
+    assert rejected.color == EventToolTab.REJECTED_COLOR and rejected.filled
+    onset, = _marks(app, "event onset")  # an accepted event's: cyan
+    assert onset.color == EventToolTab.LIMIT_COLOR
+    tab.step_event("previous")  # 90, rejected in the subfolder
+    for label in ("event crossing", "event onset", "event peak"):
+        for mark in _marks(app, label):
+            assert mark.color == EventToolTab.REJECTED_COLOR and mark.filled
+    assert _marks(app, "event crossing") and _marks(app, "event onset")
+
+
+def test_a_found_rejected_event_hollow_magenta(app):
+    tab = app.event
+    tab.peak_limit_edit.setText("0.3")  # too short: no peak, rejected
+    tab.peak_limit_edit.editingFinished.emit()
+    event = tab.find_next()
+    assert not event["accepted"] and EventToolTab._kind(event) == "found_rejected"
+    for label in ("event crossing", "event onset"):
+        mark, = _marks(app, label)
+        assert mark.color == EventToolTab.REJECTED_COLOR and not mark.filled
+    tab.set_search_x(0.0)
+    tab.set_config_option("find_next_after_saving", False)
+    tab.find_next()
+    tab.find_next()  # the next (also rejected): the first, marked
+    found, = _marks(app, "events found rejected")
+    assert found.color == EventToolTab.REJECTED_COLOR and not found.filled
+    assert found.key == "found_rejected"
+    tab.mark_clicked("found_rejected", found.x, False)  # click it: shown
+    assert round(tab.shown_event()["x"], 1) == round(found.x[0], 1)
