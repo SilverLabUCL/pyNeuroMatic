@@ -80,6 +80,9 @@ class NMSettings(NMToolConfig):
             current trace: colour (e.g. "#000000"), line width (pixels),
             line style and symbol (see ``TRACE_LINES``, ``TRACE_SYMBOLS``).
         plot_overlay_color, plot_overlay_width: How it draws overlay traces.
+        plot_contiguous: Also draw the previous and next epochs either side
+            of the trace shown when they're contiguous (their x scales run
+            on, a recording saved in chunks; #691), in the overlay style.
         run_display: While a tool runs, show each epoch in the Plot:
             ``"off"`` (fastest), ``"each"`` (the default; then wait
             *run_delay*) or ``"ask"`` (then ask to continue).
@@ -115,6 +118,7 @@ class NMSettings(NMToolConfig):
         "plot_trace_symbol_size": {"type": float, "default": 6.0, "min": 1.0, "max": 30.0},
         "plot_overlay_color": {"type": str, "default": "#78909c"},
         "plot_overlay_width": {"type": float, "default": 1.0, "min": 0.5, "max": 10.0},
+        "plot_contiguous": {"type": bool, "default": True},  # #691
         # Tool runs: show each epoch as it's analysed (#468)
         "run_display": {"type": str, "default": "each", "choices": list(RUN_DISPLAYS)},
         "run_delay": {"type": float, "default": 0.0, "min": 0.0, "max": 10.0},

@@ -329,6 +329,17 @@ class SettingsDialog(QtWidgets.QDialog):
         form.addRow("Colour", self._color_button("plot_overlay_color", overlay))
         form.addRow("Line width", self._width_box("plot_overlay_width", overlay))
         layout.addLayout(self._section("Overlay traces", overlay, page))
+        # A recording saved in chunks: the epochs either side (#691)
+        self.contiguous_checkbox = QtWidgets.QCheckBox("Show contiguous epochs", page)
+        self.contiguous_checkbox.setToolTip(
+            "With epochs whose x scales run on (a continuous recording), also "
+            "draw the previous and next epochs either side, in the overlay "
+            "style, e.g. to see an event at an epoch's end whole")
+        self.contiguous_checkbox.setChecked(self._settings.plot_contiguous)
+        self.contiguous_checkbox.toggled.connect(
+            lambda checked: self._set("plot_contiguous", checked))
+        layout.addSpacing(4)
+        layout.addWidget(self.contiguous_checkbox)
 
         self.plot_defaults_button = QtWidgets.QPushButton("Default Style", page)
         self.plot_defaults_button.setAutoDefault(False)
