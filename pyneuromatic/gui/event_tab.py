@@ -5,7 +5,8 @@ its value, baseline, onset and peak searches, X range), then
 step through the events of the trace shown, one at a time: Find next
 searches from the search time (X =, also a draggable line on the Plot) for
 the next event, accepted or rejected, and shows it; < > step back and
-forward through the events found, |< >| go to the first and last. At the
+forward through the events found, |< >| go to the first and last (all,
+accepted or rejected: the drop-down beside Edit, #683). At the
 end of a trace, Find next goes on to the next one (and < > past a trace's
 first or last event), as iNM SearchWaveAdvance and ReviewWaveAdvance.
 
@@ -53,6 +54,8 @@ from pyneuromatic.tools.nm_tool_event import (
 EVENT_ALGORITHMS = (("threshold", "Threshold"), ("level", "Level"),
                     ("template", "Template"))
 EVENT_POLARITIES = (("negative", "Negative"), ("positive", "Positive"))
+# The events Edit's < > |< >| step through (#683)
+REVIEW_EVENTS = {"all": "All", "accepted": "Accepted", "rejected": "Rejected"}
 _VALUE_TIPS = {
     "threshold": "The event's amplitude from the baseline that it must cross "
                  "(on the Plot, dashed: from the event's baseline to its crossing)",
@@ -96,7 +99,9 @@ class EventToolTab(SelectionRunTab):
     LIMIT_COLOR = "#06b6d4"
     MARK_COLOR = UNSAVED_COLOR  # events found, not saved: hollow red
     SAVED_COLOR = SAVED_COLOR  # a subfolder's events: filled green
-    REJECTED_COLOR = "#9ca3af"  # a subfolder's rejected events: filled grey (#662)
+    # Rejected events (#662): magenta (#683; grey was too faint), filled if in
+    # the subfolder, hollow if found; the event shown's onset and peak too
+    REJECTED_COLOR = "#c026d3"
     CRITERION_COLOR = "#000000"  # Template's criterion, in the pane above (#673): as the trace
 
     def __init__(self, manager: NMManager, parent: QtWidgets.QWidget | None = None) -> None:
@@ -221,7 +226,7 @@ class EventToolTab(SelectionRunTab):
         row.addWidget(self.search_edit)
         row.addStretch(1)
         layout.addLayout(row)
-        self._build_edit_buttons(layout)  # Save, Reject, Delete: with Edit on (#662)
+        self._build_edit_buttons(layout)  # Accept, Reject, Delete: with Edit on (#662, #683)
         self.info_label = QtWidgets.QLabel("", self)  # e.g. "RecordA3: event 4 at ..."
         self.info_label.setWordWrap(True)
         self.info_label.setTextInteractionFlags(
@@ -525,6 +530,7 @@ class EventToolTab(SelectionRunTab):
         self.onset_box.setChecked(tool.onset_search)
         self.peak_box.setChecked(tool.peak_search)
         self._load_template_row()
+        self._load_review_events()
         for control in self._controls():
             control.blockSignals(False)
         self._enable_controls()
@@ -933,7 +939,7 @@ class EventToolTab(SelectionRunTab):
         advance)."""
         if not self._has_trace():
             return None
-        events = self.events()
+        events = self._review_filtered(self.events())
         current = self._shown["x"] if self._shown is not None else None
         event = None
         if where == "first":
@@ -951,19 +957,31 @@ class EventToolTab(SelectionRunTab):
         while event is None and where in ("next", "previous"):
             if not (self._option("review_advance") and self._step_trace(where)):
                 break
-            events = self.events()
+            events = self._review_filtered(self.events())
             if events:
                 event = events[0] if where == "next" else events[-1]
         if event is None:
             name = self._trace.name
-            text = {"first": "no events found", "last": "no events found",
-                    "next": "no more events found", "previous": "no events found before"}
+            kind = {"accepted": "accepted ", "rejected": "rejected "}.get(
+                self.review_events(), "")
+            text = {"first": f"no {kind}events found", "last": f"no {kind}events found",
+                    "next": f"no more {kind}events found",
+                    "previous": f"no {kind}events found before"}
             self._after_change(info=f"{name}: {text[where]}")
             return None
         self._search_x = self._tool.next_search_x(self._trace, event["x"], event.get("peak"),
                                                   event.get("onset"))
         self._show_event(event)
         return event
+
+    def _review_filtered(self, events: list[dict]) -> list[dict]:
+        """*events*, those of the kind < > |< >| step through (#683)."""
+        chosen = self.review_events()
+        if chosen == "accepted":
+            return [e for e in events if e["accepted"]]
+        if chosen == "rejected":
+            return [e for e in events if not e["accepted"]]
+        return events
 
     def shown_event(self) -> dict | None:
         return self._shown
@@ -1004,7 +1022,7 @@ class EventToolTab(SelectionRunTab):
                 text += f", peak {event['peak_y']:.4g}" + (f" {units}" if units else "")
         folder = self._saved_folder()
         if event.get("saved") and folder is not None:
-            text += f", {'saved' if event['accepted'] else 'rejected'} in {folder.name}"
+            text += f", {'accepted' if event['accepted'] else 'rejected'} in {folder.name}"
         elif self.reviewed() is not None:
             text += ", not saved"
         return text
@@ -1160,14 +1178,13 @@ class EventToolTab(SelectionRunTab):
         marks = [PlotMark("line", x.tolist(), criterion.tolist(), self.CRITERION_COLOR,
                           label="criterion", width=1, pane=True)]
         shown_x = self._shown["x"] if self._shown is not None else None
-        for key, label in (("saved", "crossings saved"), ("rejected", "crossings rejected"),
-                           ("found", "crossings found")):
+        for key, label in self._KIND_LABELS:
             xs = [e["x"] for e in events if self._kind(e) == key and e["x"] != shown_x
                   and math.isfinite(e["x"])]
             if xs:
                 marks.append(PlotMark("points", xs, [level] * len(xs), self._kind_color(key),
-                                      label=label, filled=key != "found", size=7,
-                                      pane=True))
+                                      label=f"crossings {label}",
+                                      filled=self._kind_saved(key), size=7, pane=True))
         if self._shown is not None and math.isfinite(self._shown["x"]):
             marks.append(PlotMark("points", [self._shown["x"]], [level],
                                   self._kind_color(self._kind(self._shown)),
@@ -1196,18 +1213,17 @@ class EventToolTab(SelectionRunTab):
         marks: list[PlotMark] = []
         events = self.events(data)
         shown_x = self._shown["x"] if self._shown is not None else None
-        # Saved (green), rejected (grey, #662), found and not saved (red);
-        # click one to show it
-        for key, label in (("saved", "events saved"), ("rejected", "events rejected"),
-                           ("found", "events found")):
+        # Saved (green), rejected (magenta, #662, #683), found and not saved
+        # (red; a rejected one magenta), filled if saved; click one to show it
+        for key, label in self._KIND_LABELS:
             chosen = [self._mark_xy(e) for e in events
                       if self._kind(e) == key and e["x"] != shown_x]
             chosen = [(x, y) for x, y in chosen if math.isfinite(y)]
             if chosen:
                 marks.append(PlotMark(
                     "points", [x for x, _y in chosen], [y for _x, y in chosen],
-                    self._kind_color(key), label=label, filled=key != "found", size=7,
-                    key=key))
+                    self._kind_color(key), label=f"events {label}",
+                    filled=self._kind_saved(key), size=7, key=key))
         template = tool.algorithm == "template"
         if template:  # the criterion, in the pane above the trace (#673)
             marks.extend(self.criterion_marks(data, events))
@@ -1257,10 +1273,12 @@ class EventToolTab(SelectionRunTab):
                         marks.append(PlotMark("line", [limit_x, limit_x], [low, high],
                                               self.LIMIT_COLOR, dashed=True, label=label,
                                               width=1))
-            # The crossing: red (found) or green (saved); the onset and peak
-            # as their limits, cyan; filled if saved
+            # The crossing: red (found), green (saved) or magenta (rejected);
+            # the onset and peak as their limits, cyan, or magenta if rejected
+            # (#683); filled if saved
             # (Template: the event's mark at its onset, #673, so no onset's)
             crossing = self._kind_color(self._kind(event))
+            times = self.LIMIT_COLOR if event["accepted"] else self.REJECTED_COLOR
             mark_x, mark_y = self._mark_xy(event)
             if math.isfinite(mark_x) and math.isfinite(mark_y):
                 marks.append(PlotMark("points", [mark_x], [mark_y], crossing,
@@ -1272,7 +1290,7 @@ class EventToolTab(SelectionRunTab):
                     continue
                 if math.isfinite(event[key]) and math.isfinite(event[y_key]):
                     marks.append(PlotMark("points", [event[key]], [event[y_key]],
-                                          self.LIMIT_COLOR, label=label,
+                                          times, label=label,
                                           filled=bool(event.get("saved")), size=11))
         return marks
 
@@ -1283,7 +1301,7 @@ class EventToolTab(SelectionRunTab):
         row = QtWidgets.QHBoxLayout()
         self.review_box = QtWidgets.QCheckBox("Edit", self)
         self.review_box.setToolTip(
-            "Edit an Event subfolder: Save, Reject or Delete the event shown (Find "
+            "Edit an Event subfolder: Accept, Reject or Delete the event shown (Find "
             "next, < >); click an event on the Plot to show it; right-click for more")
         row.addWidget(self.review_box)
         self.review_combo = QtWidgets.QComboBox(self)
@@ -1324,6 +1342,17 @@ class EventToolTab(SelectionRunTab):
         self.subfolder_menu = menu
         self.subfolder_menu_button = menu_button(menu, "Subfolder actions", self)
         row.addWidget(self.subfolder_menu_button)
+        # The events < > |< >| step through (#683), as iNM's Review
+        # successes or rejections
+        self.review_events_combo = QtWidgets.QComboBox(self)
+        self.review_events_combo.setObjectName("eventReviewEvents")
+        for value, text in REVIEW_EVENTS.items():
+            self.review_events_combo.addItem(text, value)
+        self.review_events_combo.setToolTip(
+            "The events < > |< >| step through: all, accepted only (e.g. to reject "
+            "false positives) or rejected only (e.g. to save those rejected by "
+            "mistake); Find next finds either")
+        row.addWidget(self.review_events_combo)
         self.subfolder_kind_label = QtWidgets.QLabel("", self)  # Run or Manual
         self.subfolder_kind_label.setEnabled(False)  # grey: a note
         row.addWidget(self.subfolder_kind_label)
@@ -1331,19 +1360,46 @@ class EventToolTab(SelectionRunTab):
         layout.addLayout(row)
         self.review_box.toggled.connect(self._on_review_toggled)
         self.review_combo.currentIndexChanged.connect(self._on_review_folder_changed)
+        self.review_events_combo.currentIndexChanged.connect(self._on_review_events_changed)
+
+    def review_events(self) -> str:
+        """The events < > |< >| step through: "all", "accepted" or
+        "rejected" (#683)."""
+        return str(self._option("review_events"))
+
+    def set_review_events(self, value: str) -> None:
+        """All, Accepted or Rejected (#683): kept with Event1's settings."""
+        if value not in REVIEW_EVENTS:
+            raise ValueError(f"review events: {value!r}; one of {', '.join(REVIEW_EVENTS)}")
+        self._tool.config.review_events = value
+        self._keep_config()
+        self._load_review_events()
+
+    def _on_review_events_changed(self, _index: int) -> None:
+        value = self.review_events_combo.currentData()
+        if value is not None and value != self.review_events():
+            self.set_review_events(value)
+
+    def _load_review_events(self) -> None:
+        combo = self.review_events_combo
+        combo.blockSignals(True)
+        combo.setCurrentIndex(max(0, combo.findData(self.review_events())))
+        combo.blockSignals(False)
 
     def _build_edit_buttons(self, layout: QtWidgets.QVBoxLayout) -> None:
-        """Save, Reject, Delete: a row of their own, shown with Edit on."""
+        """Accept, Reject, Delete: a row of their own, shown with Edit on.
+        (Accept was Save, as iNM's, #683: it pairs with Reject; its command
+        is still nm.event.save_event.)"""
         self.edit_buttons_row = QtWidgets.QWidget(self)
         row = QtWidgets.QHBoxLayout(self.edit_buttons_row)
         row.setContentsMargins(0, 0, 0, 0)
-        self.save_button = QtWidgets.QPushButton("Save", self.edit_buttons_row)
+        self.save_button = QtWidgets.QPushButton("Accept", self.edit_buttons_row)
         self.save_button.setToolTip(
-            "Save the event shown in the subfolder (green); a rejected one is moved "
-            "to the event table")
+            "Accept the event shown: into the subfolder's event table (green); a "
+            "rejected one is moved there from the rejection table")
         self.reject_button = QtWidgets.QPushButton("Reject", self.edit_buttons_row)
         self.reject_button.setToolTip(
-            "Reject the event shown: into the subfolder's rejection table (grey); a "
+            "Reject the event shown: into the subfolder's rejection table (magenta); a "
             "rejected one shown is deleted from it, as iNM")
         self.delete_button = QtWidgets.QPushButton("Delete", self.edit_buttons_row)
         self.delete_button.setToolTip(
@@ -1624,7 +1680,7 @@ class EventToolTab(SelectionRunTab):
         if reviewed is not None and self._folder_actions is not None:
             self._folder_actions.subfolder_in_browser(reviewed)
 
-    # Save, Reject, Delete: the event shown
+    # Accept, Reject, Delete: the event shown
 
     @staticmethod
     def _stored(data):
@@ -1663,7 +1719,8 @@ class EventToolTab(SelectionRunTab):
         return saved[index] if index is not None else None
 
     def save_shown(self) -> dict | None:
-        """Save: the event shown, in the subfolder (nm.event.save_event)."""
+        """Accept: the event shown, in the subfolder's event table
+        (nm.event.save_event)."""
         target = self._edit_target()
         if target is None:
             return None
@@ -1671,9 +1728,9 @@ class EventToolTab(SelectionRunTab):
         try:
             saved = self._tool.save_event(reviewed, data, event["x"])
         except ValueError as error:
-            self.show_warning(f"Not saved: {error}")
+            self.show_warning(f"Not accepted: {error}")
             return None
-        self.set_status(f"{data.name}: event at {self._x_text(saved['x'])} saved")
+        self.set_status(f"{data.name}: event at {self._x_text(saved['x'])} accepted")
         self._after_edit(saved["x"], "find_next_after_saving")
         return saved
 
@@ -1726,7 +1783,7 @@ class EventToolTab(SelectionRunTab):
 
     def mark_clicked(self, key: str, xs: list[float], add: bool) -> None:
         """An event clicked (saved, rejected or found): shown."""
-        if key not in ("saved", "rejected", "found") or not xs or self._trace is None:
+        if key not in self._KINDS or not xs or self._trace is None:
             return
         events = self.events()
         # By its mark (Template: at its onset, #673)
@@ -1749,7 +1806,7 @@ class EventToolTab(SelectionRunTab):
 
     def plot_menu_actions(self, x: float, y: float, px: float, py: float) -> list:
         """Right-click on the Plot, with Edit on: the event under the mouse,
-        shown, saved, rejected or deleted; or Save Event Here (the event at
+        shown, accepted, rejected or deleted; or Accept Event Here (the event at
         or after the click)."""
         reviewed, data = self.reviewed(), self._trace
         if reviewed is None or data is None:
@@ -1781,7 +1838,7 @@ class EventToolTab(SelectionRunTab):
                 return slot
 
             if not (near.get("saved") and near["accepted"]):
-                action(f"Save Event at {at}", "Save it in the subfolder",
+                action(f"Accept Event at {at}", "Into the subfolder's event table",
                        show_then(self.save_shown))
             action(f"Reject Event at {at}", "Into the subfolder's rejection table (a "
                    "rejected one: deleted from it)", show_then(self.reject_shown))
@@ -1789,20 +1846,21 @@ class EventToolTab(SelectionRunTab):
                 action(f"Delete Event at {at}", "Delete it from the subfolder",
                        show_then(self.delete_shown))
         else:
-            action("Save Event Here", "Save the event at or after here in the subfolder",
+            action("Accept Event Here", "The event at or after here: into the "
+                   "subfolder's event table",
                    lambda at=x: self.save_event_at(at))
         self._menu_actions = actions  # kept while the menu shows
         return actions
 
     def save_event_at(self, x: float) -> dict | None:
-        """Save Event Here: the event at or after *x*, saved (Edit on)."""
+        """Accept Event Here: the event at or after *x*, accepted (Edit on)."""
         reviewed, data = self.reviewed(), self._trace
         if reviewed is None or data is None:
             return None
         try:
             saved = self._tool.save_event(reviewed, self._stored(data), x)
         except ValueError as error:
-            self.show_warning(f"Not saved: {error}")
+            self.show_warning(f"Not accepted: {error}")
             return None
         self._search_x = self._tool.next_search_x(data, saved["x"], saved.get("peak"),
                                                   saved.get("onset"))
@@ -1811,16 +1869,28 @@ class EventToolTab(SelectionRunTab):
         self._after_change()
         return saved
 
+    # Each kind of event mark and its label: in the subfolder (saved,
+    # rejected) or found by Find next, not saved (found, found rejected)
+    _KIND_LABELS = (("saved", "saved"), ("rejected", "rejected"),
+                    ("found", "found"), ("found_rejected", "found rejected"))
+    _KINDS = tuple(key for key, _label in _KIND_LABELS)
+
     @staticmethod
     def _kind(event: dict) -> str:
-        """"saved", "rejected" (both in the subfolder) or "found" (not saved)."""
+        """"saved", "rejected" (both in the subfolder), "found" or
+        "found_rejected" (not saved)."""
         if not event.get("saved"):
-            return "found"
+            return "found" if event["accepted"] else "found_rejected"
         return "saved" if event["accepted"] else "rejected"
 
+    @staticmethod
+    def _kind_saved(kind: str) -> bool:
+        """Its marks filled: in the subfolder (else hollow)."""
+        return kind in ("saved", "rejected")
+
     def _kind_color(self, kind: str) -> str:
-        return {"saved": self.SAVED_COLOR, "rejected": self.REJECTED_COLOR}.get(
-            kind, self.MARK_COLOR)
+        return {"saved": self.SAVED_COLOR, "rejected": self.REJECTED_COLOR,
+                "found_rejected": self.REJECTED_COLOR}.get(kind, self.MARK_COLOR)
 
     # --- Run -------------------------------------------------------------------
 
@@ -1929,8 +1999,8 @@ class EventToolTab(SelectionRunTab):
         "search_advance": ("Find next: advance to the next epoch",
                            "At the end of a trace, Find next goes on to the next one "
                            "and searches from its X begin"),
-        "find_next_after_saving": ("Edit: Find next after Save",
-                                   "With Edit on: after Save, find the next event (as "
+        "find_next_after_saving": ("Edit: Find next after Accept",
+                                   "With Edit on: after Accept, find the next event (as "
                                    "iNM)"),
         "find_next_after_deleting": ("Edit: Find next after Reject or Delete",
                                      "With Edit on: after Reject or Delete, find the "
@@ -2021,4 +2091,4 @@ class EventToolTab(SelectionRunTab):
             self.event2.set_all_columns(bool(value))
 
 
-__all__ = ["EVENT_ALGORITHMS", "EVENT_POLARITIES", "EventToolTab"]
+__all__ = ["EVENT_ALGORITHMS", "EVENT_POLARITIES", "EventToolTab", "REVIEW_EVENTS"]

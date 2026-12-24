@@ -383,6 +383,9 @@ class NMToolEventConfig(NMToolConfig):
         review_advance: Event1's < >: past a trace's first or last event,
             go on to the previous or next trace's (iNM
             ReviewWaveAdvance). Default True.
+        review_events: Event1's < > |< >| (#683): the events stepped
+            through, "all" (default), "accepted" or "rejected" (iNM's Review
+            successes or rejections).
         find_next_after_saving: Event1's Edit (#662): after Save, Find next
             (iNM FindNextAfterSaving). Default True.
         find_next_after_deleting: Event1's Edit: after Reject or Delete,
@@ -450,6 +453,8 @@ class NMToolEventConfig(NMToolConfig):
         "view_fraction":      {"type": float, "default": 0.5,   "min": 0.0, "max": 1.0},
         "search_advance":     {"type": bool,  "default": True},
         "review_advance":     {"type": bool,  "default": True},
+        "review_events":      {"type": str,   "default": "all",  # #683
+                               "choices": ["all", "accepted", "rejected"]},
         # Event1's Edit (#662), as iNM's FindNextAfterSaving / ...Deleting
         "find_next_after_saving":   {"type": bool, "default": True},
         "find_next_after_deleting": {"type": bool, "default": True},
