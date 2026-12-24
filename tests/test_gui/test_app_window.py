@@ -694,3 +694,21 @@ def test_plot_axis_units_as_they_are(qtbot, nm):
         assert axis.labelUnits == units
         assert axis.labelUnitPrefix == ""
         assert axis.autoSIPrefixScale == 1.0
+
+
+def test_plot_x_values_in_one_numpy_step(nm):
+    """The Plot's x values: from start and delta as a numpy array (a long
+    array, e.g. 8.5 M points of a Concatenate, took seconds a point at a
+    time); an x array's values as they are."""
+    from pyneuromatic.gui.app_window import PlotPanel
+    folder = nm.folders.new("Demo", select=False)
+    data = folder.data.new("Cat", nparray=np.zeros(2_000_000),
+                           xscale={"start": 5.0, "delta": 0.02, "units": "msec"})
+    x = PlotPanel._x_values(data)
+    assert isinstance(x, np.ndarray) and x.size == 2_000_000
+    assert x[0] == 5.0 and x[-1] == pytest.approx(5.0 + 0.02 * 1_999_999)
+    for index in (0, 1, 12345, 1_999_999):
+        assert x[index] == pytest.approx(data.get_xvalue(index))
+    uneven = folder.data.new("Uneven", nparray=np.array([1.0, 2.0, 3.0]))
+    uneven.xarray = np.array([0.0, 1.0, 3.0])  # values set directly
+    assert np.allclose(PlotPanel._x_values(uneven), [0.0, 1.0, 3.0])

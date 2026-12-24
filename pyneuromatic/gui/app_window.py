@@ -1630,12 +1630,13 @@ class PlotPanel(QtWidgets.QWidget):
 
     @staticmethod
     def _x_values(data):
+        """*data*'s x values: its x array, else from its start and delta, in
+        one numpy step (a point at a time took seconds for a long array,
+        e.g. 8.5 M points of a Concatenate)."""
         if data.xarray is not None:
             return data.xarray
-        x_values = [data.get_xvalue(index) for index in range(data.nparray.size)]
-        if any(value is None for value in x_values):
-            return list(range(data.nparray.size))
-        return x_values
+        n = data.nparray.size
+        return data.xscale.start + data.xscale.delta * np.arange(n, dtype=float)
 
 
 class NMAppWindow(QtWidgets.QMainWindow):
