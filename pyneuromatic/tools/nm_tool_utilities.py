@@ -339,6 +339,9 @@ def find_events_nmdata(
 
     if yarray is None or len(yarray) == 0:
         return result
+    # As float64 once, not in each search (#688: float32 data were copied
+    # for every event)
+    yarray = np.asarray(yarray, dtype=float)
 
     tolerance = 1e-9 * abs(xdelta)
     if algorithm == "template":

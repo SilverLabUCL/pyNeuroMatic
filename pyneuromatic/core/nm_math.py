@@ -963,49 +963,124 @@ def find_events_sliding_baseline(
     neg      = (polarity == "negative")
     use_nstdv = (mode == "nstdv")
 
+    # Whether each baseline midpoint t0 crosses depends on t0 alone, so
+    # blocks of t0 are tested at once (#688), the next search from the first
+    # crossing found + the refractory period; small blocks first, as a
+    # search for the next event (max_events=1) usually stops soon
+    last = min(i1, n - 1) - dt_pts  # the last t0 with its detection point
+    width = 2 * avg_ihalf + 1
+    block_max = max(_BLOCK_MIN, _BLOCK_POINTS // width)
     events: list[float] = []
     t0_idx = i0
-
-    while t0_idx <= i1:
-        det_idx = t0_idx + dt_pts
-        if det_idx > i1 or det_idx >= n:
+    block = _BLOCK_MIN
+    while t0_idx <= last:
+        b = min(last, t0_idx + block - 1)
+        hits = np.flatnonzero(_sliding_crossed(
+            yf, t0_idx, b, avg_ihalf, dt_pts, threshold, neg, use_nstdv, slope))
+        if hits.size == 0:
+            t0_idx = b + 1
+            block = min(2 * block, block_max)
+            continue
+        det_idx = t0_idx + int(hits[0]) + dt_pts
+        events.append(xstart + det_idx * xdelta)
+        if max_events > 0 and len(events) >= max_events:
             break
-
-        if avg_ihalf == 0:
-            y_avg = yf[t0_idx]
-            y_std = 0.0
-        else:
-            ibsl_lo = max(0, t0_idx - avg_ihalf)
-            ibsl_hi = min(n - 1, t0_idx + avg_ihalf)
-            yf_window = yf[ibsl_lo: ibsl_hi + 1]
-            y_avg = float(np.mean(yf_window))
-            # Sample stdv, as iNM's WaveStats V_sdev (#674)
-            y_std = (float(np.std(yf_window, ddof=1)) if use_nstdv and yf_window.size > 1
-                     else 0.0)
-
-        nstdv = threshold
-        det_offset = (nstdv * y_std) if use_nstdv else threshold
-        det_level = (y_avg - det_offset) if neg else (y_avg + det_offset)
-        y_det = yf[det_idx]
-        # At or beyond the level, as iNM's NMEventFindNext (#674)
-        crossed = (y_det <= det_level) if neg else (y_det >= det_level)
-        if crossed and slope:  # on the event's slope (#658)
-            if det_idx < 1 or det_idx + 1 >= n:
-                crossed = False
-            elif neg:
-                crossed = yf[det_idx - 1] > y_det > yf[det_idx + 1]
-            else:
-                crossed = yf[det_idx - 1] < y_det < yf[det_idx + 1]
-
-        if crossed:
-            events.append(xstart + det_idx * xdelta)
-            if max_events > 0 and len(events) >= max_events:
-                break
-            t0_idx = det_idx + max(1, ref_pts)
-        else:
-            t0_idx += 1
+        t0_idx = det_idx + max(1, ref_pts)
 
     return events
+
+
+# Window statistics are computed for blocks of points at once (#688): at
+# first this many points, doubling, at most _BLOCK_POINTS values in a block
+_BLOCK_MIN = 64
+_BLOCK_POINTS = 1 << 20
+
+
+def _sliding_crossed(yf: np.ndarray, a: int, b: int, avg_ihalf: int, dt_pts: int,
+                     threshold: float, neg: bool, use_nstdv: bool,
+                     slope: bool) -> np.ndarray:
+    """For baseline midpoints t0 = *a* to *b* (both included): whether the
+    data at t0 + *dt_pts* crosses the detection level, as
+    find_events_sliding_baseline's. The baseline is the mean (and sample
+    stdv) of t0 ± *avg_ihalf* points, clipped to the data; a NaN in it, no
+    crossing."""
+    n = len(yf)
+    t0 = np.arange(a, b + 1)
+    if avg_ihalf == 0:
+        y_avg = yf[a:b + 1]
+        y_std = np.zeros(t0.size)
+    else:
+        width = 2 * avg_ihalf + 1
+        y_avg = np.empty(t0.size)
+        y_std = np.zeros(t0.size)
+        # Whole windows, at once
+        lo = max(a, avg_ihalf)
+        hi = min(b, n - 1 - avg_ihalf)
+        if lo <= hi:
+            windows = np.lib.stride_tricks.sliding_window_view(
+                yf[lo - avg_ihalf:hi + avg_ihalf + 1], width)
+            y_avg[lo - a:hi - a + 1] = windows.mean(axis=1)
+            if use_nstdv:  # sample stdv, as iNM's WaveStats V_sdev (#674)
+                y_std[lo - a:hi - a + 1] = windows.std(axis=1, ddof=1)
+        # Windows clipped at the data's edges, one at a time
+        edges = ([t for t in range(a, b + 1)] if lo > hi
+                 else [*range(a, lo), *range(hi + 1, b + 1)])
+        for t in edges:
+            window = yf[max(0, t - avg_ihalf):min(n - 1, t + avg_ihalf) + 1]
+            y_avg[t - a] = np.mean(window)
+            if use_nstdv and window.size > 1:
+                y_std[t - a] = np.std(window, ddof=1)
+    offset = threshold * y_std if use_nstdv else threshold
+    det = t0 + dt_pts
+    y_det = yf[det]
+    with np.errstate(invalid="ignore"):
+        # At or beyond the level, as iNM's NMEventFindNext (#674)
+        crossed = (y_det <= y_avg - offset) if neg else (y_det >= y_avg + offset)
+        if slope:  # on the event's slope (#658)
+            inside = (det >= 1) & (det + 1 < n)
+            before = yf[np.clip(det - 1, 0, n - 1)]
+            after = yf[np.clip(det + 1, 0, n - 1)]
+            if neg:
+                on_slope = (before > y_det) & (y_det > after)
+            else:
+                on_slope = (before < y_det) & (y_det < after)
+            crossed &= inside & on_slope
+    return crossed
+
+
+def _block_stats(yf: np.ndarray, first: int, count: int,
+                 width: int) -> tuple[np.ndarray, np.ndarray]:
+    """(means, sample stdvs) of the *count* windows of *width* points
+    starting at *first*, *first* + 1, ..., NaNs left out, as _window_stats
+    for each (#688)."""
+    windows = np.lib.stride_tricks.sliding_window_view(
+        yf[first:first + count + width - 1], width)
+    finite = np.isfinite(windows)
+    if finite.all():
+        mean = windows.mean(axis=1)
+        std = (windows.std(axis=1, ddof=1) if width > 1
+               else np.full(count, math.nan))
+        return mean, std
+    k = finite.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean = np.where(finite, windows, 0.0).sum(axis=1) / k
+        dev = np.where(finite, windows - mean[:, None], 0.0)
+        std = np.sqrt((dev * dev).sum(axis=1) / (k - 1))
+    mean[k == 0] = math.nan
+    std[k <= 1] = math.nan
+    return mean, std
+
+
+def _blocks(start: int, stop: int, step: int):
+    """(first, last) index blocks from *start* towards *stop* (excluded),
+    forwards (*step* 1) or backwards (-1); small ones first (#688)."""
+    size = _BLOCK_MIN
+    i = start
+    while (i < stop) if step > 0 else (i > stop):
+        j = min(stop - 1, i + size - 1) if step > 0 else max(stop + 1, i - size + 1)
+        yield (i, j) if step > 0 else (j, i)
+        i = j + step
+        size = min(2 * size, _BLOCK_POINTS)
 
 
 def _window_points(avg: float, xdelta: float) -> int:
@@ -1017,7 +1092,8 @@ def _window_points(avg: float, xdelta: float) -> int:
 
 def _window_stats(yf: np.ndarray, lo: int, hi: int) -> tuple[float, float]:
     """(mean, sample stdv) of points *lo* to *hi* (both included), NaNs left
-    out, as Igor's WaveStats (V_avg, V_sdev)."""
+    out, as Igor's WaveStats (V_avg, V_sdev). One window's; the searches
+    use _block_stats, the same for a block of windows at once (#688)."""
     window = yf[lo: hi + 1]
     window = window[np.isfinite(window)]
     if window.size == 0:
@@ -1098,13 +1174,16 @@ def find_event_onset(
         return None
     yf = yarray.astype(float, copy=False)
     neg = (polarity == "negative")
-    for i in range(iend, ibgn, -1):
-        mean, std = _window_stats(yf, i - avg_n, i)
-        level = (mean - nstdv * std) if neg else (mean + nstdv * std)
-        if not math.isfinite(level):
-            continue
-        if (yf[i] >= level) if neg else (yf[i] <= level):
-            return xstart + i * xdelta
+    # Blocks of points at once, back from iend (#688)
+    for lo, hi in _blocks(iend, ibgn, -1):
+        mean, std = _block_stats(yf, lo - avg_n, hi - lo + 1, avg_n + 1)
+        y = yf[lo:hi + 1]
+        with np.errstate(invalid="ignore"):
+            level = (mean - nstdv * std) if neg else (mean + nstdv * std)
+            found = np.isfinite(level) & ((y >= level) if neg else (y <= level))
+        hits = np.flatnonzero(found)
+        if hits.size:
+            return xstart + (lo + int(hits[-1])) * xdelta
     return None
 
 
@@ -1162,16 +1241,20 @@ def find_event_peak(
     yf = yarray.astype(float, copy=False)
     neg = (polarity == "negative")
     ybgn = yf[ibgn]
-    for i in range(ibgn + 1, iend):
-        mean, std = _window_stats(yf, i, i + avg_n)
-        level = (mean - nstdv * std) if neg else (mean + nstdv * std)
-        if not math.isfinite(level):
-            continue
-        if neg:
-            if mean < ybgn and yf[i] <= level:
-                return xstart + i * xdelta
-        elif mean > ybgn and yf[i] >= level:
-            return xstart + i * xdelta
+    # Blocks of points at once, on from ibgn (#688)
+    for lo, hi in _blocks(ibgn + 1, iend, 1):
+        mean, std = _block_stats(yf, lo, hi - lo + 1, avg_n + 1)
+        y = yf[lo:hi + 1]
+        with np.errstate(invalid="ignore"):
+            level = (mean - nstdv * std) if neg else (mean + nstdv * std)
+            if neg:
+                found = (mean < ybgn) & (y <= level)
+            else:
+                found = (mean > ybgn) & (y >= level)
+            found &= np.isfinite(level)
+        hits = np.flatnonzero(found)
+        if hits.size:
+            return xstart + (lo + int(hits[0])) * xdelta
     return None
 
 

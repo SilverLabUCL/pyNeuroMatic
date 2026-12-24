@@ -91,8 +91,8 @@ def _y_at(data: NMData, x: float) -> float:
     array = data.nparray
     if array is None or array.size == 0 or x is None or not math.isfinite(x):
         return math.nan
-    y = np.asarray(array, dtype=float)
     if data.xarray is not None:
+        y = np.asarray(array, dtype=float)
         xs = np.asarray(data.xarray, dtype=float)
         if xs.size != y.size or not xs[0] <= x <= xs[-1]:
             return math.nan
@@ -100,12 +100,14 @@ def _y_at(data: NMData, x: float) -> float:
     start = float(data.xscale.start or 0.0)
     delta = float(data.xscale.delta or 1.0)
     position = (x - start) / delta
-    if not -1e-9 <= position <= y.size - 1 + 1e-9:
+    if not -1e-9 <= position <= array.size - 1 + 1e-9:
         return math.nan
-    i = min(max(int(math.floor(position)), 0), y.size - 1)
-    j = min(i + 1, y.size - 1)
+    i = min(max(int(math.floor(position)), 0), array.size - 1)
+    j = min(i + 1, array.size - 1)
     fraction = position - i
-    return float(y[i] + (y[j] - y[i]) * fraction)
+    # The two points only, not the whole array as float (#688)
+    yi, yj = float(array[i]), float(array[j])
+    return yi + (yj - yi) * fraction
 
 
 def contiguous(first: NMData, second: NMData) -> bool:
