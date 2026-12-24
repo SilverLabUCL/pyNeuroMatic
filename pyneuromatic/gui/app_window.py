@@ -30,6 +30,7 @@ from pyneuromatic.core.nm_data import is_all_data
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
+from pyneuromatic.tools.nm_tool_event import contiguous
 from pyneuromatic.core.nm_epoch import DEFAULT_EPOCH_SETS, EXCLUDE_SET
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.core.nm_settings import TRACE_LINES, TRACE_SYMBOLS, NMSettings
@@ -296,9 +297,10 @@ class _PlaceholderToolWidget(QtWidgets.QWidget):
         layout.addStretch()
 
 
-# The Plot's trace style settings and their defaults (Settings › Plot, #465)
+# The Plot's trace style settings and their defaults (Settings › Plot, #465),
+# and whether to draw the contiguous epochs either side (#691)
 TRACE_STYLE_DEFAULTS = {key: spec["default"] for key, spec in NMSettings._schema.items()
-                        if key.startswith(("plot_trace_", "plot_overlay_"))}
+                        if key.startswith(("plot_trace_", "plot_overlay_", "plot_contiguous"))}
 _PEN_STYLES = {
     "solid": QtCore.Qt.PenStyle.SolidLine,
     "dash": QtCore.Qt.PenStyle.DashLine,
@@ -593,6 +595,8 @@ class PlotPanel(QtWidgets.QWidget):
         self._trace_style = dict(TRACE_STYLE_DEFAULTS)  # until set_trace_style
         self._run_display = False  # showing a tool run's epochs (#468)
         self.shown_trace = None  # the current trace, as plotted (trace_drawn)
+        # The contiguous epochs drawn either side of it (#691), as plotted
+        self.contiguous_traces: list = []
         self._drawn_curves: list[tuple[object, bool]] = []
         self.rendered_trace_count = 0
         self.transform_error = ""  # why the plotted traces aren't transformed
@@ -1013,15 +1017,21 @@ class PlotPanel(QtWidgets.QWidget):
             return
         view = self.plot_widget.getPlotItem().getViewBox()
         view.setXRange(xbgn, xend, padding=0)
-        data = self.shown_trace
-        if data is None or data.nparray is None or data.nparray.size == 0:
+        # y: the trace shown's points there, and the contiguous epochs'
+        # either side (#691: an event at its end, seen whole)
+        lows, highs = [], []
+        for data in [self.shown_trace, *self.contiguous_traces]:
+            if data is None or data.nparray is None or data.nparray.size == 0:
+                continue
+            x = np.asarray(self._x_values(data), dtype=float)
+            y = np.asarray(data.nparray, dtype=float)
+            inside = (x >= xbgn) & (x <= xend) & np.isfinite(y)
+            if inside.any():
+                lows.append(float(y[inside].min()))
+                highs.append(float(y[inside].max()))
+        if not lows:
             return
-        x = np.asarray(self._x_values(data), dtype=float)
-        y = np.asarray(data.nparray, dtype=float)
-        inside = (x >= xbgn) & (x <= xend) & np.isfinite(y)
-        if not inside.any():
-            return
-        low, high = float(y[inside].min()), float(y[inside].max())
+        low, high = min(lows), max(highs)
         if high == low:
             low, high = low - 1.0, high + 1.0
         view.setYRange(low, high, padding=0.05)
@@ -1168,6 +1178,7 @@ class PlotPanel(QtWidgets.QWidget):
         self.home_curve = None  # cleared too; drawn again with no data (#592)
         self.rendered_trace_count = 0
         self._drawn_curves = []  # (curve, is current)
+        self.contiguous_traces = []
 
         if not self._trace_entries:
             self.trace_count_label.setText("of 0")
@@ -1209,6 +1220,8 @@ class PlotPanel(QtWidgets.QWidget):
         # The channel's filters and transforms (copies; the arrays don't change)
         channel = self._trace_channel
         transform = channel if channel is not None and channel.transform_on else None
+        if not overlay and not self._run_display:  # first: the current drawn last
+            self._draw_contiguous(current_index, transform)
         error = ""
         shown = None  # the current trace, as plotted
         for item, data in entries:
@@ -1256,6 +1269,42 @@ class PlotPanel(QtWidgets.QWidget):
             self.overlay_status_label.setToolTip("")
         if self._transform_dialog is not None:
             self._transform_dialog.set_status(f"Can't apply to {error}" if error else "")
+
+    def _draw_contiguous(self, current_index: int, transform) -> None:
+        """The previous and next epochs, if contiguous with the current one
+        (a recording saved in chunks, #691), either side of it: in the
+        overlay style (opaque), behind it, to view only (not clickable, and left out
+        of the axes' fit, so Rescale shows the current trace)."""
+        if self._trace_mode != "dataseries" or not self._trace_style.get("plot_contiguous", True):
+            return
+        current = self._trace_entries[current_index][1]
+        if current is None or current.nparray is None:
+            return
+        for index in (current_index - 1, current_index + 1):
+            if not 0 <= index < len(self._trace_entries):
+                continue
+            data = self._trace_entries[index][1]
+            if data is None or data.nparray is None or data.nparray.size == 0:
+                continue
+            if not (contiguous(data, current) if index < current_index
+                    else contiguous(current, data)):
+                continue
+            if transform is not None:
+                try:
+                    data = transform.transformed(data)
+                except Exception:  # shown raw (the current trace says why)
+                    pass
+            # The overlay's colour, opaque: a little darker than overlays
+            style = self._overlay_style()
+            color = QtGui.QColor(style["pen"].color())
+            color.setAlpha(255)
+            style["pen"].setColor(color)
+            curve = pg.PlotDataItem(self._x_values(data), data.nparray, **style)
+            curve.setZValue(-1)  # behind the current trace
+            self.plot_widget.addItem(curve, ignoreBounds=True)
+            curve.setDownsampling(auto=True, method="peak")  # once in the view
+            curve.setClipToView(True)
+            self.contiguous_traces.append(data)
 
     def spread_kind(self) -> str | None:
         """The band chosen: "stdv", "sem" or None."""
