@@ -476,3 +476,82 @@ def test_deleting_several_series_selects_the_next(app):
     app.series_actions.delete_series_list(app.demo, ["Record", "Stim"])
     selection = app.selection_model.selection
     assert selection["source"] == "dataseries" and selection["dataseries"].name == "Sweep"
+
+
+def test_edit_scales_dialog_continuous(qtbot):
+    """A data series' Continuous box and Gap (#685)."""
+    from pyneuromatic.gui.tier_actions import EditScalesDialog
+
+    x = {"xstart": "0", "xdelta": "1", "xlabel": "", "xunits": "ms"}
+    dialog = EditScalesDialog(x, [("A", "", "")], continuous=(False, 0.0))
+    qtbot.addWidget(dialog)
+    assert not dialog.continuous_box.isChecked() and not dialog.gap_edit.isEnabled()
+    assert dialog.changes() == {}
+    dialog.continuous_box.setChecked(True)
+    assert dialog.gap_edit.isEnabled()
+    assert dialog.changes() == {"continuous": (True, 0.0)}
+    dialog.gap_edit.setText("5")
+    assert dialog.changes() == {"continuous": (True, 5.0)}
+    dialog.gap_edit.setText("-1")
+    dialog.accept()
+    assert dialog.error_label.text() == "Gap must be 0 or more"
+    dialog.gap_edit.setText("x")
+    dialog.accept()
+    assert dialog.error_label.text() == "Start, Delta and Gap must be numbers"
+
+    # Already continuous (gap 2): unticked, every epoch from Start
+    on = EditScalesDialog(x, [("A", "", "")], continuous=(True, 2.0))
+    qtbot.addWidget(on)
+    assert on.continuous_box.isChecked() and on.gap_edit.text() == "2"
+    assert on.changes() == {}
+    on.continuous_box.setChecked(False)
+    assert on.changes() == {"continuous": (False, 0.0)}
+
+    # Only a data series' dialog has the box
+    plain = EditScalesDialog(x, [("Y", "", "")])
+    qtbot.addWidget(plain)
+    assert plain.continuous_box is None and "continuous" not in plain.changes()
+
+
+def test_series_edit_scales_continuous(app, monkeypatch):
+    """Edit Scales' Continuous (#685): one command; Start is the first
+    epoch's; a new Delta keeps the epochs continuous; unticked, all from
+    Start."""
+    app.selection_model.manager.command_history.enabled = True
+    series, data = app.series, app.demo.data
+    answers, seen = [], {}
+
+    def ask(x, y_rows, context, error, **x_options):
+        seen.update(x=x, continuous=x_options.get("continuous"))
+        return answers.pop(0)
+
+    monkeypatch.setattr(app.series_actions, "_ask_scales", ask)
+
+    def starts():
+        return [data[n].xscale.start for n in ("RecordA0", "RecordA1", "RecordB0")]
+
+    app.selection_model.manager.command_history.clear()
+    answers.append({"continuous": (True, 0.0)})
+    app.series_actions.edit_scales()
+    assert seen["continuous"] == (False, 0.0)
+    assert starts() == [0.0, 2.0, 0.0]  # 2 points, delta 1
+    assert [e["command"] for e in app.selection_model.manager.command_history.buffer] == [
+        "nm.folders['Demo'].dataseries['Record'].set_xstart_continuous()"]
+
+    # Now continuous: ticked, Start the first epoch's; a new Delta and Start
+    answers.append({"xdelta": 0.5, "xstart": 10.0})
+    app.series_actions.edit_scales()
+    assert seen["continuous"] == (True, 0.0) and seen["x"]["xstart"] == "0"
+    assert starts() == [10.0, 11.0, 10.0]
+    assert series.xstart_gap() == 0.0
+
+    # A gap
+    answers.append({"continuous": (True, 4.0)})
+    app.series_actions.edit_scales()
+    assert seen["x"]["xstart"] == "10"
+    assert starts() == [10.0, 15.0, 10.0]
+
+    # Unticked: every epoch from Start (the first epoch's, 10)
+    answers.append({"continuous": (False, 0.0)})
+    app.series_actions.edit_scales()
+    assert starts() == [10.0, 10.0, 10.0] and series.xstart_gap() is None
