@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import math
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -615,6 +616,10 @@ class EditScalesDialog(QtWidgets.QDialog):
     (where set), and a note says when X Units differ from the array's.
     *x_array_fixed* (e.g. "Set by data series 'Record'") shows the choice
     without allowing a change, with that note.
+
+    With *continuous* (a data series', #685): ``(on, gap)``, a Continuous
+    box, each epoch starting where the previous one ends plus Gap; Start
+    is then the first epoch's.
     """
 
     START_DELTA = "None"  # no x array: x from start and delta
@@ -632,6 +637,7 @@ class EditScalesDialog(QtWidgets.QDialog):
         validate_x: Callable[[str], str | None] | None = None,
         x_array_scales: dict[str, tuple[str, str]] | None = None,
         x_array_fixed: str | None = None,
+        continuous: tuple[bool, float] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Edit Scales")
@@ -694,10 +700,37 @@ class EditScalesDialog(QtWidgets.QDialog):
             grid.addWidget(note, 2, 1, 1, 3)
             self.x_array_fixed_note = note
             x_row = 3
-        for row, (first, second) in enumerate((("xstart", "xdelta"), ("xlabel", "xunits")), x_row):
+        rows = [("xstart", "xdelta"), ("xlabel", "xunits")]
+        for row, (first, second) in zip((x_row, x_row + (2 if continuous else 1)), rows):
             for col, key in ((0, first), (2, second)):
                 grid.addWidget(QtWidgets.QLabel(key[1:].capitalize(), self), row, col)
                 grid.addWidget(self.x_edits[key], row, col + 1)
+        # A data series' epochs as one recording (#685): each starts where
+        # the previous one ends, plus Gap
+        self.continuous_box: QtWidgets.QCheckBox | None = None
+        self.gap_edit: QtWidgets.QLineEdit | None = None
+        if continuous is not None:
+            on, gap = continuous
+            self.continuous_box = QtWidgets.QCheckBox("Continuous", self)
+            self.continuous_box.setObjectName("xcontinuous")
+            self.continuous_box.setChecked(on)
+            self.continuous_box.setToolTip(
+                "Each epoch starts where the previous one ends, plus Gap: the epochs "
+                "of a recording saved in chunks read as one (e.g. 1000 ms epochs at "
+                "0, 1000, 2000...); Start is the first epoch's. Untick: every epoch "
+                "starts at Start")
+            self.gap_edit = QtWidgets.QLineEdit(f"{gap:g}", self)
+            self.gap_edit.setObjectName("xgap")
+            self.gap_edit.setToolTip(
+                "The time between one epoch's end and the next one's start (x units; "
+                "0: none), e.g. a pause between chunks")
+            self._initial["xcontinuous"] = on
+            self._initial["xgap"] = self.gap_edit.text()
+            grid.addWidget(self.continuous_box, x_row + 1, 0, 1, 2)
+            grid.addWidget(QtWidgets.QLabel("Gap", self), x_row + 1, 2)
+            grid.addWidget(self.gap_edit, x_row + 1, 3)
+            self.continuous_box.toggled.connect(self._update_x_from)
+            x_row += 1
         # e.g. "Times is in s": the x array's units differ from X Units
         self.x_units_note = QtWidgets.QLabel("", self)
         self.x_units_note.setStyleSheet("color: #b45309;")
@@ -754,7 +787,19 @@ class EditScalesDialog(QtWidgets.QDialog):
         from_array = bool(self.x_from())
         for key in ("xstart", "xdelta"):
             self.x_edits[key].setEnabled(not from_array)
+        if self.continuous_box is not None:  # continuous: from start and delta
+            self.continuous_box.setEnabled(not from_array)
+            self.gap_edit.setEnabled(not from_array and self.continuous_box.isChecked())
         self._update_units_note()
+
+    def continuous(self) -> tuple[bool, float] | None:
+        """(on, gap) chosen, or None (no Continuous box). Raises ValueError
+        if Gap is not a number."""
+        if self.continuous_box is None:
+            return None
+        on = self.continuous_box.isChecked() and self.continuous_box.isEnabled()
+        text = self.gap_edit.text().strip()
+        return on, (float(text) if text else 0.0)
 
     def _fill_x_from_array(self, *_args) -> None:
         """X Label and Units from the chosen array's (where it has them);
@@ -797,17 +842,28 @@ class EditScalesDialog(QtWidgets.QDialog):
                     y.setdefault(name, {})[field] = line.text().strip()
         if y:
             changed["y"] = y
+        continuous = self.continuous()
+        if continuous is not None and (
+                continuous[0] != self._initial["xcontinuous"]
+                or (continuous[0] and self.gap_edit.text() != self._initial["xgap"])):
+            # True and the gap (each epoch from the previous one's end), or
+            # False (every epoch from Start)
+            changed["continuous"] = continuous if continuous[0] else (False, 0.0)
         return changed
 
     def accept(self) -> None:
         try:
             changed = self.changes()
         except ValueError:
-            error = "Start and Delta must be numbers"
+            error = ("Start, Delta and Gap must be numbers" if self.continuous_box
+                     is not None else "Start and Delta must be numbers")
         else:
             error = self._error
             if error is None and changed.get("xdelta", 1) == 0:
                 error = "Delta must not be 0"
+            gap = changed.get("continuous", (False, 0.0))[1]
+            if error is None and not (math.isfinite(gap) and gap >= 0):
+                error = "Gap must be 0 or more"
             if error is None and changed.get("xarray") and self._validate_x is not None:
                 error = self._validate_x(changed["xarray"])
         if error:
@@ -2916,18 +2972,34 @@ class SeriesActions(TierActions):
         ]
         lock_error = self._lock_error(owner, series.name)
         choices = x_array_choices(owner, arrays)
+        fields = scale_fields(arrays)
+        gap = series.xstart_gap()  # continuous (#685): Start is the first epoch's
+        if gap is not None:
+            first = next(iter(series.epoch_data_map(next(iter(series.channels.keys()))).values()))
+            fields["xstart"] = f"{first.xscale.start:g}"
         changes = self._ask_scales(
-            scale_fields(arrays), y_rows, context, lock_error,
+            fields, y_rows, context, lock_error,
             x_arrays=choices, x_array=x_array_current(arrays),
             validate_x=lambda name: x_array_error(owner, arrays, name),
             x_array_scales=x_array_scales(owner, choices),
+            continuous=(gap is not None, gap or 0.0),
         )
         if not changes or lock_error:  # the dialog only shows a locked series
             return
         self._apply_x_array(owner, series, changes)
-        values = {key: changes[key] for key in _X_FIELDS if key in changes}
+        on, new_gap = changes.get("continuous", (gap is not None, gap or 0.0))
+        restart = "continuous" in changes or (
+            on and ("xstart" in changes or "xdelta" in changes))
+        values = {key: changes[key] for key in _X_FIELDS if key in changes
+                  and not (restart and key == "xstart")}
         if values:
             series.set_scales(**values)  # one command for x
+        if restart:  # each epoch from the previous one's end, or all from Start
+            start = changes.get("xstart", float(fields["xstart"] or 0.0))
+            if on:
+                series.set_xstart_continuous(gap=new_gap, start=start)
+            else:
+                series.set_xstart(start)
         for channel, fields in changes.get("y", {}).items():  # one per channel for y
             if fields:
                 series.set_scales(channel=channel,

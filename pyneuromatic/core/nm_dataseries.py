@@ -25,6 +25,7 @@ Paper: https://doi.org/10.3389/fninf.2018.00014
 from __future__ import annotations
 import copy
 import datetime
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -353,9 +354,10 @@ class NMDataSeries(NMObject):
 
     def _record_or_note(self, call: str, note: str, quiet: bool) -> None:
         """Record *call* (e.g. "set_xstart(-1.0)") on this series; when it
-        can't be (not in a manager), write *note* instead (#441)."""
+        can't be (not in a manager, or command recording off), write *note*
+        instead (#441). One entry for the series, not one per array (#685)."""
         path = self._nm_obj_path
-        if path is not None:
+        if path is not None and nmch.get_command_history().enabled:
             nmch.add_nm_command("%s.%s" % (path, call))
         else:
             nmh.history(note, path=self.history_path, quiet=quiet)
@@ -415,13 +417,100 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.xscale._set_start(value, quiet=True)
+                data.xscale._set_start(value, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
             self._record_or_note("set_xstart(%r%s)" % (value, self._channel_arg(channel)),
                                  "set xstart=%s, channel=%s, n=%d" % (value, ch_str, count), quiet)
         return count
+
+    @nmch.records_command
+    def set_xstart_continuous(
+        self,
+        gap: float | int = 0.0,
+        start: float | int = 0.0,
+        channel: str | None = None,
+        quiet: bool = nmc.QUIET,
+    ) -> int:
+        """Continuous x (#685): each epoch starts where the previous one
+        ends, plus *gap*, so the epochs of a recording saved in chunks read
+        as one recording (e.g. 1000 ms epochs: E0 at 0, E1 at 1000, E2 at
+        2000...). Epochs in the series' order; an epoch ends at its start +
+        its points × delta.
+
+        Args:
+            gap: The time between one epoch's end and the next one's start
+                (x units; 0: none), e.g. a pause between chunks.
+            start: The first epoch's start.
+            channel: If specified, only this channel's arrays. If None, all.
+
+        Returns:
+            Number of data objects modified.
+
+        Raises:
+            ValueError: If *gap* is less than 0, or an array takes its x
+                values from an x array (start isn't used).
+        """
+        self._check_unlocked()
+        for key, value in (("gap", gap), ("start", start)):
+            if not isinstance(value, (float, int)) or isinstance(value, bool):
+                raise TypeError(nmu.type_error_str(value, key, "number"))
+            if not math.isfinite(value):
+                raise ValueError("%s must be a number, not %r" % (key, value))
+        if gap < 0:
+            raise ValueError("gap must be 0 or more, not %r" % gap)
+        channels = list(self._iter_channels(channel))
+        runs = [list(self.epoch_data_map(ch.name).values()) for ch in channels]
+        for arrays in runs:  # all or nothing
+            for data in arrays:
+                if data.xarray is not None:
+                    raise ValueError(
+                        "'%s' takes its x values from an x array: no start to set"
+                        % data.name)
+        count = 0
+        for arrays in runs:
+            x = float(start)
+            for data in arrays:
+                data.xscale._set_start(x, log=False)
+                n = data.nparray.size if data.nparray is not None else 0
+                x = x + n * data.xscale.delta + gap
+                count += 1
+        if count > 0:
+            ch_str = channel if channel else "all"
+            args = ["%s=%r" % (k, v) for k, v in (("gap", gap), ("start", start)) if v != 0]
+            if channel is not None:
+                args.append("channel=%r" % channel)
+            self._record_or_note(
+                "set_xstart_continuous(%s)" % ", ".join(args),
+                "set xstart continuous gap=%s, start=%s, channel=%s, n=%d"
+                % (gap, start, ch_str, count), quiet)
+        return count
+
+    def xstart_gap(self, channel: str | None = None) -> float | None:
+        """The gap between epochs if their x is continuous (#685): each
+        epoch starts where the previous one ends, plus the same gap (0:
+        none); else None (e.g. every epoch from 0). Within a thousandth of
+        a sample interval. Needs two epochs or more (a channel with one
+        doesn't count); every channel's alike, unless *channel* is given."""
+        gaps: list[float] = []
+        tolerance = 0.0
+        for ch in self._iter_channels(channel):
+            arrays = list(self.epoch_data_map(ch.name).values())
+            for previous, data in zip(arrays, arrays[1:]):
+                if previous.xarray is not None or data.xarray is not None \
+                        or previous.nparray is None:
+                    return None
+                delta = previous.xscale.delta
+                tolerance = max(tolerance, abs(delta) * 1e-3)
+                end = previous.xscale.start + previous.nparray.size * delta
+                gaps.append(data.xscale.start - end)
+        if not gaps:
+            return None
+        gap = gaps[0]
+        if gap < -tolerance or any(abs(g - gap) > tolerance for g in gaps):
+            return None
+        return 0.0 if abs(gap) <= tolerance else gap
 
     @nmch.records_command
     def set_xarray(
@@ -487,7 +576,7 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.xscale._set_delta(value, quiet=True)
+                data.xscale._set_delta(value, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
@@ -518,7 +607,7 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.xscale._set_label(label, quiet=True)
+                data.xscale._set_label(label, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
@@ -549,7 +638,7 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.xscale._set_units(units, quiet=True)
+                data.xscale._set_units(units, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
@@ -580,7 +669,7 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.yscale._set_label(label, quiet=True)
+                data.yscale._set_label(label, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
@@ -611,7 +700,7 @@ class NMDataSeries(NMObject):
         count = 0
         for ch in self._iter_channels(channel):
             for data in ch.data:
-                data.yscale._set_units(units, quiet=True)
+                data.yscale._set_units(units, log=False)
                 count += 1
         if count > 0:
             ch_str = channel if channel else "all"
