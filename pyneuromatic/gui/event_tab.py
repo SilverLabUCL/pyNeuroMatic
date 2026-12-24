@@ -45,7 +45,7 @@ from pyneuromatic.gui.results_panel import fit_names_width, menu_button
 from pyneuromatic.gui.tool_run import SelectionRunTab
 from pyneuromatic.gui.tool_tab import fit_number_edit
 from pyneuromatic.tools.nm_tool_event import (
-    NMToolEvent, NMToolEventConfig, event_baseline)
+    NMToolEvent, NMToolEventConfig, contiguous, event_baseline)
 
 # The algorithms shown. Nstdv (the core's, as iNM) isn't, for now (#659):
 # its SD, each baseline window's, rises on an earlier event's decay, so it
@@ -928,6 +928,10 @@ class EventToolTab(SelectionRunTab):
                 return event
             if not (self._option("search_advance") and self._step_trace("next")):
                 break
+            if math.isfinite(start) and contiguous(data, self._trace):
+                # As one recording (#686): on from where the search got to
+                # (e.g. past an event near the edge), not the trace's start
+                self._search_x = start
         self._shown = None
         self._after_change(info=f"{self._trace.name}: no more events after "
                                 f"{self._x_text(start)}")

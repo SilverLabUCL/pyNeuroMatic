@@ -108,6 +108,60 @@ def _y_at(data: NMData, x: float) -> float:
     return float(y[i] + (y[j] - y[i]) * fraction)
 
 
+def contiguous(first: NMData, second: NMData) -> bool:
+    """Whether *second* starts where *first* ends (#686): the same sample
+    interval, and *second*'s x start is *first*'s start + its points ×
+    delta, within a thousandth of a sample interval (as
+    :meth:`NMDataSeries.xstart_gap`'s gap of 0). Not with an x array."""
+    if first.nparray is None or second.nparray is None \
+            or first.xarray is not None or second.xarray is not None:
+        return False
+    delta = first.xscale.delta
+    if not delta or abs(second.xscale.delta - delta) > abs(delta) * 1e-9:
+        return False
+    end = first.xscale.start + first.nparray.size * delta
+    return abs(second.xscale.start - end) <= abs(delta) * 1e-3
+
+
+def _channel_arrays(data: NMData) -> tuple[list[NMData], int, Any] | None:
+    """The arrays of *data*'s channel (a data series' of its folder), in
+    epoch order, *data*'s index among them and the channel; None if it isn't
+    a channel's. *data* may be a transformed copy (same name and folder)."""
+    folder = getattr(data, "_parent", None)
+    for series in getattr(folder, "dataseries", {}).values():
+        for name, channel in series.channels.items():
+            if not any(d is data or d.name == data.name for d in channel.data):
+                continue
+            arrays = list(series.epoch_data_map(name).values())
+            for index, array in enumerate(arrays):
+                if array is data or array.name == data.name:
+                    return arrays, index, channel
+    return None
+
+
+def _continues(folder, names: list[str], numbers: list[float]) -> dict[float, float]:
+    """Each row epoch that continues the row before (#686): its array starts
+    where the one before ends (:func:`contiguous`), so its first event's
+    interval is from that epoch's last; as {epoch: the epoch before}."""
+    links: dict[float, float] = {}
+    data = getattr(folder, "data", None)
+    if data is None:
+        return links
+    for (name0, n0), (name1, n1) in zip(zip(names, numbers), zip(names[1:], numbers[1:])):
+        first, second = data.get(name0) if name0 else None, data.get(name1) if name1 else None
+        if first is not None and second is not None and contiguous(first, second):
+            links[float(n1)] = float(n0)
+    return links
+
+
+def _folder_of(toolfolder) -> NMFolder | None:
+    """The folder *toolfolder* (an Event subfolder) is in."""
+    obj = getattr(toolfolder, "_parent", None)
+    while obj is not None and not isinstance(obj, NMFolder):
+        obj = getattr(obj, "_parent", None)
+    return obj
+
+
 def _with_y(data: NMData, event: dict) -> dict:
     """*event* with the data's values at its crossing, onset and peak (#658),
     NaN where a time isn't known."""
@@ -286,27 +340,38 @@ _COLUMN_LABELS = {"x": "Time", "y": "Crossing", "onset": "Onset", "onset_y": "On
                   "epoch": "Epoch", "intervals": "Interval"}
 
 
-def _intervals(rows: list[dict]) -> list[float]:
+def _intervals(rows: list[dict], continues: dict[float, float] | None = None) -> list[float]:
     """Each row's interval (EV_intervals, #670): its time (x) less the time
-    of the event before it in its epoch; NaN for an epoch's first event."""
+    of the event before it in its epoch; NaN for an epoch's first event,
+    unless its epoch *continues* one (#686: contiguous epochs, as one
+    recording): then from that epoch's last event (or the one before it,
+    through epochs with none)."""
+    continues = continues or {}
     intervals, previous = [], {}
     for row in rows:
-        before = previous.get(row["epoch"])
+        epoch = row["epoch"]
+        before = previous.get(epoch)
+        seen = {epoch}
+        while before is None and epoch in continues and continues[epoch] not in seen:
+            epoch = continues[epoch]
+            seen.add(epoch)
+            before = previous.get(epoch)
         intervals.append(row["x"] - before if before is not None else math.nan)
         previous[row["epoch"]] = row["x"]
     return intervals
 
 
 def _write_table(folder, prefix: str, columns, rows: list[dict], xunits: str,
-                 yunits: str) -> None:
+                 yunits: str, continues: dict[float, float] | None = None) -> None:
     """Table *prefix* (EV_, EVR_) of *rows* in *folder*: an array per column,
     a row each; times (and intervals) in *xunits*, the y values and baseline
-    in *yunits*. Its intervals (if a column) are worked out from its times;
-    *rows* are in epoch then time order."""
+    in *yunits*. Its intervals (if a column) are worked out from its times,
+    across the epochs that *continue* one (#686); *rows* are in epoch then
+    time order."""
     for column in columns:
         units = (xunits if column in ("x", "onset", "peak", "intervals") else
                  yunits if column in ("y", "onset_y", "peak_y", "base") else None)
-        values = np.array(_intervals(rows) if column == "intervals"
+        values = np.array(_intervals(rows, continues) if column == "intervals"
                           else [row[column] for row in rows], dtype=float)
         array = folder.data.get(prefix + column)
         if array is None:
@@ -1642,10 +1707,12 @@ class NMToolEvent(NMTool):
     def intervals(self, toolfolder: NMToolFolder, xbgn: float | None = None,
                   xend: float | None = None) -> list[np.ndarray]:
         """The intervals between *toolfolder*'s events, each epoch's (a row
-        per epoch, in order; not across epochs): the differences of its
-        events' times (EV_x, sorted), those from *xbgn* to *xend* only (None
-        or infinite: no limit). An epoch with fewer than two events has
-        none."""
+        per epoch, in order): the differences of its events' times (EV_x,
+        sorted), those from *xbgn* to *xend* only (None or infinite: no
+        limit). An epoch that continues the one before (#686: contiguous,
+        as one recording) also has its first event's, from that epoch's
+        last (or the one before it, through epochs with none); otherwise
+        not across epochs, and an epoch with fewer than two events has none."""
         times = self._values(toolfolder, "EV_x")
         epochs = self._values(toolfolder, "EV_epoch")
         numbers = self._values(toolfolder, "EV_epoch_num")
@@ -1658,7 +1725,22 @@ class NMToolEvent(NMTool):
             keep &= times >= xbgn
         if xend is not None and math.isfinite(xend):
             keep &= times <= xend
-        return [np.diff(np.sort(times[keep & (epochs == float(n))])) for n in numbers]
+        numbers = [float(n) for n in numbers]
+        links = _continues(_folder_of(toolfolder), self._row_names(toolfolder), numbers)
+        result, last = [], {}
+        for n in numbers:
+            mine = np.sort(times[keep & (epochs == n)])
+            before, epoch, seen = None, n, {n}
+            while before is None and epoch in links and links[epoch] not in seen:
+                epoch = links[epoch]
+                seen.add(epoch)
+                before = last.get(epoch)
+            if before is not None and mine.size:
+                mine = np.concatenate([[before], mine])
+            result.append(np.diff(mine))
+            if mine.size:
+                last[n] = float(mine[-1])
+        return result
 
     @nmch.records_command
     def intervals_histogram(self, toolfolder: NMToolFolder, bins: int = 100,
@@ -2009,6 +2091,9 @@ class NMToolEvent(NMTool):
         self._detected_yunits = None
         self._transforms: list[str] = []
         self._toolfolder = None
+        # Contiguous epochs (#686): where the last epoch's search went on to
+        self._carry: tuple[str, float] | None = None
+        self._neighbour_cache = {}
         return True
 
     def run(self) -> bool:
@@ -2037,8 +2122,10 @@ class NMToolEvent(NMTool):
         if self._manual:  # new_results (#656): a row, no events yet
             events, rejects, criterion = [], [], None
         else:
-            events, rejects, criterion = self._detect(data, self._xbgn, self._xend,
+            xbgn = self._carried_start(source, self._xbgn)
+            events, rejects, criterion = self._detect(data, xbgn, self._xend,
                                                       self.__max_events)
+            self._carry_on(source, data, events + rejects)
         # Counted in EV_reject_count, kept or not (#666): Save rejected off
         # leaves out the rejection table, not the count (iNM SaveRejected, #658)
         self._reject_counts.append(len(rejects))
@@ -2055,6 +2142,33 @@ class NMToolEvent(NMTool):
         self._last_added = True
         return True
 
+    def _carried_start(self, source: NMData, xbgn: float) -> float:
+        """A run's search start in *source* (#686): if the epoch searched
+        before it is the one before it, and contiguous, no earlier than
+        where that one's search went on to (past its last event's peak +
+        the skip, which may be in this epoch), as in one long recording."""
+        carry = getattr(self, "_carry", None)
+        if carry is None:
+            return xbgn
+        place = _channel_arrays(source)
+        if place is None or place[1] == 0:
+            return xbgn
+        arrays, index, _channel = place
+        previous = arrays[index - 1]
+        if previous.name != carry[0] or not contiguous(previous, arrays[index]):
+            return xbgn
+        return max(xbgn, carry[1])
+
+    def _carry_on(self, source: NMData, data: NMData, found: list[dict]) -> None:
+        """Where the search after *source*'s last event (accepted or
+        rejected) goes on to, for the next epoch's (#686)."""
+        if not found:
+            self._carry = None
+            return
+        last = max(found, key=lambda e: e["x"])
+        self._carry = (source.name, self.next_search_x(
+            data, last["x"], _none(last.get("peak")), _none(last.get("onset"))))
+
     def _detect(self, data: NMData, xbgn: float, xend: float,
                 max_events: int = 0) -> tuple[list[dict], list[dict], np.ndarray | None]:
         """*data*'s events from *xbgn* to *xend* with the tool's settings:
@@ -2063,8 +2177,12 @@ class NMToolEvent(NMTool):
         template = None
         if self.__algorithm == "template":  # #673: as matched to *data*
             template = self.template_for(data)
-            if self._run_template is None:
+            if getattr(self, "_run_template", None) is None:
                 self._run_template = (template, abs(float(data.xscale.delta or 1.0)))
+        # Contiguous epochs (#686): searched with their neighbours' data
+        # either side, its crossings in its own x range only
+        own = data
+        data, before, xbgn, xend = self._padded(own, xbgn, xend, template)
         res = find_events_nmdata(
             data,
             algorithm=self.__algorithm,
@@ -2097,7 +2215,90 @@ class NMToolEvent(NMTool):
                    for x, onset, peak in zip(res["reject_times"],
                                              res["reject_onset_times"],
                                              res["reject_peak_times"])]
-        return events, rejects, res["match_criterion"]
+        criterion = res["match_criterion"]
+        if criterion is not None and data is not own:  # its own points
+            n = own.nparray.size
+            criterion = np.asarray(criterion, dtype=float)[before:before + n]
+            if criterion.size < n:
+                criterion = np.concatenate([criterion, np.full(n - criterion.size, np.nan)])
+        return events, rejects, criterion
+
+    def _pad_length(self, delta: float, template: np.ndarray | None) -> int:
+        """How many points of a contiguous epoch to search on either side of
+        one (#686): its baseline, onset and peak windows and limits, the
+        template (template matching) and the search skip, so an event near
+        its start (its baseline before it) or end (its peak after) is found
+        as in one long recording."""
+        span = (self.__baseline_dt + self.__baseline_avg + self.__onset_limit
+                + self.__onset_avg + self.__peak_limit + self.__peak_avg + self.__refractory)
+        if template is not None:
+            span += len(template) * delta + self.__template_baseline
+        return int(math.ceil(span / delta)) + self.__search_skip + 2
+
+    def _neighbour_values(self, array: NMData, channel, transformed: bool) -> np.ndarray:
+        """A neighbouring epoch's values, with the channel's filters and
+        transforms if the epoch searched has them; a few kept (#686: each
+        epoch of a run is a neighbour twice)."""
+        if not transformed:
+            return array.nparray
+        cache = self.__dict__.setdefault("_neighbour_cache", {})
+        key = (id(array), id(array.nparray), channel.transform_str())
+        values = cache.get(key)
+        if values is None:
+            values = channel.transformed(array).nparray
+            if len(cache) >= 4:
+                cache.pop(next(iter(cache)))
+            cache[key] = values
+        return values
+
+    def _padded(self, data: NMData, xbgn: float, xend: float,
+                template: np.ndarray | None = None) -> tuple[NMData, int, float, float]:
+        """*data* with its contiguous neighbours' data either side (#686), as
+        (the array searched, its points before *data*'s, the search start
+        and end): crossings in *data*'s own x range only (an event belongs
+        to the epoch its crossing is in), from its start (Threshold and
+        Nstdv: their baseline from Baseline dt before it) to just before its
+        end. *data* itself (and *xbgn*, *xend*) if no neighbour is
+        contiguous: a channel's epoch whose x scale runs on from the one
+        before (:meth:`NMDataSeries.set_xstart_continuous`)."""
+        place = _channel_arrays(data) if data.nparray is not None else None
+        if place is None:
+            return data, 0, xbgn, xend
+        arrays, index, channel = place
+        previous = arrays[index - 1] if index > 0 else None
+        following = arrays[index + 1] if index + 1 < len(arrays) else None
+        stored = arrays[index]
+        if previous is not None and not contiguous(previous, stored):
+            previous = None
+        if following is not None and not contiguous(stored, following):
+            following = None
+        if previous is None and following is None:
+            return data, 0, xbgn, xend
+        delta = float(data.xscale.delta)
+        pad = self._pad_length(delta, template)
+        transformed = data is not stored  # the channel's filters, as *data*
+        parts, before = [], 0
+        if previous is not None:
+            values = self._neighbour_values(previous, channel, transformed)
+            before = min(pad, values.size)
+            parts.append(np.asarray(values[values.size - before:], dtype=float))
+        parts.append(np.asarray(data.nparray, dtype=float))
+        if following is not None:
+            values = self._neighbour_values(following, channel, transformed)
+            parts.append(np.asarray(values[:pad], dtype=float))
+        start = data.xscale.start
+        end = start + data.nparray.size * delta
+        searched = NMData(parent=data._parent, name=data.name, nparray=np.concatenate(parts),
+                          xscale=dict(data.xscale.to_dict(), start=start - before * delta),
+                          yscale=data.yscale.to_dict())
+        sliding = self.__algorithm in ("threshold", "nstdv")
+        if previous is not None:  # from its own start: its baseline from before it
+            xbgn = max(xbgn, start - self.__baseline_dt if sliding else start)
+        else:
+            xbgn = max(xbgn, start)
+        if following is not None:  # its own crossings: not one at the next's start
+            xend = min(xend, end - (0.75 * delta if sliding else 1e-6 * delta))
+        return searched, before, xbgn, xend
 
     def baseline_window(self, x: float, onset: float | None = None) -> tuple[float, float]:
         """An event's baseline window, as (centre, width) in x units: for
@@ -2271,8 +2472,9 @@ class NMToolEvent(NMTool):
         events = [dict(e, epoch=float(n)) for es, n in zip(self._events, numbers) for e in es]
         rejects = [dict(r, epoch=float(n)) for rs, n in zip(self._rejects, numbers)
                    for r in rs]
-        _write_table(f, "EV_", self.EVENT_COLUMNS, events, xunits, yunits)
-        _write_table(f, "EVR_", self.REJECT_COLUMNS, rejects, xunits, yunits)
+        continues = _continues(self.folder, list(self._epoch_names), numbers)  # #686
+        _write_table(f, "EV_", self.EVENT_COLUMNS, events, xunits, yunits, continues)
+        _write_table(f, "EVR_", self.REJECT_COLUMNS, rejects, xunits, yunits, continues)
         factor, rate_units = _rate_units(xunits)
         rows = {
             "EV_count": [float(len(es)) for es in self._events],
@@ -2514,13 +2716,15 @@ class NMToolEvent(NMTool):
         number = float(self._values(toolfolder, "EV_epoch_num")[row])
         xunits = data.xscale.units or ""
         yunits = data.yscale.units or ""
+        continues = _continues(_folder_of(toolfolder), names,  # #686
+                               [float(n) for n in self._values(toolfolder, "EV_epoch_num")])
         for prefix, columns, mine, rejected in (
                 ("EV_", self.EVENT_COLUMNS, events, False),
                 ("EVR_", self.REJECT_COLUMNS, rejects, True)):
             others = [e for e in self.table(toolfolder, rejected) if e["epoch"] != number]
             mine = [dict(e, epoch=number) for e in sorted(mine, key=lambda e: e["x"])]
             rows = sorted(others + mine, key=lambda e: (e["epoch"], e["x"]))
-            _write_table(toolfolder, prefix, columns, rows, xunits, yunits)
+            _write_table(toolfolder, prefix, columns, rows, xunits, yunits, continues)
         xbgn, xend = self._searched_range(toolfolder)
         duration = self._searched(data, xbgn, xend)
         factor, _units = _rate_units(xunits)
