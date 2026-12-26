@@ -19,7 +19,7 @@ from pyneuromatic.core.nm_manager import NMManager
 import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.spike2_dialogs import ISIDialog, PSTDialog, WaveformsDialog
-from pyneuromatic.gui.results_tables import ResultsTables
+from pyneuromatic.gui.results_tables import ResultsTables, histogram_key
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 from pyneuromatic.tools.nm_tool_spike import (
     WAVEFORMS_PREFIX, waveform_data, waveform_home, waveform_prefix, waveforms_in_subfolder)
@@ -239,8 +239,10 @@ class Spike2Panel(ResultsPanel):
         return name is not None and name == waveforms_entry(self.toolfolder())
 
     def table_key(self, name: str | None) -> str:
-        """The table for array *name*: the raster's, the waveforms' or the
-        row arrays' (#530)."""
+        """The table for array *name*: the raster's, the waveforms', a
+        histogram's (a row per bin, #671) or the row arrays' (#530)."""
+        if self.is_histogram(name):
+            return histogram_key(name)
         if name in ("SP_RX", "SP_RY"):
             return TABLE_RASTER
         if self.is_waveforms(name):

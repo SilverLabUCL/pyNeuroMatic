@@ -12,7 +12,7 @@ from pyneuromatic.gui.histogram_dialog import HistogramDialog
 from pyneuromatic.gui.inequality_dialog import InequalityDialog
 from pyneuromatic.gui.results_panel import (
     _NOTE_PAIR, STATS_DETAIL_SUFFIXES, ResultsPanel, note_fields, runs_text)
-from pyneuromatic.gui.results_tables import ResultsTables
+from pyneuromatic.gui.results_tables import ResultsTables, histogram_key
 from pyneuromatic.gui import table_format
 import pyneuromatic.core.nm_utilities as nmu
 from pyneuromatic.tools.nm_stat_func import FUNC_NAMES_BSLN, FUNC_NAMES_N
@@ -427,14 +427,38 @@ class Stats2Panel(ResultsPanel):
         key, window = self._toolfolder_key(), self.window_combo.currentData()
         if key is not None and window is not None:
             self._chosen_windows[key] = window
-        message = self._show_message()
-        self.tables.show_window(
-            self.toolfolder(),
-            self.window_combo.currentData(),
-            detail_arrays=self._detail_arrays,
-            message=message,
-        )
+        self._show_window_table()
         self._refresh_array_combo()
+
+    def _show_window_table(self) -> None:
+        """The window's table: its ST_ arrays, a row per epoch."""
+        message = self._show_message()
+        self._filling_table = True  # its column as filled isn't a choice
+        try:
+            self.tables.show_window(
+                self.toolfolder(),
+                self.window_combo.currentData(),
+                detail_arrays=self._detail_arrays,
+                message=message,
+            )
+        finally:
+            self._filling_table = False
+
+    def _show_histogram_table(self, name: str) -> None:
+        """Histogram *name*'s table, a row per bin (#671)."""
+        self._filling_table = True
+        try:
+            self.tables.show_results(self.toolfolder(), histogram_key(name),
+                                     message=self._message())
+        finally:
+            self._filling_table = False
+
+    def _window_arrays(self) -> list[str]:
+        """The window's arrays (its table's columns), whichever table shows."""
+        toolfolder, window = self.toolfolder(), self.window_combo.currentData()
+        if toolfolder is None or window is None:
+            return []
+        return StatsTables._window_arrays(toolfolder, window, self._detail_arrays)
 
     def set_detail_arrays(self, on: bool) -> None:
         """Also show the index and point-count arrays (i, i0, i1, n, nans,
@@ -450,7 +474,7 @@ class Stats2Panel(ResultsPanel):
     # --- the Array list -----------------------------------------------------
 
     def _array_names(self) -> list[str]:
-        return self.tables.columns + self._histograms()
+        return self._window_arrays() + self._histograms()
 
     def default_array(self) -> str | None:
         return self.measure_array()
@@ -460,7 +484,7 @@ class Stats2Panel(ResultsPanel):
         or FWHM's result (``_dx``), a level's crossing time (``_x``, e.g.
         ST_w0_level_p_x), else the first that isn't the baseline, e.g.
         ST_w0_max_y rather than ST_w0_bsln_y."""
-        names = [n for n in self.tables.columns
+        names = [n for n in self._window_arrays()
                  if n.startswith("ST_") and n != "ST_epoch_num"]  # not IQ_ (#499)
         for name in names:
             if name.endswith("_dx"):
@@ -485,12 +509,21 @@ class Stats2Panel(ResultsPanel):
                 if name.startswith(prefix) and not name.endswith("_edges")]
 
     def _on_array_chosen(self, name: str | None) -> None:
+        # A histogram: its own table (#671); another array: the window's
+        if self.toolfolder() is not None:
+            if self.is_histogram(name):
+                if self.tables.key != histogram_key(name):
+                    self._show_histogram_table(name)
+            elif self.tables.key != self.window_combo.currentData():
+                self._show_window_table()
         if name is not None and self.tables.selected_array() != name:
             self.tables.select_array(name)
         self._update_details()
 
     def _on_table_column_selected(self) -> None:
         # Clicking a column in either table picks that array here too
+        if getattr(self, "_filling_table", False):
+            return
         name = self.tables.selected_array()
         if name is not None and name != self.selected_array():
             self.select_array(name)

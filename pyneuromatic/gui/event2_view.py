@@ -34,7 +34,7 @@ from pyneuromatic.gui.histogram_dialog import HistogramDialog
 from pyneuromatic.gui.event2_dialogs import (EventIntervalsDialog,
                                              EventTimeHistogramDialog, EventWaveformsDialog)
 from pyneuromatic.gui.results_panel import ResultsPanel
-from pyneuromatic.gui.results_tables import ResultsTables
+from pyneuromatic.gui.results_tables import ResultsTables, histogram_key
 from pyneuromatic.tools.nm_tool_event import (
     NMToolEvent, waveforms_home, waveforms_in_subfolder, waveforms_of,
     waveforms_prefix_of)
@@ -47,7 +47,7 @@ TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS = "waveforms", "rejected waveforms"
 
 
 # ... and a histogram's (#670): "histogram:H_EV_intervals", a row per bin
-TABLE_HISTOGRAM = "histogram:"
+# (ResultsTables', as Stats2's and Spike2's, #671)
 # ... and a template matching run's template (#673), a row per point
 TABLE_TEMPLATE = "template"
 TEMPLATE_ARRAY = "EV_template"
@@ -56,12 +56,6 @@ TEMPLATE_ARRAY = "EV_template"
 def _is_waveforms_key(key) -> bool:
     return key in (TABLE_WAVEFORMS, TABLE_REJECTED_WAVEFORMS)
 
-
-def _histogram_of_key(key) -> str | None:
-    """The histogram a table *key* shows (e.g. "H_EV_intervals"), or None."""
-    if isinstance(key, str) and key.startswith(TABLE_HISTOGRAM):
-        return key[len(TABLE_HISTOGRAM):]
-    return None
 
 # Each table's columns: the shorter set (the decision in #666), or all
 # (Settings › Event › "Event2: all event table columns", with each time's y)
@@ -109,9 +103,6 @@ class EventTables(ResultsTables):
                         else SHORT_REJECT_COLUMNS)
 
     def _column_names(self, toolfolder: NMToolFolder, key, **_options) -> list[str]:
-        histogram = _histogram_of_key(key)
-        if histogram is not None:
-            return [histogram] if histogram in toolfolder.data else []
         if key == TABLE_TEMPLATE:
             return [TEMPLATE_ARRAY] if TEMPLATE_ARRAY in toolfolder.data else []
         if _is_waveforms_key(key):  # a column each (#670)
@@ -124,9 +115,6 @@ class EventTables(ResultsTables):
         return [name for name in EVENT_ROW_ARRAYS if name in toolfolder.data]
 
     def _title(self, toolfolder: NMToolFolder, key) -> str:
-        histogram = _histogram_of_key(key)
-        if histogram is not None:
-            return f"{toolfolder.name}  {histogram} (a row per bin)"
         if key == TABLE_TEMPLATE:
             return f"{toolfolder.name}  {TEMPLATE_ARRAY} (the template matched)"
         if _is_waveforms_key(key):
@@ -151,17 +139,6 @@ class EventTables(ResultsTables):
         return None
 
     def _rows(self, toolfolder: NMToolFolder, key) -> list[str]:
-        histogram = _histogram_of_key(key)
-        if histogram is not None:  # each bin's left edge
-            data = toolfolder.data.get(histogram)
-            if data is None or data.nparray is None:
-                return []
-            edges = toolfolder.data.get(f"{histogram}_edges")  # unequal bins only
-            if edges is not None and edges.nparray is not None:
-                lefts = edges.nparray[:len(data.nparray)]
-            else:
-                lefts = data.xscale.start + data.xscale.delta * np.arange(len(data.nparray))
-            return [self._value_text(x) for x in lefts]
         if key == TABLE_TEMPLATE:  # each point's time
             data = toolfolder.data.get(TEMPLATE_ARRAY)
             if data is None or data.nparray is None:
@@ -194,9 +171,6 @@ class EventTables(ResultsTables):
         return rows
 
     def _header(self, name: str, key) -> str:
-        if _histogram_of_key(key) is not None:  # count, or probability
-            data = self.toolfolder.data.get(name) if self.toolfolder is not None else None
-            return (data.yscale.label if data is not None else "") or "count"
         if key == TABLE_TEMPLATE:
             return "template"
         if _is_waveforms_key(key):  # EVT_A0: A0
@@ -207,11 +181,8 @@ class EventTables(ResultsTables):
 
     def _cell_value(self, name: str, value):
         # Counts and epochs are whole numbers (their arrays are float, for
-        # NaN), as are a count histogram's (not its rate, probability)
+        # NaN); a histogram's: ResultsTables' (#671)
         whole = name.endswith(("_count", "_epoch"))
-        if name.startswith("H_EV") and self.toolfolder is not None:
-            data = self.toolfolder.data.get(name)
-            whole = data is not None and str(data.yscale.label).lower() == "count"
         if whole and np.isfinite(value) and float(value).is_integer():
             return int(value)
         return value
@@ -342,7 +313,7 @@ class Event2Panel(ResultsPanel):
         if rejected is not None:
             return TABLE_REJECTED_WAVEFORMS if rejected else TABLE_WAVEFORMS
         if self.is_histogram(name):  # its own table, a row per bin
-            return TABLE_HISTOGRAM + name
+            return histogram_key(name)
         if name == TEMPLATE_ARRAY:
             return TABLE_TEMPLATE
         if name.startswith("EVR_"):
