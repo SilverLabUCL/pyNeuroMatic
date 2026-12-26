@@ -18,6 +18,23 @@ from pyneuromatic.gui import table_format
 from pyneuromatic.tools.nm_tool_folder import NMToolFolder
 
 
+# A saved histogram's table (#670, #671): key "histogram:H_<array>", a row
+# per bin, in every tool's tables (Stats2, Spike2, Event2)
+TABLE_HISTOGRAM = "histogram:"
+
+
+def histogram_key(name: str) -> str:
+    """The table key of histogram *name* (e.g. "histogram:H_SP_ISI")."""
+    return TABLE_HISTOGRAM + name
+
+
+def histogram_of_key(key) -> str | None:
+    """The histogram a table *key* shows (e.g. "H_SP_ISI"), or None."""
+    if isinstance(key, str) and key.startswith(TABLE_HISTOGRAM):
+        return key[len(TABLE_HISTOGRAM):]
+    return None
+
+
 def value_text(value, decimals: int | None) -> str:
     """Plain text for a value (NaN always as "NaN"), to *decimals* places
     (None: 6 significant digits, as Fit2's); a whole number as it is."""
@@ -39,7 +56,8 @@ class ResultsTables(QtWidgets.QWidget):
 
     Subclasses override :meth:`_column_names` (the arrays shown), and may
     override :meth:`_rows` (the row names), :meth:`_header` (a column's
-    text) and :meth:`_title`.
+    text) and :meth:`_title`. A histogram's key (:func:`histogram_key`):
+    its own table here, for every tool (#671).
     """
 
     # Decimal places of a new table's values; each table's own is
@@ -61,6 +79,7 @@ class ResultsTables(QtWidgets.QWidget):
     column_selected = QtCore.pyqtSignal()
 
     toolfolder = None  # the results folder shown (set by show)
+    key = None  # the table shown (e.g. a Stats window, a histogram's key)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -162,6 +181,47 @@ class ResultsTables(QtWidgets.QWidget):
         nm_math.array_stats(values, ignore_nans=True, results=summary)
         return summary
 
+    # --- a histogram's table (#670, #671) -------------------------------------
+
+    @staticmethod
+    def _histogram(toolfolder: NMToolFolder, name: str):
+        """Histogram *name* (H_<array>) in *toolfolder*, if it has values."""
+        data = toolfolder.data.get(name)
+        return data if data is not None and isinstance(data.nparray, np.ndarray) else None
+
+    def _histogram_rows(self, toolfolder: NMToolFolder, name: str) -> list[str]:
+        """A row per bin, named by its left edge: from H_<array>_edges if
+        the bins are unequal, else the histogram's x scale."""
+        data = self._histogram(toolfolder, name)
+        if data is None:
+            return []
+        n = len(data.nparray)
+        edges = toolfolder.data.get(f"{name}_edges")  # unequal bins only
+        if edges is not None and isinstance(edges.nparray, np.ndarray):
+            lefts = edges.nparray[:n]
+        else:
+            lefts = data.xscale.start + data.xscale.delta * np.arange(n)
+        return [self._value_text(x) for x in lefts]
+
+    def _histogram_label(self, toolfolder: NMToolFolder, name: str) -> str:
+        """Its y label, e.g. "Count", "Spike probability" ("" if none)."""
+        data = self._histogram(toolfolder, name)
+        return str(data.yscale.label or "") if data is not None else ""
+
+    def _histogram_header(self, toolfolder: NMToolFolder, name: str) -> str:
+        """Its y label, capitalised as each tool's aren't (Stats':
+        "probability"): "Count", "Probability", "Spike rate (Hz)"..."""
+        label = self._histogram_label(toolfolder, name) or "Count"
+        return label[0].upper() + label[1:]
+
+    def _histogram_cell(self, toolfolder: NMToolFolder, name: str, value):
+        """A count (e.g. "Count", "Spike count") as a whole number (the
+        array is float); a rate, probability or density as it is."""
+        label = (self._histogram_label(toolfolder, name) or "Count").lower()
+        if "count" in label and np.isfinite(value) and float(value).is_integer():
+            return int(value)
+        return value
+
     # --- keeping the two tables aligned -----------------------------------
 
     def _sync_width(self, other: QtWidgets.QTableWidget, column: int, size: int) -> None:
@@ -214,6 +274,7 @@ class ResultsTables(QtWidgets.QWidget):
         """Fill both tables from *toolfolder*'s arrays for *key* (e.g. a
         window); with no *toolfolder*, empty (*message* says why)."""
         self.toolfolder = toolfolder  # what the tables show (Show in Browser)
+        self.key = key
         for table in (self.arrays_table, self.summary_table):
             table.clear()
             table.setRowCount(0)
@@ -225,12 +286,23 @@ class ResultsTables(QtWidgets.QWidget):
             self.title_label.setText("")
             self.column_selected.emit()
             return
-        self.title_label.setText(self._title(toolfolder, key))
-
-        self._columns = self._column_names(toolfolder, key, **options)
-        rows = self._rows(toolfolder, key)
-        lengths = [len(self._column_data(toolfolder, name).nparray)
-                   for name in self._columns]
+        histogram = histogram_of_key(key)
+        if histogram is not None:  # its own table, whichever tool's (#671)
+            title = f"{toolfolder.name}  {histogram} (a row per bin)"
+            self._columns = [histogram] if self._histogram(toolfolder, histogram) else []
+            rows = self._histogram_rows(toolfolder, histogram)
+            column_data = self._histogram
+            header_of = lambda name: self._histogram_header(toolfolder, name)  # noqa: E731
+            cell_of = lambda name, value: self._histogram_cell(toolfolder, name, value)  # noqa: E731
+        else:
+            title = self._title(toolfolder, key)
+            self._columns = self._column_names(toolfolder, key, **options)
+            rows = self._rows(toolfolder, key)
+            column_data = self._column_data
+            header_of = lambda name: self._header(name, key)  # noqa: E731
+            cell_of = self._cell_value
+        self.title_label.setText(title)
+        lengths = [len(column_data(toolfolder, name).nparray) for name in self._columns]
         count = max([len(rows)] + lengths)
         rows = rows + [str(i) for i in range(len(rows), count)]
         self.arrays_table.setColumnCount(len(self._columns))
@@ -243,15 +315,14 @@ class ResultsTables(QtWidgets.QWidget):
         )
 
         for column, name in enumerate(self._columns):
-            data = self._column_data(toolfolder, name)
+            data = column_data(toolfolder, name)
             units = data.yscale.units
             for table in (self.arrays_table, self.summary_table):
-                header = QtWidgets.QTableWidgetItem(self._header(name, key))
+                header = QtWidgets.QTableWidgetItem(header_of(name))
                 header.setToolTip(f"{name} ({units})" if units else name)
                 table.setHorizontalHeaderItem(column, header)
             for row, value in enumerate(data.nparray):
-                self.arrays_table.setItem(row, column,
-                                          self._value_item(self._cell_value(name, value)))
+                self.arrays_table.setItem(row, column, self._value_item(cell_of(name, value)))
             summary = self._summary(toolfolder, name)
             for row, (stat, _label) in enumerate(self.SUMMARY_ROWS):
                 self.summary_table.setItem(

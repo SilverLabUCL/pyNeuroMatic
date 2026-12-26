@@ -742,3 +742,35 @@ def test_save_to_in_settings(app):
     assert app.manager.spike.waveforms_to == "folder"
     assert app.manager.fit.curves_to == "folder"
     assert app.manager.fit.config.curves_to == "folder"
+
+
+def test_a_histograms_table(app, monkeypatch):
+    """H_SP_PST and H_SP_ISI chosen: a table of their own (#671), a row
+    per bin named by its left edge, headed by the y label; counts whole
+    numbers. Another array: its usual table again."""
+    _run_all(app)
+    panel = app.spike.spike2
+    tables = panel.tables
+    _answer(monkeypatch, panel, {"binwidth": 20.0})
+    panel.analysis_actions["pst"].trigger()
+    assert panel.selected_array() == "H_SP_PST"
+    assert tables.title_label.text() == "Spike_Record_A_All_0  H_SP_PST (a row per bin)"
+    assert tables.columns == ["H_SP_PST"]
+    assert tables.arrays_table.horizontalHeaderItem(0).text() == "Spike count"
+    rows = [tables.arrays_table.verticalHeaderItem(r).text()
+            for r in range(tables.arrays_table.rowCount())]
+    assert rows == ["0.000", "20.000", "40.000", "60.000"]
+    values = [tables.arrays_table.item(r, 0).text() for r in range(4)]
+    assert values == ["2", "3", "0", "1"]  # whole numbers
+    assert tables.summary_table.rowCount() > 0  # the usual summary below
+    # Another array: the rows table again
+    panel.select_array("SP_count")
+    assert "H_SP_PST" not in tables.columns and "SP_count" in tables.columns
+    assert tables.title_label.text() == "Spike_Record_A_All_0"
+    # ISI, as probability
+    _answer(monkeypatch, panel, {"binwidth": 10.0, "min_isi": 20.0, "max_isi": 40.0,
+                                 "output_mode": "probability"})
+    panel.analysis_actions["isi"].trigger()
+    assert tables.columns == ["H_SP_ISI"]
+    assert tables.arrays_table.horizontalHeaderItem(0).text() == "ISI probability"
+    assert tables.arrays_table.verticalHeaderItem(0).text() == "20.000"

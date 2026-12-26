@@ -409,9 +409,21 @@ def test_histograms_are_listed_after_the_windows_arrays(qtbot):
     stats2._ask_histogram = lambda name, values, units: {"bins": 3, "output": "probability"}
     stats2.histogram_dialog_action.trigger()
     names = [stats2.array_combo.itemText(i) for i in range(stats2.array_combo.count())]
-    assert names[-1] == "H_ST_w0_max_dy" and names[:-1] == stats2.tables.columns
-    assert "H_ST_w0_max_dy" not in stats2.tables.columns  # not in the Stats tables
-    assert tab.stats_tool.toolfolder.data["H_ST_w0_max_dy"].nparray.sum() == pytest.approx(1)
+    assert names[-1] == "H_ST_w0_max_dy" and names[:-1] == stats2._window_arrays()
+    histogram = tab.stats_tool.toolfolder.data["H_ST_w0_max_dy"]
+    assert histogram.nparray.sum() == pytest.approx(1)
+    # Chosen: its own table (#671), a row per bin, headed by its y label
+    tables = stats2.tables
+    assert stats2.selected_array() == "H_ST_w0_max_dy"
+    assert tables.title_label.text().endswith("  H_ST_w0_max_dy (a row per bin)")
+    assert tables.columns == ["H_ST_w0_max_dy"]
+    assert tables.arrays_table.horizontalHeaderItem(0).text() == "Probability"
+    assert tables.arrays_table.rowCount() == len(histogram.nparray)
+    # Another array: the window's table again
+    stats2.select_array("ST_w0_max_y")
+    assert tables.columns == stats2._window_arrays() and "ST_w0_max_y" in tables.columns
+    assert tables.selected_array() == "ST_w0_max_y"
+    stats2.select_array("H_ST_w0_max_dy")
     # Summary: its notes (source, bins, output)
     text = stats2.details.toPlainText()
     assert text.startswith("H_ST_w0_max_dy  (probability, x in mV)")
@@ -544,7 +556,7 @@ def test_browser_shows_new_results_folder_after_run(qtbot):
 def test_the_measurement_array(qtbot, monkeypatch, names, measure):
     _manager, _folder, window = _stats_window(qtbot)
     stats2 = window.tool_tabs["Stats"].stats2
-    monkeypatch.setattr(type(stats2.tables), "columns", property(lambda self: names))
+    monkeypatch.setattr(stats2, "_window_arrays", lambda: names)
     assert stats2.measure_array() == measure
 
 
