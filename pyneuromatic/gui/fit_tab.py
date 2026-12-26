@@ -1206,7 +1206,7 @@ class FitToolTab(SelectionRunTab):
         self.fit2_subfolder_action.setEnabled(chosen)
 
     def review(self, name: str) -> None:
-        """Edit Fit subfolder *name* in Fit1 (Fit2's Edit in Fit1…)."""
+        """Edit Fit subfolder *name* in Fit1 (Fit2's Edit in Fit1)."""
         self._refresh_review_combo(select=name)
         index = self.review_combo.findData(name)
         if index < 0:
@@ -1343,7 +1343,7 @@ class FitToolTab(SelectionRunTab):
         self._update_subfolder_actions()
         self._show_subfolder_kind()
         if name is not None and not self.review_box.isChecked():
-            self.review_box.setChecked(True)  # chosen (Edit in Fit1…): edited
+            self.review_box.setChecked(True)  # chosen (Edit in Fit1): edited
             return
         if self.review_box.isChecked():
             self._apply_run_settings()
@@ -1518,7 +1518,7 @@ class FitToolTab(SelectionRunTab):
         self.fit2.show_subfolder_in_browser(self.reviewed())
 
     def show_in_fit2(self) -> None:
-        """Show in Fit2: the subfolder edited, in Fit2 (as Edit in Fit1…'s
+        """Show in Fit2: the subfolder edited, in Fit2 (as Edit in Fit1's
         counterpart)."""
         reviewed = self.reviewed()
         if reviewed is not None:

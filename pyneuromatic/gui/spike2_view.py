@@ -149,7 +149,7 @@ class Spike2Panel(ResultsPanel):
     EXAMPLE_ARRAY = "SP_count"
     EPOCH_ARRAY = "SP_epoch_num"  # Plot x: epoch, as Stats2
 
-    # Folder ⋯ › Edit in Spike1…: the subfolder's name (#602), as Fit2's
+    # Folder ⋯ › Edit in Spike1: the subfolder's name (#602), as Fit2's
     review_requested = QtCore.pyqtSignal(str)
 
     def __init__(self, manager: NMManager, tool: Any,
@@ -157,7 +157,7 @@ class Spike2Panel(ResultsPanel):
         super().__init__(manager, parent)
         self._tool = tool  # NMToolSpike: reads a subfolder's raster
         # Edit its spikes trace by trace, in Spike1 (#602)
-        self.review_action = QtGui.QAction("Edit in Spike1…", self.folder_menu)
+        self.review_action = QtGui.QAction("Edit in Spike1", self.folder_menu)
         self.review_action.setToolTip(
             "Edit the subfolder in Spike1: step through its traces with < >, to "
             "detect, save, add, delete or clear spikes")

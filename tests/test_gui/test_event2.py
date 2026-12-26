@@ -162,10 +162,15 @@ def test_updated_after_event1_edits(app):
     panel = tab.event2
     panel.select_array("EV_count")
     assert tab.event2.tables.arrays_table.item(0, 0).text() == "3"
-    # Edit in Event1… (Folder ⋯): Event1, the subfolder edited
+    # Edit in Event1 (Folder ⋯): Event1, the subfolder edited
+    app.selection_model.update(epoch=app.folder.dataseries["Record"].epochs["E2"])
     panel.review_action.trigger()
     assert tab.mode_tabs.currentWidget() is tab.event1_page
     assert tab.reviewed() is tf
+    # From its first event: E0's first (the first trace's)
+    assert app.plot_widget.shown_trace.name == "RecordA0"
+    shown = tab.shown_event()
+    assert shown is not None and shown["x"] == tab.events()[0]["x"]
     tab.set_config_option("find_next_after_deleting", False)
     app.selection_model.update(epoch=app.folder.dataseries["Record"].epochs["E0"])
     tab.step_event("first")
@@ -187,7 +192,7 @@ def test_folder_menu(app, monkeypatch):
     assert panel.toolfolder().name == "Event_Mine"
     assert app.event.review_combo.findData("Event_Mine") >= 0  # Event1 follows
     texts = [a.text() for a in panel.folder_menu.actions() if a.text()]
-    assert texts[0] == "Edit in Event1…"
+    assert texts[0] == "Edit in Event1"
 
 
 # --- Waveforms... (#670) ----------------------------------------------------------
@@ -490,3 +495,13 @@ def test_histogram_of_the_chosen_array(app, monkeypatch):
     panel.histogram_action.trigger()
     assert panel.selected_array() == "H_EV_count"
     assert _arrays(panel)[-2:] == ["H_EV_peak", "H_EV_count"]  # the H_ group
+
+
+def test_table_titles_say_accepted_or_rejected(app):
+    tf = _run(app)
+    panel = app.event.event2
+    title = panel.tables.title_label.text
+    panel.select_array("EV_x")
+    assert title() == f"{tf.name}  accepted events (a row each)"
+    panel.select_array("EVR_x")
+    assert title() == f"{tf.name}  rejected events (a row each)"

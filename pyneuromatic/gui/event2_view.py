@@ -8,7 +8,7 @@ column against the event number, a row array against its epochs (Plot x:
 epoch or row index); Raster plots each event's time against its epoch (the
 default after a run). Table shows the subfolder's tables in the Table
 panel: Events, Rejected or Epochs, as the chosen array's, with a summary
-below. Folder ⋯ › Edit in Event1… edits the subfolder in Event1 (#662).
+below. Folder ⋯ › Edit in Event1 edits the subfolder in Event1 (#662).
 
 Array ⋯ › Waveforms... (#670) saves each event's waveform as a data series
 (EVT_; the rejected events' xEVT_), listed as one entry in the Array list,
@@ -131,11 +131,11 @@ class EventTables(ResultsTables):
             return f"{toolfolder.name}  {TEMPLATE_ARRAY} (the template matched)"
         if _is_waveforms_key(key):
             rejected = key == TABLE_REJECTED_WAVEFORMS
-            what = "rejected event" if rejected else "event"
+            what = "rejected event" if rejected else "accepted event"
             return (f"{toolfolder.name}  {waveforms_prefix_of(toolfolder, rejected)} "
                     f"{what} waveforms (a column each)")
         if key == TABLE_EVENTS:
-            return f"{toolfolder.name}  events (a row per event)"
+            return f"{toolfolder.name}  accepted events (a row each)"
         if key == TABLE_REJECTED:
             return f"{toolfolder.name}  rejected events (a row each)"
         return f"{toolfolder.name}  epochs (a row per epoch)"
@@ -227,17 +227,17 @@ class Event2Panel(ResultsPanel):
     EXAMPLE_ARRAY = "EV_reject_count"
     EPOCH_ARRAY = "EV_epoch_num"  # a row array's Plot x: epoch
 
-    # Folder ⋯ › Edit in Event1…: the subfolder's name, as Spike2's
+    # Folder ⋯ › Edit in Event1: the subfolder's name, as Spike2's
     review_requested = QtCore.pyqtSignal(str)
 
     def __init__(self, manager: NMManager, tool: Any,
                  parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(manager, parent)
         self._tool = tool  # NMToolEvent
-        self.review_action = QtGui.QAction("Edit in Event1…", self.folder_menu)
+        self.review_action = QtGui.QAction("Edit in Event1", self.folder_menu)
         self.review_action.setToolTip(
-            "Edit the subfolder in Event1: step through its events with < >, to "
-            "save, reject or delete them")
+            "Edit the subfolder in Event1, from its first event: step through its "
+            "events with < >, to accept, reject or delete them")
         self.folder_menu.insertAction(self.rename_folder_action, self.review_action)
         self.folder_menu.insertSeparator(self.rename_folder_action)
         self.review_action.triggered.connect(self._request_review)

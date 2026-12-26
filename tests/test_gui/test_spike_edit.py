@@ -323,7 +323,7 @@ def test_a_real_drag_from_the_threshold_line_selects_spikes(app, qtbot):
 
 
 def test_edit_in_spike1_from_spike2(app, monkeypatch):
-    """Spike2's Folder ⋯ › Edit in Spike1… (#602), as Fit2's: that subfolder,
+    """Spike2's Folder ⋯ › Edit in Spike1 (#602), as Fit2's: that subfolder,
     Edit on, Spike1 shown."""
     tab = app.tab
     monkeypatch.setattr(tab, "_confirm", lambda title, text: True)
@@ -333,7 +333,7 @@ def test_edit_in_spike1_from_spike2(app, monkeypatch):
     spike2 = tab.spike2
     tab.mode_tabs.setCurrentWidget(spike2)
     texts = [a.text() for a in spike2.folder_menu.actions() if a.text()]
-    assert texts[0] == "Edit in Spike1…"
+    assert texts[0] == "Edit in Spike1"
     spike2.show_toolfolder(app.demo.toolfolders[first])
     assert spike2.review_action.isEnabled()
     spike2.review_action.trigger()
