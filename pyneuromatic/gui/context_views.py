@@ -459,6 +459,9 @@ class ChannelTableModel(QtCore.QAbstractTableModel):
         self._rows = 0
         self._channel = None  # shown with this channel's filters and transforms
         self._transformed: dict[tuple[int, str], Any] = {}  # (array, steps): values
+        # Each column's data series whose lock protects it, found once (#698:
+        # flags() is asked for every row of a column selected)
+        self._guards: dict[int, list] = {}
 
     @property
     def arrays(self) -> list[NMData]:
@@ -469,6 +472,7 @@ class ChannelTableModel(QtCore.QAbstractTableModel):
         self._columns = [d for d in arrays if d.nparray is not None]
         self._rows = max((d.nparray.size for d in self._columns), default=0)
         self._transformed.clear()
+        self._guards.clear()
         self.endResetModel()
 
     @property
@@ -541,26 +545,49 @@ class ChannelTableModel(QtCore.QAbstractTableModel):
         return text
 
     @staticmethod
-    def is_locked(data: NMData) -> bool:
-        """True if *data* belongs to a locked data series."""
+    def guarding_series(data: NMData) -> list:
+        """The data series whose lock protects *data*: those it's in, and
+        those whose x array it is (protected as their arrays are)."""
         container = getattr(data._parent, "data", None)
         if container is None or data.name not in container:
-            return False
-        # The x array of a locked series is protected as the series' arrays are
-        return (any(ds.locked for ds in container.dataseries_of(data.name))
-                or container.locked_xarray_series(data.name) is not None)
+            return []
+        return container.dataseries_of(data.name) + container.xarray_series(data.name)
+
+    @classmethod
+    def is_locked(cls, data: NMData) -> bool:
+        """True if *data* belongs to a locked data series."""
+        return any(ds.locked for ds in cls.guarding_series(data))
+
+    def _column_locked(self, column: int) -> bool:
+        """Whether column *column*'s array is locked: its series found once,
+        their lock read each time (so locking one applies at once)."""
+        guards = self._guards.get(column)
+        if guards is None:
+            guards = self._guards[column] = self.guarding_series(self._columns[column - 1])
+        return any(ds.locked for ds in guards)
 
     def _editable(self, index: QtCore.QModelIndex) -> bool:
         if not index.isValid() or index.column() == 0 or self._channel is not None:
             return False  # transformed values can't be edited
         data = self._columns[index.column() - 1]
-        return index.row() < data.nparray.size and not self.is_locked(data)
+        return index.row() < data.nparray.size and not self._column_locked(index.column())
+
+    # A table model's own flags (QAbstractTableModel's), and editable
+    _CELL_FLAGS = (QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled
+                   | QtCore.Qt.ItemFlag.ItemNeverHasChildren)
+    _EDITABLE_FLAGS = _CELL_FLAGS | QtCore.Qt.ItemFlag.ItemIsEditable
 
     def flags(self, index: QtCore.QModelIndex) -> QtCore.Qt.ItemFlag:
-        flags = super().flags(index)
-        if self._editable(index):
-            flags |= QtCore.Qt.ItemFlag.ItemIsEditable
-        return flags
+        # Asked for every row of a column selected (#698), so as little as can
+        # be (as _editable, inline): a column's lock found once
+        if not index.isValid():
+            return QtCore.Qt.ItemFlag.NoItemFlags
+        column = index.column()
+        if column == 0 or self._channel is not None:
+            return self._CELL_FLAGS
+        if index.row() >= self._columns[column - 1].nparray.size:
+            return self._CELL_FLAGS  # past its end
+        return self._CELL_FLAGS if self._column_locked(column) else self._EDITABLE_FLAGS
 
     def setData(
         self,
@@ -625,8 +652,10 @@ class ChannelTableModel(QtCore.QAbstractTableModel):
     def refresh(self) -> None:
         """Redraw every cell (e.g. after the NaN setting changes); arrays
         made longer or shorter (e.g. Main's Delete Points, #559): their rows
-        again; values changed: transformed again."""
+        again; values changed: transformed again; the series guarding each
+        column found again."""
         self._transformed.clear()
+        self._guards.clear()
         rows = max((d.nparray.size for d in self._columns
                     if d.nparray is not None), default=0)
         if rows != self._rows:
