@@ -266,6 +266,13 @@ class StatsTables(ResultsTables):
         names += [name for name in toolfolder.data.keys() if name.startswith(f"IQ_{prefix}")]
         return names
 
+    def _export_rows(self, toolfolder: NMToolFolder, key) -> str | None:
+        """The rows' data names (ST_data_names, or ST_<window>_data before)."""
+        for name in ("ST_data_names", f"ST_{key}_data"):
+            if name in toolfolder.data:
+                return name
+        return None
+
     @staticmethod
     def _row_labels(toolfolder: NMToolFolder, window: str) -> list[str]:
         """The rows' data array names: ST_data_names (#476), or ST_{window}_data

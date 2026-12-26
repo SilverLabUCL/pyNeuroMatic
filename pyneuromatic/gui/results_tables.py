@@ -181,6 +181,24 @@ class ResultsTables(QtWidgets.QWidget):
         nm_math.array_stats(values, ignore_nans=True, results=summary)
         return summary
 
+    # --- Export… (#610) -------------------------------------------------------
+
+    def export_rows(self) -> str | None:
+        """The row column of the table shown, for export_table: "x" (the
+        first column's x), the array naming the rows (e.g. ST_data_names), or
+        None (numbered); a histogram's: its bins' left edges."""
+        toolfolder, key = self.toolfolder, self.key
+        if toolfolder is None:
+            return None
+        histogram = histogram_of_key(key)
+        if histogram is not None:
+            return f"{histogram}_edges" if f"{histogram}_edges" in toolfolder.data else "x"
+        return self._export_rows(toolfolder, key)
+
+    def _export_rows(self, toolfolder: NMToolFolder, key) -> str | None:
+        """As :meth:`export_rows`, for the tool's own tables (None here)."""
+        return None
+
     # --- a histogram's table (#670, #671) -------------------------------------
 
     @staticmethod

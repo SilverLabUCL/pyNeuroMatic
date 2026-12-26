@@ -26,7 +26,10 @@ from pyneuromatic.core.nm_dataseries import NMDataSeries, NMDataSeriesContainer
 from pyneuromatic.core.nm_notes import NMNotes
 from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.core.nm_object_container import NMObjectContainer
+import pyneuromatic.core.nm_command_history as nmch
 import pyneuromatic.core.nm_configurations as nmc
+import pyneuromatic.core.nm_history as nmh
+from pyneuromatic.core.nm_table_export import write_table
 import pyneuromatic.core.nm_utilities as nmu
 
 
@@ -248,6 +251,51 @@ class NMToolFolder(NMObject):
                 link(ep, data)
 
         return ds
+
+    def _array(self, name: str) -> NMData | None:
+        """Array *name*: this subfolder's, else its folder's (e.g. Spike's
+        waveforms, #617)."""
+        data = self.data.get(name)
+        if data is None:
+            folder_data = getattr(self._parent, "data", None)
+            data = folder_data.get(name) if folder_data is not None else None
+        return data
+
+    @nmch.records_command
+    def export_table(self, path: str, names: list[str], rows: str | None = None,
+                     fmt: str | None = None, quiet: bool = nmc.QUIET) -> tuple[int, int]:
+        """Write arrays *names* as a table's columns to file *path* (#610):
+        CSV, or tab-separated text (.tsv, .txt), as the Table's ⋯ ›
+        Export… does for a tool's tables (Stats2, Spike2, Event2, Fit2).
+
+        Args:
+            path: The file (overwritten).
+            names: The arrays, a column each: this subfolder's, else its
+                folder's (e.g. waveforms).
+            rows: The row column: "x" (the first array's x values), an
+                array labelling the rows (e.g. "ST_data_names", a
+                histogram's "H_..._edges"), or None.
+            fmt: "csv" or "tsv"; None: by the suffix.
+
+        Returns:
+            (columns, rows) written.
+        """
+        arrays = []
+        for name in names:
+            data = self._array(name)
+            if data is None:
+                raise ValueError(f"{self.name}: no array {name!r}")
+            arrays.append(data)
+        shape = write_table(path, arrays, rows=rows, lookup=self._array, fmt=fmt)
+        nmh.history("exported %d columns x %d rows to %s" % (*shape, path),
+                    path=self.history_path, quiet=quiet)
+        parent = getattr(self._parent, "_nm_cmd_path", None)
+        if parent is not None:
+            nmch.add_nm_command("%s.toolfolders[%r].export_table(%r, %r%s%s)" % (
+                parent, self.name, str(path), list(names),
+                f", rows={rows!r}" if rows is not None else "",
+                f", fmt={fmt!r}" if fmt is not None else ""))
+        return shape
 
 
 class NMToolFolderContainer(NMObjectContainer):

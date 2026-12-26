@@ -89,14 +89,15 @@ def test_after_a_run_event2_and_its_raster(app):
 def test_the_array_list_by_table(app):
     tf = _run(app)
     panel = app.event.event2
-    events = ["EV_x", "EV_onset", "EV_peak", "EV_epoch", "EV_intervals"]  # no amplitude (#668)
-    rejected = ["EVR_x", "EVR_onset", "EVR_peak", "EVR_epoch"]
+    # The epoch first, then the time; no amplitude (#668)
+    events = ["EV_epoch", "EV_x", "EV_onset", "EV_peak", "EV_intervals"]
+    rejected = ["EVR_epoch", "EVR_x", "EVR_onset", "EVR_peak"]
     rows = ["EV_count", "EV_reject_count", "EV_rate"]
     assert _arrays(panel) == events + rows + rejected  # the shorter set; EV_, then EVR_
     # Settings › Event: every column
     app.event.set_config_option("table_all_columns", True)
     assert _arrays(panel)[:8] == ["EV_" + c for c in (
-        "x", "y", "onset", "onset_y", "peak", "peak_y", "base", "epoch")]
+        "epoch", "x", "y", "onset", "onset_y", "peak", "peak_y", "base")]
     assert app.manager.event.config.table_all_columns
     assert tf.name == panel.toolfolder().name
 
@@ -124,11 +125,11 @@ def test_the_tables(app):
     tables = panel.tables
     assert app.table_panel.tool_page("Event") is tables
     panel.select_array("EV_peak")  # Events: a row per event
-    assert tables.columns == ["EV_x", "EV_onset", "EV_peak", "EV_epoch", "EV_intervals"]
+    assert tables.columns == ["EV_epoch", "EV_x", "EV_onset", "EV_peak", "EV_intervals"]
     headers = [tables.arrays_table.horizontalHeaderItem(c).text() for c in range(4)]
-    assert headers == ["time", "onset", "peak", "epoch"]
+    assert headers == ["epoch", "time", "onset", "peak"]
     assert tables.arrays_table.rowCount() == 6
-    assert tables.arrays_table.item(3, 3).text() == "1"  # an epoch: whole
+    assert tables.arrays_table.item(3, 0).text() == "1"  # an epoch: whole
     assert tables.selected_array() == "EV_peak"
     panel.select_array("EV_rate")  # Epochs: a row per epoch, by data name
     assert tables.columns == ["EV_count", "EV_reject_count", "EV_rate"]
@@ -136,7 +137,8 @@ def test_the_tables(app):
     assert rows == ["RecordA0", "RecordA1", "RecordA2"]
     assert tables.arrays_table.item(0, 0).text() == "3"
     panel.select_array("EVR_x")  # Rejected: none
-    assert tables.columns[0] == "EVR_x" and tables.arrays_table.rowCount() == 0
+    assert tables.columns[:2] == ["EVR_epoch", "EVR_x"]
+    assert tables.arrays_table.rowCount() == 0
     # The decimals: Settings › Event
     panel.select_array("EV_peak")
     app.event.set_config_option("decimals", 1)

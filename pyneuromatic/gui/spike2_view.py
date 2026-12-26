@@ -132,6 +132,14 @@ class SpikeTables(ResultsTables):
             return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
         return name[len("SP_"):]
 
+    def _export_rows(self, toolfolder: NMToolFolder, key) -> str | None:
+        """The epochs' data names; the waveforms' times; the raster's: none."""
+        if key == TABLE_RASTER:
+            return None
+        if key == TABLE_WAVEFORMS:
+            return "x"
+        return "SP_data_names" if "SP_data_names" in toolfolder.data else None
+
     def _cell_value(self, name: str, value):
         # A count is a whole number (its array is float, for NaN rows)
         if name == "SP_count" and np.isfinite(value) and float(value).is_integer():

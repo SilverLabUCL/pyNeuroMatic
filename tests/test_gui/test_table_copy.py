@@ -40,7 +40,8 @@ def _copied(app):
 def test_menu(app):
     panel = app.table_panel
     texts = [a.text() for a in panel.table_menu.actions() if a.text()]
-    assert texts == ["Copy", "Copy All", "Paste", "Show in Browser", "Show Transformed",
+    assert texts == ["Copy", "Copy All", "Export…", "Paste", "Show in Browser",
+                     "Show Transformed",
                      "Include Column Names", "Include x Values / Row Names"]
     assert panel.copy_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy)
     assert panel.paste_action.shortcut() == QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Paste)
