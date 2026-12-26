@@ -59,9 +59,9 @@ def _is_waveforms_key(key) -> bool:
 
 # Each table's columns: the shorter set (the decision in #666), or all
 # (Settings › Event › "Event2: all event table columns", with each time's y)
-# No amplitude (#668); the intervals (#670)
-SHORT_EVENT_COLUMNS = ("x", "onset", "peak", "epoch", "intervals")
-SHORT_REJECT_COLUMNS = ("x", "onset", "peak", "epoch")
+# No amplitude (#668); the intervals (#670); the epoch first, then the time
+SHORT_EVENT_COLUMNS = ("epoch", "x", "onset", "peak", "intervals")
+SHORT_REJECT_COLUMNS = ("epoch", "x", "onset", "peak")
 EVENT_ROW_ARRAYS = ("EV_count", "EV_reject_count", "EV_rate")
 
 # Column headers (the array names less their prefix, but clearer)
@@ -72,6 +72,8 @@ _HEADERS = {"x": "time", "y": "time y", "onset": "onset", "onset_y": "onset y",
 
 
 def _columns(toolfolder: NMToolFolder, prefix: str, columns) -> list[str]:
+    """*prefix* + *columns* the subfolder has, the epoch's first."""
+    columns = ["epoch"] + [c for c in columns if c != "epoch"]
     return [prefix + c for c in columns if prefix + c in toolfolder.data]
 
 
@@ -178,6 +180,15 @@ class EventTables(ResultsTables):
             return f"{parsed[1]}{parsed[2]}" if parsed is not None else name
         short = name.split("_", 1)[1] if "_" in name else name
         return _HEADERS.get(short, short)
+
+    def _export_rows(self, toolfolder: NMToolFolder, key) -> str | None:
+        """The epochs' data names; the waveforms' and template's times; the
+        event and rejection tables': none (numbered)."""
+        if key in (TABLE_EVENTS, TABLE_REJECTED):
+            return None
+        if _is_waveforms_key(key) or key == TABLE_TEMPLATE:
+            return "x"
+        return "EV_data_names" if "EV_data_names" in toolfolder.data else None
 
     def _cell_value(self, name: str, value):
         # Counts and epochs are whole numbers (their arrays are float, for

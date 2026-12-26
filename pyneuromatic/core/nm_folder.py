@@ -1162,6 +1162,55 @@ class NMFolder(NMObject):
         return ds
 
     @nmch.records_command
+    def export_table(self, path: str, names: list[str], rows: str | None = "x",
+                     transform: tuple[str, str] | None = None, fmt: str | None = None,
+                     quiet: bool = nmc.QUIET) -> tuple[int, int]:
+        """Write arrays *names* as a table's columns to file *path* (#610):
+        CSV, or tab-separated text (.tsv, .txt), as the Data table's ⋯ ›
+        Export… does.
+
+        Args:
+            path: The file (overwritten).
+            names: The folder's arrays, a column each.
+            rows: The row column: "x" (the first array's x values, the
+                default), an array labelling the rows, or None.
+            transform: (data series, channel), e.g. ("Record", "A"): the
+                values with that channel's filters and transforms (the
+                Data table's Show Transformed).
+            fmt: "csv" or "tsv"; None: by the suffix.
+
+        Returns:
+            (columns, rows) written.
+        """
+        from pyneuromatic.core.nm_table_export import write_table
+        arrays = []
+        for name in names:
+            data = self.data.get(name)
+            if data is None:
+                raise ValueError(f"{self.name}: no array {name!r}")
+            arrays.append(data)
+        values = None
+        if transform is not None:
+            series = self.dataseries.get(transform[0])
+            channel = series.channels.get(transform[1]) if series is not None else None
+            if channel is None:
+                raise ValueError(f"{self.name}: no channel {transform[1]!r} of "
+                                 f"{transform[0]!r}")
+            if channel.transform_on:
+                def values(data):
+                    return channel.transformed(data).nparray
+        shape = write_table(path, arrays, rows=rows, lookup=self.data.get,
+                            values=values, fmt=fmt)
+        nmh.history("exported %d columns x %d rows to %s" % (*shape, path),
+                    path=self.history_path, quiet=quiet)
+        nmch.add_nm_command("%s.export_table(%r, %r%s%s%s)" % (
+            self._nm_cmd_path, str(path), list(names),
+            f", rows={rows!r}" if rows != "x" else "",
+            f", transform={tuple(transform)!r}" if transform is not None else "",
+            f", fmt={fmt!r}" if fmt is not None else ""))
+        return shape
+
+    @nmch.records_command
     def remove_dataseries(
         self,
         prefix: str,

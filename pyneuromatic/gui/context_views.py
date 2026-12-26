@@ -6,6 +6,8 @@ Both panels have a tab bar of channel views (A, B, ...) followed by tool views
 from __future__ import annotations
 
 import math
+import os
+import re
 import warnings
 from typing import Any
 
@@ -784,6 +786,11 @@ class TablePanel(QtWidgets.QWidget):
         self.copy_action.triggered.connect(self.copy_selection)
         self.copy_all_action = self.table_menu.addAction("Copy All")
         self.copy_all_action.triggered.connect(self.copy_all)
+        self.export_action = self.table_menu.addAction("Export…")
+        self.export_action.setToolTip(
+            "Save the whole table shown to a file: CSV, or tab-separated text "
+            "(the results, not the summary)")
+        self.export_action.triggered.connect(lambda _checked=False: self.export())
         self.paste_action = self.table_menu.addAction("Paste")
         self.paste_action.setShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Paste))
         self.paste_action.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -817,8 +824,13 @@ class TablePanel(QtWidgets.QWidget):
         self.menu_button.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
         menu_row = QtWidgets.QHBoxLayout()
         menu_row.addWidget(self.menu_button)
+        # What Export… did, e.g. "Exported 3 columns x 200 rows to x.csv"
+        self.status_label = QtWidgets.QLabel("", self)
+        self.status_label.setStyleSheet("color: gray;")
+        menu_row.addWidget(self.status_label)
         menu_row.addStretch(1)
         layout.addLayout(menu_row)
+        self._export_dir = ""  # the folder last exported to
 
         self.stack = QtWidgets.QStackedWidget(self)
         layout.addWidget(self.stack, stretch=1)
@@ -900,6 +912,76 @@ class TablePanel(QtWidgets.QWidget):
             self.copy_selection()
         elif hasattr(page, "table_text"):
             QtWidgets.QApplication.clipboard().setText(page.table_text())
+
+    # --- Export… (#610) -----------------------------------------------------
+
+    def export_spec(self) -> tuple[Any, list[str], dict, str] | None:
+        """What Export… writes from the table shown: (the folder or tool
+        subfolder whose export_table writes it, the arrays, its options, the
+        title for the file's name); None if nothing is shown."""
+        page = self.stack.currentWidget()
+        if page is self.channel_table:
+            arrays = self.channel_table.model.arrays
+            folder = getattr(arrays[0], "_parent", None) if arrays else None
+            if folder is None or not hasattr(folder, "export_table"):
+                return None
+            options: dict = {}
+            channel = self.channel_table.model.transform_channel
+            if channel is not None:  # Show Transformed: as shown
+                for series in folder.dataseries.values():
+                    for name, ch in series.channels.items():
+                        if ch is channel:
+                            options["transform"] = (series.name, name)
+            return (folder, [d.name for d in arrays], options,
+                    self.channel_table.title_label.text())
+        toolfolder = getattr(page, "toolfolder", None)
+        if toolfolder is None or not getattr(page, "columns", None):
+            return None
+        return (toolfolder, page.columns, {"rows": page.export_rows()},
+                page.title_label.text())
+
+    @staticmethod
+    def export_file_name(title: str) -> str:
+        """A file name from a table's title, e.g. "Fit_Exp_0  FT_Tau":
+        Fit_Exp_0_FT_Tau (what's after ":" or in parentheses left out)."""
+        title = re.sub(r"\(.*?\)", "", title.split(":", 1)[0])
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", title).strip("_.")
+        return name or "table"
+
+    def export(self) -> str | None:
+        """Export…: the whole table shown, to a file chosen (CSV or
+        tab-separated); a command (export_table). Returns the file, or None
+        (cancelled, or nothing to export)."""
+        spec = self.export_spec()
+        if spec is None:
+            self._show_message("Export", "There's no table to export.")
+            return None
+        owner, names, options, title = spec
+        suggested = os.path.join(self._export_dir, self.export_file_name(title) + ".csv")
+        path = self._ask_export_path(suggested)
+        if not path:
+            return None
+        self._export_dir = os.path.dirname(path)
+        try:
+            columns, rows = owner.export_table(path, names, **options)
+        except Exception as error:  # e.g. a file that can't be written
+            self._show_message("Export", f"Not exported: {error}")
+            return None
+        self.status_label.setText(
+            f"Exported {columns} column{'s' if columns != 1 else ''} \u00d7 {rows} "
+            f"row{'s' if rows != 1 else ''} to {os.path.basename(path)}")
+        self.status_label.setToolTip(path)
+        return path
+
+    def _ask_export_path(self, suggested: str) -> str:
+        """The file to export to ("" if cancelled; replaced in tests): CSV,
+        or tab-separated (.tsv, else .txt), as the name's suffix says."""
+        path, chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export Table", suggested,
+            "CSV (*.csv);;Tab-separated text (*.tsv *.txt)")
+        if path and not os.path.splitext(path)[1]:
+            path += ".tsv" if chosen.startswith("Tab") else ".csv"
+        return path
 
     # --- right-click: the ⋯ menu ------------------------------------------
 

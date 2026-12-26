@@ -165,6 +165,12 @@ class FitTables(ResultsTables):
             return []
         return [self._value_text(v) for v in first]
 
+    def _export_rows(self, toolfolder: NMToolFolder, key) -> str | None:
+        """The curves' and residuals' x; the parameters': the data names."""
+        if key in (CURVES, RESIDUALS):
+            return "x"
+        return "FT_data_names" if "FT_data_names" in toolfolder.data else None
+
     def _header(self, name: str, key) -> str:
         if key in (CURVES, RESIDUALS):
             return re.sub(r"^(Fit|Res)\d*_", "", name)  # Fit1_RecordA0: RecordA0
