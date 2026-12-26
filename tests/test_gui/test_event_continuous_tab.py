@@ -65,3 +65,72 @@ def test_the_edge_events_peak_in_the_next_epoch(app):
     assert event["accepted"] and round(event["peak"], 1) == 100.4
     # The search goes on past its peak, into E1: not from E1's start
     assert tab.search_start() > 100.0
+
+
+def _run_and_edit(app):
+    """Event run on all 3 epochs, its subfolder edited in Event1."""
+    tab = app.event
+    app.selection_model.update(epoch_set="All")
+    nm = app._manager
+    folder = next(iter(nm.folders.values()))
+    series = folder.dataseries["Record"]
+    nm.event.polarity, nm.event.threshold = "negative", 5.0
+    nm.event.run_selection(series, channel="A", epochs="all")
+    tab.edit_in_event1(nm.event.toolfolder.name)
+    return tab, series
+
+
+def test_first_and_last_of_the_recording(app):
+    """|< >| (#691 follow-up): the recording's first and last events, in
+    whichever trace; of the kind chosen; Edit in Event1 from its first."""
+    tab, series = _run_and_edit(app)
+    assert round(tab.shown_event()["x"], 1) == 30.2  # Edit in Event1: the first
+    event = tab.step_event("last")
+    assert round(event["x"], 1) == 260.2
+    assert app.plot_widget.shown_trace.name == "RecordA2"
+    event = tab.step_event("first")
+    assert round(event["x"], 1) == 30.2
+    assert app.plot_widget.shown_trace.name == "RecordA0"
+    # From E1 (its only event 150.2): still the recording's
+    app.selection_model.update(epoch=series.epochs["E1"])
+    tab.last_button.click()
+    assert round(tab.shown_event()["x"], 1) == 260.2
+    # The kind chosen: none rejected
+    tab.set_review_events("rejected")
+    assert tab.step_event("first") is None
+    assert "no rejected events found in the recording" in tab.info_label.text()
+
+
+def test_first_and_last_of_the_trace_if_not_continuous(app):
+    tab, series = _run_and_edit(app)
+    for data in series.epoch_data_map("A").values():
+        data.xscale.start = 0.0  # each from 0: not one recording
+    app.selection_model.update(epoch=series.epochs["E1"])
+    tab.set_review_events("all")
+    events = tab.events()
+    assert events  # E1's own
+    assert tab.step_event("last")["x"] == events[-1]["x"]
+    assert app.plot_widget.shown_trace.name == "RecordA1"
+
+
+def test_changing_the_kind_shows_the_nearest(app):
+    """Edit All/Accepted/Rejected changed: the nearest event of that kind
+    to the one shown (a continuous recording: in whichever trace)."""
+    tab, series = _run_and_edit(app)
+    nm = app._manager
+    tf = tab.reviewed()
+    for x in (99.5, 260.2):  # E0's 99.5 and E2's 260.2: rejected
+        nm.event.reject_event(tf, series.epoch_data_map("A")["E0" if x < 100 else "E2"], x)
+    tab.set_review_events("all")
+    app.selection_model.update(epoch=series.epochs["E1"])
+    tab.step_event("next")  # E1's first: 150.2, accepted
+    assert round(tab.shown_event()["x"], 1) == 150.2
+    tab.set_review_events("rejected")  # 99.5 (E0) nearer than 260.2
+    assert round(tab.shown_event()["x"], 1) == 99.5
+    assert not tab.shown_event()["accepted"]
+    assert app.plot_widget.shown_trace.name == "RecordA0"
+    tab.set_review_events("accepted")  # nearest 99.5: 150.2 (E1), not 30.2
+    assert round(tab.shown_event()["x"], 1) == 150.2
+    assert app.plot_widget.shown_trace.name == "RecordA1"
+    tab.review_events_combo.setCurrentIndex(tab.review_events_combo.findData("rejected"))
+    assert round(tab.shown_event()["x"], 1) == 99.5  # the combo, the same

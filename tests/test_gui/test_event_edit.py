@@ -129,14 +129,27 @@ def test_save_reject_delete_each_one_command(app):
     assert not tab.delete_button.isEnabled()  # shown: not saved now
 
 
-def test_reject_a_rejected_event_deletes_it(app):
+def test_reject_off_for_a_rejected_event(app):
+    """As Accept for an accepted one: Reject off for a rejected one shown
+    (and not in its right-click menu); Delete removes it."""
     tab = app.event
     _manual(app)
     tab.find_next()
+    assert tab.reject_button.isEnabled()  # found
     tab.reject_button.click()
     assert _table(app, rejected=True) == [30.2]
-    tab.reject_button.click()  # rejected, shown: deleted (as iNM)
+    assert not tab.reject_button.isEnabled()
+    assert tab.save_button.isEnabled() and tab.delete_button.isEnabled()
+    x, y = tab._mark_xy(tab.shown_event())
+    texts = [a.text() for a in tab.plot_menu_actions(x, y, 0.01, 0.01)]
+    assert not any(t.startswith("Reject") for t in texts)
+    assert any(t.startswith("Accept") for t in texts)
+    tab.delete_button.click()
     assert _table(app, rejected=True) == []
+    # An accepted one: Reject on, Accept off
+    tab.find_next()
+    tab.save_button.click()
+    assert not tab.save_button.isEnabled() and tab.reject_button.isEnabled()
 
 
 def test_find_next_after_save_and_delete(app):
@@ -362,3 +375,59 @@ def test_a_found_rejected_event_hollow_magenta(app):
     assert found.key == "found_rejected"
     tab.mark_clicked("found_rejected", found.x, False)  # click it: shown
     assert round(tab.shown_event()["x"], 1) == round(found.x[0], 1)
+
+
+def test_find_next_after_an_edit_the_kind_edited(app):
+    """Edit Rejected (or Accepted), Find next after Accept/Delete on: on to
+    the next event of that kind, as >, not the next found of any kind."""
+    tab = app.event
+    _manual(app)
+    for _ in range(3):  # 30, 90, 150 rejected
+        tab.find_next()
+        tab.reject_button.click()
+    tab.find_next()  # E1's 60, found
+    tab.save_button.click()  # accepted
+    assert _table(app, rejected=True) == [30.2, 90.2, 150.2]
+    tab.set_config_option("find_next_after_saving", True)
+    tab.set_config_option("find_next_after_deleting", True)
+    tab.set_review_events("rejected")
+    app.plot_widget.trace_previous_button.click()
+    assert round(tab.step_event("first")["x"], 1) == 30.2
+    tab.save_button.click()  # accepted: on to 90, rejected (not 60's E1)
+    event = tab.shown_event()
+    assert round(event["x"], 1) == 90.2 and not event["accepted"]
+    tab.save_button.click()
+    assert round(tab.shown_event()["x"], 1) == 150.2
+    # None left, here or in later traces (as >): on to the last, none shown
+    tab.save_button.click()
+    assert "no more rejected events found" in tab.info_label.text()
+    assert tab.shown_event() is None
+    assert app.plot_widget.shown_trace.name == "RecordA2"
+    assert _table(app, rejected=True) == []
+    # Edit Accepted, Delete: on to the next accepted
+    tab.set_review_events("accepted")
+    while app.plot_widget.shown_trace.name != "RecordA0":
+        app.plot_widget.trace_previous_button.click()
+    assert round(tab.step_event("first")["x"], 1) == 30.2
+    tab.delete_button.click()
+    assert round(tab.shown_event()["x"], 1) == 90.2
+    assert tab.shown_event()["accepted"]
+
+
+def test_changing_the_kind_shows_the_trace_nearest(app):
+    """Edit Accepted/Rejected changed (not a continuous recording): the
+    nearest event of that kind in the trace shown; none: as it is."""
+    tab = _saved_rejected_found(app)
+    app.plot_widget.trace_previous_button.click()  # E0
+    tab.set_review_events("all")
+    tab.step_event("last")  # 150, found (accepted)
+    tab.set_review_events("rejected")
+    assert round(tab.shown_event()["x"], 1) == 90.2
+    tab.set_review_events("accepted")  # 30 and 150, as near 90: the earlier
+    assert round(tab.shown_event()["x"], 1) == 30.2
+    app.plot_widget.trace_next_button.click()  # E1: 60 only, found
+    tab.step_event("first")
+    tab.set_review_events("rejected")
+    assert "no rejected events in this trace" in tab.info_label.text()
+    assert round(tab.shown_event()["x"], 1) == 60.2
+    assert app.plot_widget.shown_trace.name == "RecordA1"

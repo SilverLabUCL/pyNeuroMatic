@@ -156,7 +156,7 @@ class SpikeToolTab(SelectionRunTab):
         self.spike2.results_changed.connect(self.results_changed)
         self.spike2.plot_requested.connect(self._show_plot_values)
         self.spike2.table_requested.connect(lambda: self.view_requested.emit("table"))
-        self.spike2.review_requested.connect(self.review)  # Folder ⋯ › Edit in Spike1…
+        self.spike2.review_requested.connect(self.review)  # Folder ⋯ › Edit in Spike1
         # The plot follows the array chosen in Spike2
         self.spike2.array_changed.connect(self._plot_selected_array)
         self._plot_selected_array()
@@ -603,7 +603,7 @@ class SpikeToolTab(SelectionRunTab):
         self._after_edit_change()
 
     def review(self, name: str) -> None:
-        """Edit Spike subfolder *name* in Spike1 (Spike2's Edit in Spike1…)."""
+        """Edit Spike subfolder *name* in Spike1 (Spike2's Edit in Spike1)."""
         self._refresh_review_combo(select=name)
         index = self.review_combo.findData(name)
         if index < 0:

@@ -203,7 +203,8 @@ class EventToolTab(SelectionRunTab):
         # Stepping through the events: |< < [Find next] > >|, and X =
         layout.addSpacing(4)
         row = QtWidgets.QHBoxLayout()
-        self.first_button = self._step_button("|<", "The trace's first event found")
+        self.first_button = self._step_button(
+            "|<", "The trace's first event found (a continuous recording: its first)")
         self.previous_button = self._step_button(
             "<", "The event before (past the first: the previous trace's last)")
         self.find_button = QtWidgets.QPushButton("Find next", self)
@@ -214,7 +215,8 @@ class EventToolTab(SelectionRunTab):
             "at the end of the trace, go on to the next")
         self.next_button = self._step_button(
             ">", "The event after (past the last: the next trace's first)")
-        self.last_button = self._step_button(">|", "The trace's last event found")
+        self.last_button = self._step_button(
+            ">|", "The trace's last event found (a continuous recording: its last)")
         for widget in (self.first_button, self.previous_button, self.find_button,
                        self.next_button, self.last_button):
             row.addWidget(widget)
@@ -881,9 +883,9 @@ class EventToolTab(SelectionRunTab):
         events.sort(key=lambda e: e["x"])
 
     def _step_trace(self, where: str) -> bool:
-        """Step the Plot to the *where* trace ("next", "previous"); False if
-        it can't (the last, or no Plot)."""
-        if not self._can_step.get(where):
+        """Step the Plot to the *where* trace ("next", "previous", "first",
+        "last"); False if it can't (already there, or no Plot)."""
+        if not self._can_step.get({"first": "previous", "last": "next"}.get(where, where)):
             return False
         before = self._trace
         self._stepping = True
@@ -937,14 +939,21 @@ class EventToolTab(SelectionRunTab):
                                 f"{self._x_text(start)}")
         return None
 
-    def step_event(self, where: str) -> dict | None:
+    def step_event(self, where: str, after: float | None = None) -> dict | None:
         """|< < > >|: the first, previous, next or last event of the trace;
         past its first or last, the previous or next trace's (Review
-        advance)."""
+        advance). A continuous recording (contiguous traces, #686): |< >|
+        its first or last event, in whichever trace. *after*: from there,
+        not the event shown (e.g. one just deleted)."""
         if not self._has_trace():
             return None
+        if where in ("first", "last"):
+            recording = self._recording()
+            if recording is not None:
+                return self._recording_end(where, *recording)
         events = self._review_filtered(self.events())
-        current = self._shown["x"] if self._shown is not None else None
+        current = after if after is not None else (
+            self._shown["x"] if self._shown is not None else None)
         event = None
         if where == "first":
             event = events[0] if events else None
@@ -977,6 +986,44 @@ class EventToolTab(SelectionRunTab):
                                                   event.get("onset"))
         self._show_event(event)
         return event
+
+    def _recording(self) -> tuple[Any, list[tuple[str, Any]]] | None:
+        """The continuous recording the trace shown is in (#686): its data
+        series and [(epoch name, array)] of the contiguous traces around
+        it, in order; None if it isn't contiguous with either neighbour."""
+        data = self._trace
+        folder = getattr(data, "_parent", None)
+        if self._selection_model is None or folder is None:
+            return None
+        for series in getattr(folder, "dataseries", {}).values():
+            for channel in series.channels.keys():
+                items = list(series.epoch_data_map(channel).items())
+                index = next((i for i, (_e, d) in enumerate(items)
+                              if d is not None and d.name == data.name), None)
+                if index is None:
+                    continue
+                lo = hi = index
+                while lo > 0 and items[lo - 1][1] is not None \
+                        and contiguous(items[lo - 1][1], items[lo][1]):
+                    lo -= 1
+                while hi + 1 < len(items) and items[hi + 1][1] is not None \
+                        and contiguous(items[hi][1], items[hi + 1][1]):
+                    hi += 1
+                return (series, items[lo:hi + 1]) if hi > lo else None
+        return None
+
+    def _recording_end(self, where: str, series, items) -> dict | None:
+        """|< >| in a continuous recording: its first or last event (of the
+        kind chosen, #683), its trace shown."""
+        for epoch, data in (items if where == "first" else reversed(items)):
+            events = self._review_filtered(self.events(data))
+            if not events:
+                continue
+            return self._show_in(series, epoch, data,
+                                 events[0] if where == "first" else events[-1])
+        kind = {"accepted": "accepted ", "rejected": "rejected "}.get(self.review_events(), "")
+        self._after_change(info=f"{self._trace.name}: no {kind}events found in the recording")
+        return None
 
     def _review_filtered(self, events: list[dict]) -> list[dict]:
         """*events*, those of the kind < > |< >| step through (#683)."""
@@ -1378,6 +1425,48 @@ class EventToolTab(SelectionRunTab):
         self._tool.config.review_events = value
         self._keep_config()
         self._load_review_events()
+        self.show_nearest()
+
+    def show_nearest(self) -> dict | None:
+        """The event (of the kind chosen, #683) nearest the time shown: the
+        event shown's, else the search time; in a continuous recording,
+        in whichever trace (#686), else the trace's; as near: the earlier.
+        None found: as it is."""
+        if not self._has_trace():
+            return None
+        if self._shown is not None:
+            x = self._shown["x"]
+        else:
+            x = self.search_start()
+            if not math.isfinite(x):
+                x = float(self._trace.xscale.start or 0.0)
+        recording = self._recording()
+        series, items = recording if recording is not None else (None, [(None, self._trace)])
+        best = None  # (distance, epoch, data, event)
+        for epoch, data in items:
+            for event in self._review_filtered(self.events(data)):
+                distance = abs(event["x"] - x)
+                if best is None or distance < best[0]:
+                    best = (distance, epoch, data, event)
+        if best is None:
+            kind = {"accepted": "accepted ", "rejected": "rejected "}.get(self.review_events(), "")
+            where = "the recording" if recording is not None else "this trace"
+            self._after_change(info=f"{self._trace.name}: no {kind}events in {where}")
+            return None
+        _distance, epoch, data, event = best
+        return self._show_in(series, epoch, data, event)
+
+    def _show_in(self, series, epoch: str | None, data, event: dict) -> dict | None:
+        """*event* of *data* shown, its trace (epoch *epoch* of *series*)
+        selected if another; None if it can't be shown there."""
+        if series is not None and data.name != self._trace.name:
+            self._selection_model.update(epoch=series.epochs[epoch])
+        if self._trace is None or self._trace.name != data.name:
+            return None  # not shown (e.g. not among the Plot's traces)
+        self._search_x = self._tool.next_search_x(
+            self._trace, event["x"], event.get("peak"), event.get("onset"))
+        self._show_event(event)
+        return event
 
     def _on_review_events_changed(self, _index: int) -> None:
         value = self.review_events_combo.currentData()
@@ -1403,8 +1492,8 @@ class EventToolTab(SelectionRunTab):
             "rejected one is moved there from the rejection table")
         self.reject_button = QtWidgets.QPushButton("Reject", self.edit_buttons_row)
         self.reject_button.setToolTip(
-            "Reject the event shown: into the subfolder's rejection table (magenta); a "
-            "rejected one shown is deleted from it, as iNM")
+            "Reject the event shown: into the subfolder's rejection table (magenta); an "
+            "accepted one is moved there from the event table")
         self.delete_button = QtWidgets.QPushButton("Delete", self.edit_buttons_row)
         self.delete_button.setToolTip(
             "Delete the event shown from the subfolder (either table); or press "
@@ -1706,9 +1795,18 @@ class EventToolTab(SelectionRunTab):
 
     def _after_edit(self, x: float, find_next_option: str) -> None:
         """An event saved, rejected or deleted: the Plot and the tables; then
-        Find next (as iNM, an option), else the event at *x* shown again."""
+        Find next (as iNM, an option), else the event at *x* shown again.
+        Editing only accepted or rejected events (#683): on to the next of
+        that kind, as >, not the next found of any kind."""
         self._results_changed()
         if self._option(find_next_option):
+            if self.review_events() in ("accepted", "rejected"):
+                # On from *x* (the event edited, e.g. now accepted, no
+                # longer among those stepped through); none left: it stays
+                # shown (deleted: none)
+                self._shown = self._saved_match(self._trace, x)
+                self.step_event("next", after=x)
+                return
             self._shown = None
             self.find_next()
             return
@@ -1780,7 +1878,9 @@ class EventToolTab(SelectionRunTab):
         ready = self.reviewed() is not None and self._shown is not None
         saved = ready and bool(self._shown.get("saved"))
         self.save_button.setEnabled(ready and not (saved and self._shown["accepted"]))
-        self.reject_button.setEnabled(ready)
+        # Not for one already accepted (Accept) or rejected (Reject): Delete
+        # removes it (#683)
+        self.reject_button.setEnabled(ready and not (saved and not self._shown["accepted"]))
         self.delete_button.setEnabled(saved)
 
     # On the Plot: click an event to show it; right-click; Delete
@@ -1844,8 +1944,9 @@ class EventToolTab(SelectionRunTab):
             if not (near.get("saved") and near["accepted"]):
                 action(f"Accept Event at {at}", "Into the subfolder's event table",
                        show_then(self.save_shown))
-            action(f"Reject Event at {at}", "Into the subfolder's rejection table (a "
-                   "rejected one: deleted from it)", show_then(self.reject_shown))
+            if not (near.get("saved") and not near["accepted"]):
+                action(f"Reject Event at {at}", "Into the subfolder's rejection table",
+                       show_then(self.reject_shown))
             if near.get("saved"):
                 action(f"Delete Event at {at}", "Delete it from the subfolder",
                        show_then(self.delete_shown))
@@ -1960,9 +2061,19 @@ class EventToolTab(SelectionRunTab):
         self.view_requested.emit("plot")
 
     def edit_in_event1(self, name: str) -> None:
-        """Event2's Folder ⋯ › Edit in Event1…: the subfolder edited in Event1."""
+        """Event2's Folder ⋯ › Edit in Event1: the subfolder edited in
+        Event1, its first event shown (the first trace's, else on into the
+        next with Review advance; of the kind chosen, #683)."""
         self.review(name)
         self.mode_tabs.setCurrentWidget(self.event1_page)
+        if self.reviewed() is None or not self._has_trace():
+            return
+        if self._recording() is not None:  # a continuous recording: its first
+            self.step_event("first")
+            return
+        self._step_trace("first")
+        self._shown = None
+        self.step_event("next")
 
     def show_in_event2(self) -> None:
         """Event1's Subfolder ⋯ › Show in Event2: the subfolder edited."""

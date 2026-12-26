@@ -233,7 +233,7 @@ class Fit2Panel(ResultsPanel):
 
     # Plot with Fit_ or Res_ chosen: the curves (selected_curves)
     curves_requested = QtCore.pyqtSignal()
-    # Folder ⋯ › Edit in Fit1…: the subfolder's name (#578)
+    # Folder ⋯ › Edit in Fit1: the subfolder's name (#578)
     review_requested = QtCore.pyqtSignal(str)
     # Array ⋯ › Show window and count arrays: the Fit preference (#585)
     window_arrays_requested = QtCore.pyqtSignal(bool)
@@ -245,7 +245,7 @@ class Fit2Panel(ResultsPanel):
             "curves (Fit_) over the data they fit, or the residuals (Res_)")
         self.tables.column_selected.connect(self._on_table_column_selected)
         # Edit its fits trace by trace, in Fit1 (#578, #583)
-        self.review_action = QtGui.QAction("Edit in Fit1…", self.folder_menu)
+        self.review_action = QtGui.QAction("Edit in Fit1", self.folder_menu)
         self.review_action.setToolTip(
             "Edit the subfolder in Fit1: step through its traces with < >, to "
             "fit, save or clear them")
