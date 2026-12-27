@@ -333,7 +333,8 @@ class ChooseItemDialog(QtWidgets.QDialog):
 
 class NewDataDialog(QtWidgets.QDialog):
     """Name, size, fill value and scales for a new data array, or with
-    *series*, a prefix, channel and epoch counts and noise for a data series.
+    *series*, a prefix, channel and epoch counts and noise for a data series,
+    and a y label and units for each channel (#709).
 
     *defaults* fills the fields (keys as in :meth:`values`); *validate(values)*
     returns an error, shown inline while the dialog stays open.
@@ -348,7 +349,7 @@ class NewDataDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("New Data Series" if series else "New Data")
+        self.setWindowTitle("Make Data Series" if series else "New Data")
         self._validate = validate
         self._series = series
         layout = QtWidgets.QVBoxLayout(self)
@@ -400,13 +401,23 @@ class NewDataDialog(QtWidgets.QDialog):
             form.addRow("Name", self.edits["name"])
             form.addRow("Points", self.points_spin)
             form.addRow("Value", self.edits["value"])
-        for axis, keys in (("X", ("xstart", "xdelta")), ("X", ("xlabel", "xunits")),
-                           ("Y", ("ylabel", "yunits"))):
+        axes = [("X", ("xstart", "xdelta")), ("X", ("xlabel", "xunits"))]
+        if not series:
+            axes.append(("Y", ("ylabel", "yunits")))
+        for axis, keys in axes:
             row = QtWidgets.QHBoxLayout()
             for key in keys:
                 row.addWidget(QtWidgets.QLabel(key[1:].capitalize(), self))
                 row.addWidget(self.edits[key])
             form.addRow(axis, row)
+        if series:
+            # A y label and units for each channel (#709), following the
+            # channel count: channel A's are the ylabel and yunits edits
+            self.y_rows: list[tuple[QtWidgets.QLineEdit, QtWidgets.QLineEdit]] = []
+            self._y_form = form
+            self._y_first_row = form.rowCount()
+            self._sync_y_rows(self.channels_spin.value())
+            self.channels_spin.valueChanged.connect(self._sync_y_rows)
 
         self.error_label = QtWidgets.QLabel("", self)
         self.error_label.setStyleSheet("color: #b91c1c;")
@@ -425,8 +436,32 @@ class NewDataDialog(QtWidgets.QDialog):
         self.edits["name"].setFocus()
         set_dialog_width(self)
 
+    def _sync_y_rows(self, count: int) -> None:
+        """A Y row (label, units) for each of *count* channels: rows added or
+        removed, those still shown keeping what's typed."""
+        while len(self.y_rows) < count:
+            index = len(self.y_rows)
+            if index == 0:
+                label_edit, units_edit = self.edits["ylabel"], self.edits["yunits"]
+            else:
+                label_edit, units_edit = QtWidgets.QLineEdit(self), QtWidgets.QLineEdit(self)
+                label_edit.setObjectName(f"ylabel{index}")
+                units_edit.setObjectName(f"yunits{index}")
+            row = QtWidgets.QHBoxLayout()
+            for text, edit in (("Label", label_edit), ("Units", units_edit)):
+                row.addWidget(QtWidgets.QLabel(text, self))
+                row.addWidget(edit)
+            self._y_form.insertRow(self._y_first_row + index,
+                                   f"Y {nmu.channel_char(index)}", row)
+            self.y_rows.append((label_edit, units_edit))
+        while len(self.y_rows) > count:
+            self.y_rows.pop()
+            self._y_form.removeRow(self._y_first_row + len(self.y_rows))
+
     def values(self) -> dict:
-        """The fields, with numbers converted (raises ValueError if invalid)."""
+        """The fields, with numbers converted (raises ValueError if invalid).
+        A data series' ylabel and yunits: a list, one per channel, or one
+        for all if they're all the same."""
         text = {key: edit.text().strip() for key, edit in self.edits.items()}
         values = {} if not self._series else {
             "n_channels": self.channels_spin.value(),
@@ -441,9 +476,15 @@ class NewDataDialog(QtWidgets.QDialog):
             "xdelta": float(text["xdelta"] or 1),
             "xlabel": text["xlabel"],
             "xunits": text["xunits"],
-            "ylabel": text["ylabel"],
-            "yunits": text["yunits"],
+            "ylabel": self._per_channel(0) if self._series else text["ylabel"],
+            "yunits": self._per_channel(1) if self._series else text["yunits"],
         }
+
+    def _per_channel(self, column: int) -> str | list[str]:
+        """Each channel's label (*column* 0) or units (1): one text if
+        they're all the same (e.g. a channel), else a list."""
+        texts = [row[column].text().strip() for row in self.y_rows]
+        return texts[0] if len(set(texts)) <= 1 and texts else texts
 
     def accept(self) -> None:
         try:
@@ -2617,7 +2658,7 @@ class SeriesActions(TierActions):
     ) -> None:
         super().__init__(selection_model, parent)
         action = self._action
-        self.new_action = action("New Series…", self.new_series,
+        self.new_action = action("Make Series…", self.new_series,
                                  tip="Create a data series of new arrays, with optional noise")
         self.from_data_action = action(
             "Series from Data…", self.series_from_data,
@@ -2781,7 +2822,7 @@ class SeriesActions(TierActions):
     # --- actions ------------------------------------------------------------
 
     def _ask_new_series(self, defaults: dict, validate) -> dict | None:
-        """The New Data Series dialog (replaced in tests)."""
+        """The Make Data Series dialog (replaced in tests)."""
         return ask_new_data(
             defaults, validate, context=("Folder", self._context_text()),
             parent=self._parent_widget, series=True,

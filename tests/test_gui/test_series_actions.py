@@ -62,7 +62,7 @@ def _series_values(**changes):
 
 def test_prefix_menu_in_strip_and_menu_bar(app):
     expected = [
-        "New Series…", "Series from Data…", "Update from Data",
+        "Make Series…", "Series from Data…", "Update from Data",
         "Edit Scales…", "Rename…", "Copy…", "Move…", "Append…", "Notes…", "Delete…",
         "Add Epochs…", "Remove Epochs…", "Renumber Epochs…",
         "Lock", "Show in Browser",
@@ -555,3 +555,52 @@ def test_series_edit_scales_continuous(app, monkeypatch):
     answers.append({"continuous": (False, 0.0)})
     app.series_actions.edit_scales()
     assert starts() == [10.0, 10.0, 10.0] and series.xstart_gap() is None
+
+
+def test_make_series_a_y_label_for_each_channel(qtbot):
+    """#709: the Make Data Series dialog has a Y row (label, units) for
+    each channel, following the channel count; each channel's arrays get
+    their own, which is the channel's label."""
+    from pyneuromatic.gui.tier_actions import NewDataDialog
+
+    dialog = NewDataDialog({"name": "Record", "points": 4, "value": 0, "xstart": 0,
+                            "xdelta": 1, "n_channels": 1, "n_epochs": 2, "noise": 0,
+                            "ylabel": "Vm", "yunits": "mV"},
+                           series=True, context=("Folder", "Demo"))
+    qtbot.addWidget(dialog)
+    assert dialog.windowTitle() == "Make Data Series"
+    assert len(dialog.y_rows) == 1
+    assert dialog.values()["ylabel"] == "Vm"  # one channel: one label
+    dialog.channels_spin.setValue(3)
+    assert len(dialog.y_rows) == 3
+    assert dialog.y_rows[0][0].text() == "Vm"  # kept
+    dialog.y_rows[1][0].setText("Im")
+    dialog.y_rows[1][1].setText("pA")
+    dialog.y_rows[2][0].setText("Stim")
+    values = dialog.values()
+    assert values["ylabel"] == ["Vm", "Im", "Stim"]
+    assert values["yunits"] == ["mV", "pA", ""]
+    dialog.channels_spin.setValue(2)  # fewer: the rest kept
+    assert len(dialog.y_rows) == 2 and dialog.values()["ylabel"] == ["Vm", "Im"]
+    dialog.y_rows[1][0].setText("Vm")
+    dialog.y_rows[1][1].setText("mV")
+    assert dialog.values()["ylabel"] == "Vm"  # all the same: one
+    labels = [dialog._y_form.itemAt(dialog._y_first_row + i,
+                                    dialog._y_form.ItemRole.LabelRole).widget().text()
+              for i in range(2)]
+    assert labels == ["Y A", "Y B"]
+
+
+def test_make_series_channels_labelled(app, monkeypatch):
+    values = {}
+
+    def ask(defaults, validate):
+        values.update(defaults, name="Rec", n_channels=2, n_epochs=2, points=3,
+                      ylabel=["Vm", "Im"], yunits=["mV", "pA"])
+        return values
+
+    monkeypatch.setattr(app.series_actions, "_ask_new_series", ask)
+    app.series_actions.new_action.trigger()
+    series = app._manager.folders.selected_value.dataseries["Rec"]
+    assert [c.title for c in series.channels.values()] == ["A Vm", "B Im"]
+    assert series.channels["B"].data[0].yscale.units == "pA"

@@ -226,8 +226,8 @@ def test_data_series_row_new_opens_the_new_series_dialog(app, monkeypatch):
     series_row = next(model.index(r, 0, other_row) for r in range(model.rowCount(other_row))
                       if model.data(model.index(r, 0, other_row)) == "Data Series")
     actions = _tree_menu(app, monkeypatch, series_row)
-    assert list(actions) == ["New..."]
-    actions["New..."].trigger()
+    assert list(actions) == ["Make Series..."]  # #709
+    actions["Make Series..."].trigger()
     assert asked[0]["name"] == "Record"
     stim = other.dataseries["Stim"]
     assert (len(stim.channels), len(stim.epochs)) == (2, 3)
