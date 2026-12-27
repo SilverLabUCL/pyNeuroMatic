@@ -170,16 +170,27 @@ class ChannelToolBar(QtWidgets.QTabBar):
     def _show_if_used(self) -> None:
         self.setVisible(self.count() > 0 and not getattr(self, "_not_shown", False))
 
-    def mark_channels(self, tips: dict[str, str]) -> None:
-        """Mark channels shown with filters or transforms ("A ƒ"); *tips*
-        (by channel name) lists their steps, "" for none."""
+    # A channel tab's text (its name and label), at most this wide (#413)
+    CHANNEL_TAB_WIDTH = 160
+
+    def mark_channels(self, channels) -> None:
+        """Show *channels* (a data series', by name) with their labels ("A
+        Vm", #413), marked if they have filters or transforms on ("A Vm ƒ";
+        their steps in the tooltip)."""
         for index in range(self.count()):
             kind, name = self.tabData(index)
             if kind == "channel":
-                tip = tips.get(name, "")
-                self.setTabText(index, f"{name} {MARK}" if tip else name)
+                channel = channels.get(name)
+                steps = steps_tooltip(channel) if channel is not None else ""
+                title = channel.title if channel is not None else name
+                # A long label cut short ("A Membrane pot…"): the tab no wider
+                # than this; the whole of it in the tooltip
+                text = self.fontMetrics().elidedText(
+                    title, QtCore.Qt.TextElideMode.ElideRight, self.CHANNEL_TAB_WIDTH)
+                self.setTabText(index, f"{text} {MARK}" if steps else text)
                 # Red: one or more steps are on (a tab's text has one colour)
-                self.setTabTextColor(index, QtGui.QColor(MARK_COLOR) if tip else QtGui.QColor())
+                self.setTabTextColor(index, QtGui.QColor(MARK_COLOR) if steps else QtGui.QColor())
+                tip = "\n".join(t for t in (title if text != title else "", steps) if t)
                 self.setTabToolTip(index, tip)
 
     def select_tool(self, name: str) -> bool:
@@ -1104,9 +1115,7 @@ class TablePanel(QtWidgets.QWidget):
         )
         dataseries = source_object(selection, "dataseries")
         if isinstance(dataseries, NMDataSeries):
-            self.view_tabs.mark_channels(
-                {name: steps_tooltip(c) for name, c in dataseries.channels.items()}
-            )
+            self.view_tabs.mark_channels(dataseries.channels)
         self._updating = False
         self._show_current_page()
         self._refresh_channel_table()

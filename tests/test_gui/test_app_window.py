@@ -112,15 +112,15 @@ def test_plot_channel_tab_is_the_strip_channel(qtbot, nm):
     def tabs():
         return [plot.view_tabs.tabText(i) for i in range(plot.view_tabs.count())]
 
-    assert tabs() == ["A"]  # Home (#592): no results tab
+    assert tabs() == ["A Vm"]  # its label, its arrays' y label (#413); no results tab (#592)
     win.tool_rail.select_tool("Main")
-    assert tabs() == ["A", "Main2"]  # Main: its Main2 tab, no Stats2 tab (#523, #550)
-    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "A"
+    assert tabs() == ["A Vm", "Main2"]  # Main: its Main2 tab, no Stats2 tab (#523, #550)
+    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "A Vm"
     assert plot.current_trace is dataseries.get_data(channel="A", epoch="E0")
 
     win.selection_model.update(channel=dataseries.channels["B"])
-    assert tabs() == ["B", "Main2"]
-    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "B"
+    assert tabs() == ["B Vm", "Main2"]
+    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "B Vm"
     assert plot.current_trace is dataseries.get_data(channel="B", epoch="E0")
     assert plot.trace_name_label.text() == "RecordB0"
 
@@ -131,8 +131,8 @@ def test_plot_channel_tab_is_the_strip_channel(qtbot, nm):
 
     win.selection_model.update(dataseries=stim)
     assert nm.select_values["dataseries"] is stim
-    assert tabs() == ["A", "Main2"]  # Main: its Main2 tab, no Stats2 tab (#523, #550)
-    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "A"
+    assert tabs() == ["A Current", "Main2"]  # Main: its Main2 tab, no Stats2 tab (#523, #550)
+    assert plot.view_tabs.tabText(plot.view_tabs.currentIndex()) == "A Current"
     assert plot.current_trace is stim.get_data(channel="A", epoch="E0")
 
 
@@ -473,7 +473,7 @@ def test_data_and_dataseries_sections_are_independent(qtbot, nm):
     assert _combo_values(epoch_set_menu) == ["", "All Epochs", "All Sets", "Set0", "Set1", "EpochSet", "SetX"]
     assert _combo_values(group_menu) == ["", "All", "0", "1"]
 
-    channel_menu.setCurrentText("B")
+    channel_menu.setCurrentIndex(channel_menu.findData("B"))  # "B <label>"
     epoch_set_menu.setCurrentText("EpochSet")
     data_menu.setCurrentText("RecordA0")
 
@@ -484,7 +484,7 @@ def test_data_and_dataseries_sections_are_independent(qtbot, nm):
     assert strip.is_active_section("data")
     assert not strip.is_active_section("dataseries")
     assert series_menu.currentText() == "Record"
-    assert channel_menu.currentText() == "B"
+    assert channel_menu.currentData() == "B"
     assert epoch_set_menu.currentText() == "EpochSet"
     assert plot.trace_name_label.text() == "RecordA0"
 

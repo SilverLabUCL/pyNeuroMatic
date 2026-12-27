@@ -364,6 +364,8 @@ class SelectionStrip(QtWidgets.QWidget):
             if key == "channel" and selection.get("all_channels"):
                 selected = ALL_CHANNELS
             self._set_combo_options(combo, options.get(key, []), selected, empty_text)
+            if key == "channel":
+                self._fit_channel_width(combo)
         # ƒ beside the channel: its steps in the tooltip
         channel = selection.get("channel") if selection.get("dataseries") else None
         tip = steps_tooltip(channel)
@@ -444,8 +446,9 @@ class SelectionStrip(QtWidgets.QWidget):
         if dataseries is not None:
             # "All" runs once per channel (when there is more than one)
             channels = list(dataseries.channels.keys())
+            # Each with its label, e.g. "A Vm" (#413)
             options["channel"] = ([("All", ALL_CHANNELS)] if len(channels) > 1 else []) + [
-                (name, name) for name in channels
+                (channel.title, name) for name, channel in dataseries.channels.items()
             ]
             # All Sets runs once per set (there must be one besides SetX)
             all_sets = [(ALL_SETS, ALL_SETS)] if all_set_names(dataseries) else []
@@ -465,6 +468,26 @@ class SelectionStrip(QtWidgets.QWidget):
         if dataseries is not None:
             options["group_operator"] = [("AND", "AND"), ("OR", "OR")]
         return options
+
+    # Channels with labels ("A Vm", #413): as wide as their longest, up to
+    # this (a longer label cut short)
+    _CHANNEL_MAX_WIDTH = 250
+
+    def _fit_channel_width(self, combo: QtWidgets.QComboBox) -> None:
+        """As narrow as "A" or "All" need; with labels, as wide as the style
+        needs for the longest ("A Vmem": its arrow and margins too), at least
+        the Epoch Set list's width, up to _CHANNEL_MAX_WIDTH."""
+        labelled = any(len(combo.itemText(i)) > len("All") for i in range(combo.count()))
+        if not labelled:
+            combo.setFixedWidth(self._FIXED_WIDTH["channel"])
+            return
+        combo.setMinimumWidth(0)
+        combo.setMaximumWidth(QtWidgets.QWIDGETSIZE_MAX)
+        combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        needed = combo.sizeHint().width()  # the style's, for its longest item
+        epoch_set = self._combos.get("epoch_set")
+        least = epoch_set.sizeHint().width() if epoch_set is not None else 0
+        combo.setFixedWidth(min(max(needed, least), self._CHANNEL_MAX_WIDTH))
 
     @staticmethod
     def _set_combo_options(

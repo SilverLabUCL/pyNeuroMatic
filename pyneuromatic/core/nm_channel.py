@@ -31,6 +31,7 @@ from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.core.nm_object_container import NMObjectContainer
 from pyneuromatic.core.nm_scale import NMScaleX, NMScaleY, _xscale_from_dict, _yscale_from_dict
 from pyneuromatic.core.nm_transform import NMTransform, _transform_from_dict, apply_transforms
+import pyneuromatic.core.nm_command_history as nmch
 import pyneuromatic.core.nm_configurations as nmc
 import pyneuromatic.core.nm_history as nmh
 import pyneuromatic.core.nm_utilities as nmu
@@ -88,8 +89,12 @@ class NMChannel(NMObject):
         xscale: dict | None = None,
         yscale: dict | None = None,
         transform: list[NMTransform] | list[dict] | None = None,
+        label: str = "",
     ) -> None:
         super().__init__(parent=parent, name=name)
+        self.__label = ""  # e.g. "Vm" (#413); "": its arrays' y label
+        if label:
+            self._label_set(label)
 
         self.__thedata: list[NMData] = []  # list of NMData refs for this channel
         self.__xscale: NMScaleX = _xscale_from_dict(xscale, parent=self)
@@ -116,6 +121,8 @@ class NMChannel(NMObject):
         if self.__xscale != other.xscale:
             return False
         if self.__yscale != other.yscale:
+            return False
+        if self.own_label != other.own_label:
             return False
         if [t.to_dict() for t in self.__transform] != [
             t.to_dict() for t in other.transform
@@ -191,7 +198,61 @@ class NMChannel(NMObject):
         k.update({"xscale": self.__xscale.to_dict()})
         k.update({"yscale": self.__yscale.to_dict()})
         k.update({"transform": [t.to_dict() for t in self.__transform]})
+        k.update({"label": self.own_label})
         return k
+
+    # --- the label (#413) -----------------------------------------------------
+
+    @property
+    def own_label(self) -> str:
+        """The label set (e.g. "Vm"), or "" if none."""
+        return getattr(self, "_NMChannel__label", "")  # "" if made before labels
+
+    def default_label(self) -> str:
+        """Its arrays' y label, if they all have the same one (e.g. "Vmem"),
+        else ""."""
+        labels = {d.yscale.label or "" for d in self.__thedata}
+        return labels.pop() if len(labels) == 1 else ""
+
+    @property
+    def label(self) -> str:
+        """What the channel recorded, e.g. "Vm" or "Im" (#413), shown beside
+        its name ("A Vm"): the label set, else its arrays' y label if they
+        share one, else "". Set it with :meth:`set_label` (or this property);
+        "" goes back to the default."""
+        return self.own_label or self.default_label()
+
+    @label.setter
+    def label(self, label: str) -> None:
+        self.set_label(label)
+
+    @property
+    def title(self) -> str:
+        """Its name and label, as shown: "A Vm" (or "A")."""
+        return f"{self.name} {self.label}" if self.label else self.name
+
+    def _label_set(self, label: str) -> str:
+        if not isinstance(label, str):
+            raise TypeError(nmu.type_error_str(label, "label", "string"))
+        self.__label = " ".join(label.split())  # one line, no extra spaces
+        return self.__label
+
+    @nmch.records_command
+    def set_label(self, label: str, quiet: bool = nmc.QUIET) -> None:
+        """Set the channel's label (e.g. "Vm"); "" for the default (its
+        arrays' y label, if they share one). A label doesn't change the
+        arrays, so a locked series' channels can be labelled too.
+
+        Raises:
+            TypeError: If *label* is not a string.
+        """
+        label = self._label_set(label)
+        series = self._parent
+        path = getattr(series, "_nm_obj_path", None)
+        if path is not None and nmch.get_command_history().enabled:
+            nmch.add_nm_command("%s.channels[%r].set_label(%r)" % (path, self.name, label))
+        else:
+            nmh.history("set label %r" % label, path=self.history_path, quiet=quiet)
 
     @property
     def data(self) -> list[NMData]:

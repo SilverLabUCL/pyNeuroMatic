@@ -4155,6 +4155,10 @@ class ChannelActions(TierActions):
         self.add_action = action(
             "New…", self.add_channels,
             tip="Add channels after the last one: a new array for each epoch")
+        # What it recorded, e.g. "Vm" (#413): a locked series' channels too
+        self.label_action = action(
+            "Label…", self.label_channel,
+            tip="Label the channel (e.g. Vm, Im), shown beside its name: A Vm")
         self.transform_action = action(
             MENU_TEXT, self.edit_transforms,
             tip="The channel's filters and transforms, as plotted and analysed",
@@ -4171,6 +4175,7 @@ class ChannelActions(TierActions):
         title.setEnabled(False)
         menu.addSeparator()
         menu.addAction(self.add_action)
+        menu.addAction(self.label_action)
         menu.addAction(self.notes_action())  # Notes… just before Delete… (#505)
         if self.remove_action is not None:
             menu.addAction(self.remove_action)
@@ -4179,6 +4184,36 @@ class ChannelActions(TierActions):
         menu.addSeparator()
         menu.addAction(self.browse_action)
         return menu
+
+    def label_channel(self) -> None:
+        """Label…: a channel of the data series and its label (e.g. "Vm"); an
+        empty label goes back to the default, its arrays' y label (#413)."""
+        series = self._selection.selection.get("dataseries")
+        channel = self._channel()
+        if series is None or channel is None:
+            return
+        channels = series.channels
+        default = {name: c.default_label() for name, c in channels.items()}
+        answer = self._choose(
+            "Label Channel",
+            item_label="Channel",
+            items=list(channels.keys()),
+            current=channel.name,
+            name_label="Label",
+            default_name=lambda name: channels[name].own_label or default.get(name, ""),
+            message=lambda name: (f"Empty: its arrays' y label, {default[name]}"
+                                  if default.get(name) else
+                                  "Empty: no label (its arrays' y labels differ, or "
+                                  "there are none)"),
+        )
+        if answer is None:
+            return
+        name, label = answer[0], answer[1] or ""
+        chosen = channels[name]
+        # The default typed in: kept as the default (it follows the arrays)
+        chosen.set_label("" if label == default.get(name) and not chosen.own_label
+                         else label)
+        self._changed()
 
     def notes_target(self, kind: str = "") -> tuple | None:
         from pyneuromatic.gui.notes_view import notes_owner
@@ -4201,6 +4236,7 @@ class ChannelActions(TierActions):
     def update_enabled(self, *_args) -> None:
         has_channel = self._channel() is not None
         self.transform_action.setEnabled(has_channel)
+        self.label_action.setEnabled(has_channel)
         self.browse_action.setEnabled(has_channel)
         # Adding channels changes the series: not while it is locked
         series = self._selection.selection.get("dataseries")

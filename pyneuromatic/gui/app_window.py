@@ -738,9 +738,7 @@ class PlotPanel(QtWidgets.QWidget):
         self._plot_dataseries = dataseries
         self._plot_channel_name = channel
         self._set_views(channel_names, channel)
-        self.view_tabs.mark_channels(
-            {name: steps_tooltip(channel) for name, channel in dataseries.channels.items()}
-        )
+        self.view_tabs.mark_channels(dataseries.channels)
 
     def _set_views(self, channels: list[str], current_channel: str | None) -> None:
         self._updating_channel_tabs = True
