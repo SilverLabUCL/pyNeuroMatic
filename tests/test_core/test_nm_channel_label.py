@@ -79,3 +79,19 @@ def test_a_note_without_a_manager():
     channel = NMChannel(name="A")
     channel.set_label("Vm")  # no command to record: a history note, no error
     assert channel.label == "Vm"
+
+
+def test_new_dataseries_a_y_label_for_each_channel():
+    """#709: y_label and y_units, one for all or a list (one per channel);
+    each channel's then its label; the command records the lists."""
+    nm = NMManager(quiet=True, command_history=True)
+    folder = nm.folders.new("Demo", select=False)
+    series = folder.new_dataseries("Record", n_channels=2, n_epochs=2, n_points=3,
+                                   y_label=["Vm", "Im"], y_units=["mV", "pA"])
+    assert [c.title for c in series.channels.values()] == ["A Vm", "B Im"]
+    assert [d.yscale.units for d in series.channels["B"].data] == ["pA", "pA"]
+    assert "y_label=['Vm', 'Im'], y_units=['mV', 'pA']" in _command()
+    same = folder.new_dataseries("Same", n_channels=2, y_label="Vm")
+    assert [c.label for c in same.channels.values()] == ["Vm", "Vm"]
+    with pytest.raises(ValueError):
+        folder.new_dataseries("Bad", n_channels=2, y_label=["Vm"])

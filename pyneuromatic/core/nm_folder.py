@@ -707,8 +707,8 @@ class NMFolder(NMObject):
         x_start: float = 0.0,
         x_label: str = "",
         x_units: str = "",
-        y_label: str = "",
-        y_units: str = "",
+        y_label: str | list[str] = "",
+        y_units: str | list[str] = "",
         fill=0.0,
         ch_start: int = 0,
         ep_start: int = 0,
@@ -740,8 +740,9 @@ class NMFolder(NMObject):
             x_start: X-axis start value (default ``0.0``).
             x_label: X-axis label (e.g. ``"Time"``).
             x_units: X-axis units (e.g. ``"ms"``).
-            y_label: Y-axis label (e.g. ``"Voltage"``).
-            y_units: Y-axis units (e.g. ``"mV"``).
+            y_label: Y-axis label (e.g. ``"Voltage"``), or a list, one per
+                channel (e.g. ``["Vm", "Im"]``, #709).
+            y_units: Y-axis units (e.g. ``"mV"``), or a list, one per channel.
             fill: How to populate each array.  Two forms are accepted:
 
                 - **Scalar** (``int``, ``float``, or ``numpy.nan``) — passed
@@ -821,11 +822,22 @@ class NMFolder(NMObject):
         xscale = {
             "start": x_start, "delta": dx, "label": x_label, "units": x_units,
         }
-        yscale = {"label": y_label, "units": y_units}
+        # Each channel's y label and units: one for all, or a list (#709)
+        def per_channel(value, key: str) -> list[str]:
+            if isinstance(value, (list, tuple)):
+                if len(value) != n_channels:
+                    raise ValueError("%s: %d given for %d channels"
+                                     % (key, len(value), n_channels))
+                return [str(v) for v in value]
+            return [value] * n_channels
+
+        y_labels = per_channel(y_label, "y_label")
+        y_units_list = per_channel(y_units, "y_units")
 
         matches: dict[tuple[str, int], NMData] = {}
-        for ch_i in ch_nums:
+        for index, ch_i in enumerate(ch_nums):
             ch_char = nmu.channel_char(ch_i)
+            yscale = {"label": y_labels[index], "units": y_units_list[index]}
             for ep in ep_nums:
                 name = "%s%s%d" % (prefix, ch_char, ep)
                 arr = self._fill_array(fill, n_points, noise, rng)

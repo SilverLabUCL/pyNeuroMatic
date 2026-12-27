@@ -346,7 +346,7 @@ class FolderBrowserWidget(QtWidgets.QWidget):
         self._group_actions = group_actions
 
     def set_series_actions(self, actions) -> None:
-        """Use the strip's Data Series actions (the New Series dialog)."""
+        """Use the strip's Data Series actions (the Make Series dialog)."""
         self._series_actions = actions
 
     @property
@@ -754,8 +754,9 @@ class FolderBrowserWidget(QtWidgets.QWidget):
             if node.kind == "folders" and self._folder_actions is not None:
                 menu.addAction("New...", self._folder_actions.new_folder)
             elif node.kind == "dataseries" and self._series_actions is not None:
-                # The New Series dialog (prefix, channels, epochs, points...)
-                menu.addAction("New...", lambda: self._series_actions.new_series(node.owner))
+                # The Make Series dialog (prefix, channels, epochs, points...; #709)
+                menu.addAction("Make Series...",
+                               lambda: self._series_actions.new_series(node.owner))
             elif node.kind != "toolfolders":
                 menu.addAction("New...", lambda: self._add_item(container))
         elif isinstance(node, _SET_GROUP_NODES):
