@@ -145,3 +145,20 @@ def test_about(app, monkeypatch):
     assert f"pyNeuroMatic {pyneuromatic.__version__}" in text
     assert "https://github.com/SilverLabUCL/pyNeuroMatic" in text
     assert '<a href="https://silverlab.org/">The Silver Lab</a>' in text
+
+
+def test_history_cant_float(app):
+    """No float button (#702): a floating History had no clear way back.
+    It starts at the bottom; × closes it (View › History shows it again)."""
+    app.show()
+    dock = app.history_dock
+    Feature = QtWidgets.QDockWidget.DockWidgetFeature
+    assert not dock.features() & Feature.DockWidgetFloatable
+    assert dock.features() & Feature.DockWidgetClosable
+    assert dock.features() & Feature.DockWidgetMovable  # top or bottom
+    assert not dock.isFloating()
+    assert app.dockWidgetArea(dock) == QtCore.Qt.DockWidgetArea.BottomDockWidgetArea
+    dock.close()  # its ×
+    assert not dock.isVisible() and not app.history_view_action.isChecked()
+    app.history_view_action.trigger()
+    assert dock.isVisible() and not dock.isFloating()
