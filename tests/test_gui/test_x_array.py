@@ -56,7 +56,9 @@ def test_series_x_from_an_array(app, monkeypatch):
     seen = _ask(app, monkeypatch, actions, {"xarray": "Times"})
     actions.scales_action.trigger()
     assert seen["x_arrays"] == ["Times", "Back"] and seen["x_array"] == ""
-    assert seen["validate_x"]("Back") == "X array 'Back' must increase from point to point"
+    assert seen["validate_x"]("Back") == (
+        "X array 'Back' goes up and down; x arrays must run in one direction "
+        "(increasing or decreasing)")
     assert seen["validate_x"]("Times") is None
     data = app.folder.data["RecordB1"]
     assert list(data.xarray) == [0.0, 1.5, 2.0, 7.0] and data.xarray_name == "Times"

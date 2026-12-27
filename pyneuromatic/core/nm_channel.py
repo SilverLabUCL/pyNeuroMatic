@@ -337,7 +337,9 @@ class NMChannel(NMObject):
             raise TypeError(nmu.type_error_str(data, "data", "NMData"))
         if not self.transform_on or data.nparray is None:
             return data
-        ydata = apply_transforms(data.nparray, self.__transform, xscale=data.xscale)
+        # Its x array's values too: x windows by value (#415)
+        ydata = apply_transforms(data.nparray, self.__transform, xscale=data.xscale,
+                                 xarray=data.xarray)
         return NMData(
             parent=data._parent,  # same path, e.g. in results
             name=data.name,

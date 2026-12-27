@@ -352,6 +352,15 @@ class NMData(NMObject):
         else:
             nmh.history("set scales %s" % args, path=self.history_path)
 
+    def x_window_dict(self) -> dict:
+        """Its x scale as a dict, with its x array's values ("xarray") if it
+        has one: for an x window's points (nm_math.xscale_window_to_slice),
+        e.g. a baseline's, by x value, whichever way x runs (#415)."""
+        d = self.xscale.to_dict()
+        if isinstance(self.xarray, numpy.ndarray):
+            d["xarray"] = self.xarray
+        return d
+
     @nmch.records_command
     def set_xarray_from(self, source: NMData | None) -> None:
         """Use *source*'s values as the x values: a reference, so changing
@@ -428,18 +437,20 @@ class NMData(NMObject):
 
         xarray = self.xarray  # an x array's values, or values set directly
         if isinstance(xarray, numpy.ndarray):
+            # Decreasing x (#415): as the increasing x of it reversed, the
+            # position mirrored, so an x range selects the same x values
+            # whichever way x runs (its two ends then in reverse order)
+            n = xarray.size
+            decreasing = n > 1 and xarray[0] > xarray[-1]
+            x = xarray[::-1] if decreasing else xarray
             if math.isinf(xvalue):
-                if xvalue < 0:
-                    return 0
-                else:
-                    return xarray.size - 1
-            indexes = numpy.argwhere(xarray >= xvalue)
-            shape = indexes.shape  # (N, 1)
-            if len(shape) != 2:
-                return None
-            if shape[0] > 0:
-                return indexes[0][0]
-            return None
+                index = 0 if xvalue < 0 else n - 1
+            else:
+                found = numpy.flatnonzero(x >= xvalue)  # the first at or after it
+                if found.size == 0:
+                    return None
+                index = int(found[0])
+            return n - 1 - index if decreasing else index
 
         # Use start/delta from xscale
         xscale = self.xscale
@@ -608,8 +619,9 @@ XARRAY_LINKS = "nm_xarray_links"
 
 def check_xarray(source: NMData, data: NMData | None = None) -> numpy.ndarray:
     """Check *source*'s values can be x values: numeric, one dimension,
-    no NaN, increasing, and (with *data*) in the same folder as *data*, with
-    as many points. Returns them (not a copy).
+    no NaN, running one way (increasing or decreasing, repeats allowed:
+    #415), and (with *data*) in the same folder as *data*, with as many
+    points. Returns them (not a copy).
 
     Raises:
         TypeError: If *source* is not an NMData.
@@ -637,9 +649,23 @@ def check_xarray(source: NMData, data: NMData | None = None) -> numpy.ndarray:
     as_float = values.astype(float, copy=False)
     if numpy.isnan(as_float).any():
         raise ValueError("x array '%s' has NaN values" % source.name)
-    if values.size > 1 and not (numpy.diff(as_float) > 0).all():
-        raise ValueError("x array '%s' must increase from point to point" % source.name)
+    if x_direction(as_float) == 0:
+        raise ValueError(
+            "x array '%s' goes up and down; x arrays must run in one direction "
+            "(increasing or decreasing)" % source.name)
     return values
+
+
+def x_direction(x) -> int:
+    """1 if *x* never decreases, -1 if it never increases (and does
+    somewhere), 0 if it goes up and down (#415). Repeated values are
+    allowed: several samples at one x. One point, or all the same: 1."""
+    steps = numpy.diff(numpy.asarray(x, dtype=float))
+    if (steps >= 0).all():
+        return 1
+    if (steps <= 0).all():
+        return -1
+    return 0
 
 
 def nm_ref(obj) -> str:

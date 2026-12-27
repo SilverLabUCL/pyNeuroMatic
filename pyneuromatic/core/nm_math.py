@@ -215,7 +215,10 @@ def xscale_window_to_slice(
 
     Args:
         arr:         Array whose length defines the valid index range.
-        xscale_dict: Dict with ``"start"`` and ``"delta"`` keys (floats).
+        xscale_dict: Dict with ``"start"`` and ``"delta"`` keys (floats);
+                     with ``"xarray"`` (x values, e.g.
+                     :meth:`NMData.x_window_dict`), the points by x value,
+                     increasing or decreasing (#415).
         xbgn:     Start of the xscale window.  ``-inf`` selects from the
                      beginning of the array.
         xend:       End of the xscale window (inclusive).  ``+inf`` selects
@@ -224,6 +227,16 @@ def xscale_window_to_slice(
     Returns:
         A :class:`slice` suitable for indexing *arr*.
     """
+    xarray = xscale_dict.get("xarray")
+    if xarray is not None:
+        # x values (an x array, #415): the points from xbgn to xend by value,
+        # whichever way x runs (one way: they're together)
+        x = np.asarray(xarray, dtype=float)[:len(arr)]
+        lo, hi = min(xbgn, xend), max(xbgn, xend)
+        inside = np.flatnonzero((x >= lo) & (x <= hi))
+        if inside.size == 0:
+            return slice(0, 0)
+        return slice(int(inside[0]), int(inside[-1]) + 1)
     start = xscale_dict.get("start", 0.0)
     delta = xscale_dict.get("delta", 1.0)
     if delta == 0:
@@ -757,12 +770,11 @@ def find_level_crossings(
         i_high = (min(n - 1, math.ceil((x_high - xstart) / xdelta))
                   if not math.isinf(x_high) else n - 1)
     else:
-        i_low  = (int(np.searchsorted(xarray, x_low,  side="left"))
-                  if not math.isinf(x_low)  else 0)
-        i_high = (int(np.searchsorted(xarray, x_high, side="right")) - 1
-                  if not math.isinf(x_high) else n - 1)
-        i_low  = max(0,     i_low)
-        i_high = min(n - 1, i_high)
+        # The points from x_low to x_high by value, whichever way x runs
+        # (#415; increasing: as searchsorted's left and right)
+        inside = np.flatnonzero((xarray >= x_low) & (xarray <= x_high))
+        i_low = int(inside[0]) if inside.size else n
+        i_high = int(inside[-1]) if inside.size else -1
 
     # i_offset is added back to local indices after slicing
     i_offset = i_low

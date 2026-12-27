@@ -53,7 +53,8 @@ def test_check_xarray(folder):
     data = folder.data["RecordA0"]
     with pytest.raises(ValueError, match="'Short' has 2 points, but 'RecordA0' has 4"):
         check_xarray(folder.data["Short"], data)
-    with pytest.raises(ValueError, match="must increase"):
+    with pytest.raises(ValueError, match="'Back' goes up and down; x arrays must run "
+                                         r"in one direction \(increasing or decreasing\)"):
         check_xarray(folder.data["Back"], data)
     with pytest.raises(ValueError, match="NaN"):
         check_xarray(NMData(name="N", nparray=np.array([0.0, np.nan, 2.0, 3.0])), data)
