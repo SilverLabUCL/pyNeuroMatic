@@ -45,9 +45,12 @@ class PlotRange:
 
 
 def snap(x_values: np.ndarray, value: float) -> float:
-    """The sample x in *x_values* (ascending) nearest *value*."""
+    """The sample x in *x_values* (increasing or decreasing, #415) nearest
+    *value*."""
     if x_values.size == 0:
         return value
+    if x_values.size > 1 and x_values[0] > x_values[-1]:
+        x_values = x_values[::-1]  # decreasing: as increasing
     index = int(np.searchsorted(x_values, value))
     neighbours = x_values[max(index - 1, 0):index + 1]
     nearest = float(neighbours[np.argmin(np.abs(neighbours - value))])

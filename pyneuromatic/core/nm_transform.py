@@ -1193,10 +1193,29 @@ def _transforms_from_list(
     return [_transform_from_dict(d, parent=parent) for d in transform_list]
 
 
+class _XScaleWithArray:
+    """An x scale whose dict also has x values ("xarray"), so a transform's
+    x window (Baseline, Normalize, dF/F) selects points by x value, whichever
+    way x runs (#415); otherwise as the x scale."""
+
+    def __init__(self, xscale, xarray) -> None:
+        self._xscale = xscale
+        self._xarray = xarray
+
+    def to_dict(self) -> dict:
+        d = self._xscale.to_dict() if self._xscale is not None else {}
+        d["xarray"] = self._xarray
+        return d
+
+    def __getattr__(self, name):
+        return getattr(self._xscale, name)
+
+
 def apply_transforms(
     ydata: np.ndarray,
     transforms: list[NMTransform] | None,
     xscale: NMScaleX | None = None,
+    xarray: np.ndarray | None = None,
 ) -> np.ndarray:
     """Apply an ordered list of transforms to y-data.
 
@@ -1204,6 +1223,7 @@ def apply_transforms(
         ydata: numpy ndarray of yvalues.
         transforms: ordered list of NMTransform objects, or None.
         xscale: optional NMScaleX for xscale info.
+        xarray: optional x values (an x array): x windows by value (#415).
 
     Returns:
         Transformed numpy ndarray (copy; original is never modified).
@@ -1214,6 +1234,8 @@ def apply_transforms(
     if transforms is None or len(transforms) == 0:
         return ydata
     result = ydata.copy()
+    if xarray is not None:
+        xscale = _XScaleWithArray(xscale, xarray)
     for t in transforms:
         if not isinstance(t, NMTransform):
             raise TypeError(nmu.type_error_str(t, "transform", "NMTransform"))

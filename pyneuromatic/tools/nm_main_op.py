@@ -1614,7 +1614,7 @@ class NMMainOpBaseline(NMMainOp):
             channel_name = parsed[1] if parsed is not None else "A"
 
         sl = nm_math.xscale_window_to_slice(
-            data.nparray, data.xscale.to_dict(), self._xbgn, self._xend
+            data.nparray, data.x_window_dict(), self._xbgn, self._xend
         )
         segment = data.nparray[sl].astype(float)
         if len(segment) == 0:
@@ -2806,7 +2806,7 @@ class NMMainOpNormalize(NMMainOp):
             channel_name = parsed[1] if parsed is not None else "A"
 
         arr = data.nparray.astype(float)
-        xd = data.xscale.to_dict()
+        xd = data.x_window_dict()  # its x array too (#415)
         sl1 = nm_math.xscale_window_to_slice(arr, xd, self._min_xbgn, self._min_xend)
         sl2 = nm_math.xscale_window_to_slice(arr, xd, self._max_xbgn, self._max_xend)
         ref_min = nm_math.compute_ref_value(arr[sl1], self._min_fxn, self._min_mean_n)
@@ -3000,7 +3000,7 @@ class NMMainOpDFOF(NMMainOp):
 
         arr = data.nparray.astype(float)
         sl = nm_math.xscale_window_to_slice(
-            arr, data.xscale.to_dict(), self._xbgn, self._xend
+            arr, data.x_window_dict(), self._xbgn, self._xend
         )
         segment = arr[sl]
         if len(segment) == 0:
@@ -4386,7 +4386,7 @@ class NMMainOpHistogram(NMMainOp):
         # Apply xscale window if either bound is finite
         if not (self._xbgn == -math.inf and self._xend == math.inf):
             sl = nm_math.xscale_window_to_slice(
-                arr, data.xscale.to_dict(), self._xbgn, self._xend
+                arr, data.x_window_dict(), self._xbgn, self._xend
             )
             arr = arr[sl]
 
