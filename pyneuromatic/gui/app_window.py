@@ -2059,6 +2059,11 @@ class NMAppWindow(QtWidgets.QMainWindow):
 
         dock = QtWidgets.QDockWidget("History", self)
         dock.setWidget(history_widget)
+        # Closable (View › History shows it again) and movable (top or
+        # bottom), not floatable: a floating History had no clear way back
+        # (#702)
+        Feature = QtWidgets.QDockWidget.DockWidgetFeature
+        dock.setFeatures(Feature.DockWidgetClosable | Feature.DockWidgetMovable)
         dock.setAllowedAreas(
             QtCore.Qt.DockWidgetArea.BottomDockWidgetArea
             | QtCore.Qt.DockWidgetArea.TopDockWidgetArea
