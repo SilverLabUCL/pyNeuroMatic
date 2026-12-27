@@ -43,7 +43,8 @@ TIPS = {
     "inner": "Commands and notes of calls made inside a command, for debugging "
              "(kept from when this is turned on)",
 }
-# Every entry in the text colour (#704): no colours by kind
+# Warnings and errors stand out; every other entry in the text colour (#704)
+COLORS = {"warning": "#b26a00", "error": "#c62828"}
 # The most recent entries kept (about 30 MB for 100,000); older ones go
 MAX_ENTRIES = 100000
 
@@ -179,6 +180,8 @@ class HistoryModel(QtCore.QAbstractListModel):
         kind = self._entries[index.row()].kind
         if role == Role.DisplayRole:
             return self.text(index.row())
+        if role == Role.ForegroundRole and kind in COLORS:
+            return QtGui.QBrush(QtGui.QColor(COLORS[kind]))
         if role == Role.ToolTipRole:
             return f"{self._entries[index.row()].time:%Y-%m-%d %H:%M:%S} · {LABELS[kind]}"
         return None
