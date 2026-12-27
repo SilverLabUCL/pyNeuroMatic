@@ -332,3 +332,50 @@ def test_the_font_at_the_smaller_size(qtbot, monkeypatch):
     font = history_panel.history_font()
     assert font.family() == big.family()
     assert font.pointSizeF() == QtWidgets.QApplication.font().pointSizeF() < 30
+
+
+def _option_click(qtbot, button):
+    from PyQt6.QtTest import QTest
+    QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton,
+                     QtCore.Qt.KeyboardModifier.AltModifier)
+
+
+def test_show_one_kind_alone(app, qtbot):
+    """#707: ⌥-click a kind: it alone; again: all (the default, Inner Calls
+    off). A plain click still turns one kind on or off."""
+    panel = app.history_panel
+    buttons = panel.kind_buttons
+    default = set(history_panel.KINDS) - {"inner"}
+    assert panel.shown_kinds() == default
+    _option_click(qtbot, buttons["command"])
+    assert panel.shown_kinds() == {"command"}
+    assert buttons["command"].isChecked()  # not toggled off by the click
+    _option_click(qtbot, buttons["error"])  # another kind: it alone
+    assert panel.shown_kinds() == {"error"}
+    _option_click(qtbot, buttons["error"])  # again: all
+    assert panel.shown_kinds() == default
+    # Shown: only the commands' entries
+    app.folder.data.new("Extra", nparray=np.zeros(2))
+    nmh.alert("careful", path="NONE")
+    panel.flush()
+    _option_click(qtbot, buttons["command"])
+    shown = {panel.model.kind(panel.filter.mapToSource(panel.filter.index(r, 0)).row())
+             for r in range(panel.filter.rowCount())}
+    assert shown == {"command"}
+    # A plain click: one kind on (as before)
+    qtbot.mouseClick(buttons["warning"], QtCore.Qt.MouseButton.LeftButton)
+    assert panel.shown_kinds() == {"command", "warning"}
+    assert "⌥-click" in buttons["command"].toolTip()
+
+
+def test_show_only_and_show_all_menu(app):
+    panel = app.history_panel
+    menu = panel._kind_menu("message")
+    actions = {a.text(): a for a in menu.actions()}
+    assert list(actions) == ["Show Only Messages", "Show All"]
+    actions["Show Only Messages"].trigger()
+    assert panel.shown_kinds() == {"message"}
+    actions["Show All"].trigger()
+    assert panel.shown_kinds() == set(history_panel.KINDS) - {"inner"}
+    for button in panel.kind_buttons.values():
+        assert button.contextMenuPolicy() == QtCore.Qt.ContextMenuPolicy.CustomContextMenu

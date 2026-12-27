@@ -43,6 +43,9 @@ TIPS = {
     "inner": "Commands and notes of calls made inside a command, for debugging "
              "(kept from when this is turned on)",
 }
+# The kinds shown to start with, and by Show All: all but inner calls (for
+# debugging)
+DEFAULT_KINDS = frozenset(k for k in KINDS if k != "inner")
 # Warnings and errors stand out; every other entry in the text colour (#704)
 COLORS = {"warning": "#b26a00", "error": "#c62828"}
 # The most recent entries kept (about 30 MB for 100,000); older ones go
@@ -230,10 +233,17 @@ class HistoryPanel(QtWidgets.QWidget):
         for kind in KINDS:
             button = QtWidgets.QToolButton(self)
             button.setText(LABELS[kind])
-            button.setToolTip(f"Show {LABELS[kind].lower()}: {TIPS[kind]}")
+            button.setToolTip(f"Show {LABELS[kind].lower()}: {TIPS[kind]}. "
+                              f"\u2325-click: {LABELS[kind].lower()} only (again: all)")
             button.setCheckable(True)
-            button.setChecked(kind != "inner")  # inner calls: for debugging
+            button.setChecked(kind in DEFAULT_KINDS)
             button.toggled.connect(self._update_filter)
+            # ⌥-click: this kind alone (#707); right-click: Show Only, Show All
+            button.installEventFilter(self)
+            button.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(
+                lambda pos, kind=kind: self._kind_menu(kind).exec(
+                    self.kind_buttons[kind].mapToGlobal(pos)))
             row.addWidget(button)
             self.kind_buttons[kind] = button
         row.addSpacing(12)
@@ -365,6 +375,39 @@ class HistoryPanel(QtWidgets.QWidget):
     def set_shown_kinds(self, kinds) -> None:
         for kind, button in self.kind_buttons.items():
             button.setChecked(kind in kinds)
+
+    def show_only(self, kind: str) -> None:
+        """Show *kind* alone (#707); shown alone already: all kinds again
+        (the default, all but inner calls)."""
+        if self.shown_kinds() == {kind}:
+            self.show_all()
+        else:
+            self.set_shown_kinds({kind})
+
+    def show_all(self) -> None:
+        """All kinds (the default: all but inner calls)."""
+        self.set_shown_kinds(DEFAULT_KINDS)
+
+    def _kind_menu(self, kind: str) -> QtWidgets.QMenu:
+        """A kind's right-click menu: Show Only <kind>, Show All."""
+        menu = QtWidgets.QMenu(self)
+        menu.addAction(f"Show Only {LABELS[kind]}", lambda: self.set_shown_kinds({kind}))
+        menu.addAction("Show All", self.show_all)
+        return menu
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """A kind's button ⌥-clicked: that kind alone (or all again)."""
+        Type = QtCore.QEvent.Type
+        if (event.type() in (Type.MouseButtonPress, Type.MouseButtonRelease,
+                             Type.MouseButtonDblClick)
+                and event.button() == QtCore.Qt.MouseButton.LeftButton
+                and event.modifiers() & QtCore.Qt.KeyboardModifier.AltModifier):
+            kind = next((k for k, b in self.kind_buttons.items() if b is obj), None)
+            if kind is not None:
+                if event.type() == Type.MouseButtonRelease:
+                    self.show_only(kind)
+                return True  # not a toggle as well
+        return super().eventFilter(obj, event)
 
     def _update_filter(self, *_args) -> None:
         self.filter.set_kinds(self.shown_kinds())
