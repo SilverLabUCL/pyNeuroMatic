@@ -290,7 +290,8 @@ def test_edit_scales_is_one_command(app, monkeypatch):
 
 def test_one_font_for_every_entry(app, monkeypatch):
     """#704: every kind of entry in the same font and size (the fixed-width
-    one, at its size or the window's, the smaller) and the text colour."""
+    one, at its size or the window's, the smaller); warnings orange and
+    errors red, the rest in the text colour."""
     from PyQt6 import QtGui
 
     panel = app.history_panel
@@ -303,10 +304,18 @@ def test_one_font_for_every_entry(app, monkeypatch):
     model = panel.model
     kinds = {model.kind(row) for row in range(model.rowCount())}
     assert {"command", "message", "warning", "error", "selection"} <= kinds
-    # The view's font and text colour, for all (no colours by kind)
-    for role in (QtCore.Qt.ItemDataRole.FontRole, QtCore.Qt.ItemDataRole.ForegroundRole):
-        assert all(model.data(model.index(row), role) is None
-                   for row in range(model.rowCount()))
+    # The view's font, for all
+    font_role = QtCore.Qt.ItemDataRole.FontRole
+    assert all(model.data(model.index(row), font_role) is None
+               for row in range(model.rowCount()))
+    # Warnings orange and errors red; the rest (selections too) the text colour
+    colors = {}
+    for row in range(model.rowCount()):
+        brush = model.data(model.index(row), QtCore.Qt.ItemDataRole.ForegroundRole)
+        colors.setdefault(model.kind(row), set()).add(
+            brush.color().name() if brush is not None else None)
+    assert colors.pop("warning") == {"#b26a00"} and colors.pop("error") == {"#c62828"}
+    assert all(names == {None} for names in colors.values())
     fixed = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
     font = panel.view.font()
     assert font.family() == fixed.family()
