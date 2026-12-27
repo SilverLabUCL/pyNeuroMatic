@@ -286,3 +286,40 @@ def test_edit_scales_is_one_command(app, monkeypatch):
         "nm.folders['Demo'].data['RecordA0'].set_scales(xstart=-1.0, xdelta=0.1, "
         "xlabel='Time', xunits='ms', ylabel='Voltage', yunits='mV')"]
     assert (data.xscale.start, data.yscale.units) == (-1.0, "mV")
+
+
+def test_one_font_for_every_entry(app, monkeypatch):
+    """#704: every kind of entry in the same font and size (the fixed-width
+    one, at its size or the window's, the smaller) and the text colour."""
+    from PyQt6 import QtGui
+
+    panel = app.history_panel
+    app.folder.data.new("Extra", nparray=np.zeros(2))  # a command
+    app.folder.new_dataseries("Rec", n_points=2)  # and a message
+    nmh.alert("careful", path="NONE")
+    nmh.error("broken", path="NONE")
+    app.selection_model.update(data=app.folder.data["Extra"])
+    panel.flush()
+    model = panel.model
+    kinds = {model.kind(row) for row in range(model.rowCount())}
+    assert {"command", "message", "warning", "error", "selection"} <= kinds
+    # The view's font and text colour, for all (no colours by kind)
+    for role in (QtCore.Qt.ItemDataRole.FontRole, QtCore.Qt.ItemDataRole.ForegroundRole):
+        assert all(model.data(model.index(row), role) is None
+                   for row in range(model.rowCount()))
+    fixed = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
+    font = panel.view.font()
+    assert font.family() == fixed.family()
+    assert font.pointSizeF() == min(fixed.pointSizeF(),
+                                    QtWidgets.QApplication.font().pointSizeF())
+
+
+def test_the_font_at_the_smaller_size(qtbot, monkeypatch):
+    """A fixed-width font bigger than the window's: the window's size."""
+    from PyQt6 import QtGui
+
+    big = QtGui.QFont("Courier", 30)
+    monkeypatch.setattr(QtGui.QFontDatabase, "systemFont", staticmethod(lambda _kind: QtGui.QFont(big)))
+    font = history_panel.history_font()
+    assert font.family() == big.family()
+    assert font.pointSizeF() == QtWidgets.QApplication.font().pointSizeF() < 30

@@ -43,7 +43,7 @@ TIPS = {
     "inner": "Commands and notes of calls made inside a command, for debugging "
              "(kept from when this is turned on)",
 }
-COLORS = {"warning": "#b26a00", "error": "#c62828"}
+# Every entry in the text colour (#704): no colours by kind
 # The most recent entries kept (about 30 MB for 100,000); older ones go
 MAX_ENTRIES = 100000
 
@@ -179,17 +179,20 @@ class HistoryModel(QtCore.QAbstractListModel):
         kind = self._entries[index.row()].kind
         if role == Role.DisplayRole:
             return self.text(index.row())
-        if role == Role.ForegroundRole:
-            if kind in COLORS:
-                return QtGui.QBrush(QtGui.QColor(COLORS[kind]))
-            if kind in ("selection", "inner"):  # quieter
-                return QtWidgets.QApplication.palette().brush(QtGui.QPalette.ColorRole.PlaceholderText)
-            return None
-        if role == Role.FontRole and kind == "command":  # code
-            return QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
         if role == Role.ToolTipRole:
             return f"{self._entries[index.row()].time:%Y-%m-%d %H:%M:%S} · {LABELS[kind]}"
         return None
+
+
+def history_font() -> QtGui.QFont:
+    """Every entry's font (#704): the system's fixed-width one (commands are
+    code; times and indents line up), at its size or the window's, the
+    smaller (e.g. Menlo 11 pt, not SF's 13 pt, on macOS)."""
+    font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
+    size = QtWidgets.QApplication.font().pointSizeF()
+    if 0 < size < font.pointSizeF():
+        font.setPointSizeF(size)
+    return font
 
 
 class _KindFilter(QtCore.QSortFilterProxyModel):
@@ -269,6 +272,7 @@ class HistoryPanel(QtWidgets.QWidget):
         self.view = QtWidgets.QListView(self)
         self.view.setModel(self.filter)
         self.view.setUniformItemSizes(True)  # quick with many entries
+        self.view.setFont(history_font())  # one font and size for all (#704)
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.view.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.view.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
