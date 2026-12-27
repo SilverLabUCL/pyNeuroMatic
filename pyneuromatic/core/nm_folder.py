@@ -1712,7 +1712,7 @@ class NMFolder(NMObject):
 
     def _copy_series_settings(self, src: NMDataSeries, ds: NMDataSeries,
                               ch_names: list[str], ep_names: list[str]) -> None:
-        """Give copy *ds* the epoch sets, groups, channel transforms and notes
+        """Give copy *ds* the epoch sets, groups, channel transforms and labels, and notes
         of *src*, for the channels and epochs copied (matched in order: the
         copy numbers them afresh)."""
         by_number = sorted(ep_names, key=lambda name: int(name[1:]))
@@ -1727,6 +1727,8 @@ class NMFolder(NMObject):
             source = src.channels.get(old)
             if channel is not None and source is not None and source.transform:
                 channel.transform = [t.to_dict() for t in source.transform]
+            if channel is not None and source is not None and source.own_label:
+                channel._label_set(source.own_label)  # its label too (#413)
         for entry in src.notes:
             ds.notes._entries.append(dict(entry))
 
@@ -1885,7 +1887,8 @@ class NMFolder(NMObject):
             moved.channels._add(NMChannel(
                 parent=moved, name=channel.name, xscale=channel.xscale.to_dict(),
                 yscale=channel.yscale.to_dict(),
-                transform=[t.to_dict() for t in channel.transform]), quiet=True)
+                transform=[t.to_dict() for t in channel.transform],
+                label=channel.own_label), quiet=True)
         for epoch in ds.epochs.values():
             moved.epochs._add(NMEpoch(parent=moved, name=epoch.name, number=epoch.number),
                               quiet=True)

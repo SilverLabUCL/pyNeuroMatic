@@ -80,9 +80,10 @@ class NMChannelTest(unittest.TestCase):
 
     def test01_parameters(self):
         klist = ["name", "created", "copy of"]  # NMObject
-        klist += ["xscale", "yscale", "transform"]
+        klist += ["xscale", "yscale", "transform", "label"]  # label: #413
         plist = self.c0.parameters
         self.assertEqual(klist, list(plist.keys()))
+        self.assertEqual(plist["label"], "")
         self.assertEqual(plist["xscale"], XSCALE0)
         self.assertEqual(plist["yscale"], YSCALE0)
         self.assertEqual(plist["transform"], [])

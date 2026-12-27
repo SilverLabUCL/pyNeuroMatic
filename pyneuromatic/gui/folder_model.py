@@ -560,6 +560,8 @@ class FolderTreeModel(QtCore.QAbstractItemModel):
         if isinstance(node, (_GroupNode, _SetsNode, _SetNode, _SetMemberNode,
                              _GroupsNode, _GroupNumberNode, _GroupMemberNode)):
             return node.label
+        if isinstance(node, NMChannel):
+            return node.title  # with its label, "A Vm" (#413)
         if isinstance(node, NMObject):
             return node.name
         return None

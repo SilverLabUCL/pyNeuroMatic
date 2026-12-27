@@ -585,6 +585,10 @@ class InfoPanel(QtWidgets.QScrollArea):
         self._add_row("Groups", _names(str(n) for n in series.epochs.groups.group_numbers))
 
     def _show_channel(self, channel: NMChannel) -> None:
+        # Its label (#413): set, or its arrays' y label
+        label = channel.label
+        self._add_row("Label", (label if channel.own_label or not label
+                                else f"{label} (its arrays' y label)") or "—")
         self._add_row("Data", _count(len(channel.data), "array"))
         if not channel.data:
             self._add_scale_rows(channel.xscale, channel.yscale)
