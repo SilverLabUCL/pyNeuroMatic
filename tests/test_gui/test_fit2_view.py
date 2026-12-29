@@ -8,7 +8,9 @@ pytest.importorskip("pyqtgraph")
 
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.app_window import NMAppWindow
-from pyneuromatic.gui.fit2_view import CURVES, RESIDUALS, WINDOW_ARRAYS, Fit2Panel, FitTables
+from pyneuromatic.gui.context_views import ValuesPlot
+from pyneuromatic.gui.fit2_view import (
+    CURVES, FIT_COLOR, RESIDUAL_COLOR, RESIDUALS, WINDOW_ARRAYS, Fit2Panel, FitTables, per_trace)
 
 pytestmark = pytest.mark.gui
 
@@ -21,6 +23,22 @@ def _series(folder, name="Record", n_epochs=3):
         data.nparray = (10.0 + number) * np.exp(-X / 5.0) - 70.0
         data.xscale.delta, data.xscale.units, data.yscale.units = 0.25, "ms", "mV"
     return series
+
+
+def _drawn(tab):
+    """What Fit2's plot was given for the curves (#715): a dict of the
+    title, ys, xs, labels, colour and background."""
+    title, ys, xs, xlabel, ylabel, style, color, background = tab.fit2.selected_curves()
+    assert style == "curves"
+    assert tab.plot_view.title_label.text() == title
+    return dict(title=title, ys=ys, xs=xs, xlabel=xlabel, ylabel=ylabel,
+                color=color, background=background)
+
+
+def _same(ys, arrays):
+    """*ys* are *arrays*' values, in order."""
+    return len(ys) == len(arrays) and all(
+        np.allclose(y, a.nparray, equal_nan=True) for y, a in zip(ys, arrays))
 
 
 @pytest.fixture
@@ -64,16 +82,21 @@ def test_a_run_shows_its_fit_curves_in_fit2(app):
     assert fit2.toolfolder().name == "Fit_Exp_Record_A_All_0"
     assert fit2.selected_array() == CURVES
     plot = tab.plot_view
-    assert plot.currentWidget() is plot.curves_plot
-    shown = plot.curves_plot.shown
-    assert shown.title == "Fit_Exp_Record_A_All_0: Fit_ (3 fit curves)"
-    group = shown.groups[0]
-    assert [d.name for d in group.arrays] == ["Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+    assert isinstance(plot.values_plot, ValuesPlot)  # one widget (#715)
+    drawn = _drawn(tab)
+    assert drawn["title"] == "Fit_Exp_Record_A_All_0: Fit_ (3 fit curves)"
+    curves = per_trace(fit2.toolfolder(), CURVES)
+    assert [d.name for d in curves] == ["Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+    assert _same(drawn["ys"], curves) and drawn["color"] == FIT_COLOR
     # Over the data they fit, as Main2's averages
-    assert [d.name for d in group.background] == ["RecordA0", "RecordA1", "RecordA2"]
-    assert group.arrays[0].yscale.units == "mV" and group.arrays[0].xscale.units == "ms"
+    data = [app.series.channels["A"].data[i] for i in range(3)]
+    assert _same([y for _x, y in drawn["background"]], data)
+    assert drawn["ylabel"] == "Fit_ (mV)" and drawn["xlabel"] == "(ms)"
+    items = plot.values_plot.plot_widget.getPlotItem().listDataItems()
+    assert len(items) == 2  # the data, then the curves (a line each)
     fit2.data_action.setChecked(False)
-    assert plot.curves_plot.shown.groups[0].background == []
+    assert _drawn(tab)["background"] == []
+    assert len(plot.values_plot.plot_widget.getPlotItem().listDataItems()) == 1
 
 
 def test_a_second_run_shows_its_own_curves(folder_app):
@@ -83,12 +106,12 @@ def test_a_second_run_shows_its_own_curves(folder_app):
     tab, fit2 = app.fit, app.fit2
     tab.run_button.click()  # Overwrite off: Fit_Exp_Record_A_All_1, Fit1_
     assert fit2.toolfolder().name == "Fit_Exp_Record_A_All_1"
-    shown = tab.plot_view.curves_plot.shown
-    assert shown.title == "Fit_Exp_Record_A_All_1: Fit1_ (3 fit curves)"
-    group = shown.groups[0]
-    assert [d.name for d in group.arrays] == ["Fit1_RecordA0", "Fit1_RecordA1",
-                                              "Fit1_RecordA2"]
-    assert [d.name for d in group.background] == ["RecordA0", "RecordA1", "RecordA2"]
+    drawn = _drawn(tab)
+    assert drawn["title"] == "Fit_Exp_Record_A_All_1: Fit1_ (3 fit curves)"
+    curves = per_trace(fit2.toolfolder(), CURVES)
+    assert [d.name for d in curves] == ["Fit1_RecordA0", "Fit1_RecordA1", "Fit1_RecordA2"]
+    assert _same(drawn["ys"], curves)
+    assert _same([y for _x, y in drawn["background"]], app.series.channels["A"].data)
     assert "Fit1_Record" in app.folder.dataseries
     combo = fit2.array_combo  # listed by its own prefixes; the keys as before
     labels = {combo.itemData(i): combo.itemText(i) for i in range(combo.count())}
@@ -98,8 +121,9 @@ def test_a_second_run_shows_its_own_curves(folder_app):
     assert (labels[CURVES], labels["Res_"]) == ("Fit_", "Res_")
     fit2.select_array(CURVES)
     fit2.plot_selected()
-    assert [d.name for d in tab.plot_view.curves_plot.shown.groups[0].arrays] == [
-        "Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+    curves = per_trace(fit2.toolfolder(), CURVES)
+    assert [d.name for d in curves] == ["Fit_RecordA0", "Fit_RecordA1", "Fit_RecordA2"]
+    assert _same(_drawn(tab)["ys"], curves)
 
 
 def test_delete_with_or_without_its_curves(folder_app):
@@ -166,7 +190,6 @@ def test_the_arrays_listed(app):
 def test_an_ft_array_plots_against_its_epochs(app):
     tab, fit2 = app.fit, app.fit2
     fit2.select_array("FT_Tau")
-    assert tab.plot_view.currentWidget() is tab.plot_view.values_plot
     title, y, x, xlabel, ylabel, style = fit2.selected_plot()
     assert np.allclose(y, 5.0, rtol=1e-4)
     assert list(x) == [0, 1, 2] and xlabel == "epoch"
@@ -178,10 +201,11 @@ def test_an_ft_array_plots_against_its_epochs(app):
 def test_the_residuals_plot(app):
     tab, fit2 = app.fit, app.fit2
     fit2.select_array(RESIDUALS)
-    shown = tab.plot_view.curves_plot.shown
-    assert shown.title.endswith("Res_ (3 residuals)")
-    assert shown.groups[0].background == []
-    assert np.allclose(shown.groups[0].arrays[0].nparray, 0.0, atol=1e-3)
+    drawn = _drawn(tab)
+    assert drawn["title"].endswith("Res_ (3 residuals)")
+    assert drawn["background"] == [] and drawn["color"] == RESIDUAL_COLOR
+    assert drawn["ylabel"].startswith("Res_")
+    assert np.allclose(drawn["ys"][0], 0.0, atol=1e-3)
     assert not fit2.data_action.isEnabled()  # Fit_ only
 
 
@@ -426,3 +450,24 @@ def test_window_arrays_listed_only_if_asked(qtbot):
     assert "\nFT_n\nmean  " in fit2.details.toPlainText()  # its own summary
     fit2.set_window_arrays(False)
     assert not set(WINDOW_ARRAYS) & set(listed())
+
+
+def test_the_tool_plots_menu_and_ranges(app):
+    """Fit2's plot is a ValuesPlot (#715): its ⋯ menu, no pyqtgraph "A"
+    button; a range kept for the curves isn't the residuals' or an FT_
+    array's."""
+    tab, fit2 = app.fit, app.fit2
+    plot = tab.plot_view.values_plot
+    assert plot.graph_button.menu() is plot.graph_menu
+    assert plot.plot_widget.getPlotItem().buttonsHidden
+    fit2.select_array(CURVES)
+    plot._ask_ranges = lambda kept, shown, owner: (None, (-80.0, -50.0))
+    plot.set_range()
+    assert plot.kept_ranges() == (None, (-80.0, -50.0))
+    assert plot.owner_text() == "Curves: Fit_ (mV) vs (ms)"
+    fit2.select_array(RESIDUALS)
+    assert plot.kept_ranges() == (None, None)
+    fit2.select_array("FT_Tau")
+    assert plot.kept_ranges() == (None, None)
+    fit2.select_array(CURVES)
+    assert plot.kept_ranges() == (None, (-80.0, -50.0))

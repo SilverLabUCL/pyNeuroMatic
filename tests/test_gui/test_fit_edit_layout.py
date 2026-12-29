@@ -74,8 +74,8 @@ def test_fit2_curves_green(app):
     tab = app.fit
     tab.mode_tabs.setCurrentWidget(tab.fit2)
     tab.fit2.select_array(CURVES)
-    _selected, options = tab.fit2.selected_curves()
-    assert FIT_COLOR == options.color == SAVED_COLOR
+    color = tab.fit2.selected_curves()[6]
+    assert FIT_COLOR == color == SAVED_COLOR
 
 
 def test_saved_fits_green_unsaved_red(app):

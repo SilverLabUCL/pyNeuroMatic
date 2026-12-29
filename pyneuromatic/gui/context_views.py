@@ -33,6 +33,11 @@ from pyneuromatic.gui.selection_model import (
 # Tab label used for the data view when a single data array is selected
 DATA_VIEW = "Data"
 
+# A "curves" plot (#715): its curves' colour if none given, and the grey of
+# the traces behind them (e.g. the data a fit fits; Main2's background)
+CURVES_COLOR = "#000000"
+BACKGROUND_COLOR = "#c3ced3"
+
 # Rainbow: epochs coloured red to violet in order, in at most this many
 # colours, each drawn as one line (fast for thousands of epochs)
 RAINBOW_COLORS = 64
@@ -508,14 +513,19 @@ class ValuesPlot(QtWidgets.QWidget):
         xlabel: str = "",
         ylabel: str = "",
         style: str = "points",
+        color: str | None = None,
+        background=None,
     ) -> None:
         """Plot *y* against *x* (or index), or as a histogram.
 
         ``style`` is ``"points"``, ``"histogram"`` (x holds the bin edges,
         one more than y), ``"raster"`` (a tick at each spike: x its time,
         y its epoch, #529), ``"waveforms"`` (y and x are lists, a trace
-        each, drawn on top of each other in a rainbow, with their mean, #530)
-        or ``"line"`` (a trace, e.g. an event template, #673).
+        each, drawn on top of each other in a rainbow, with their mean, #530),
+        ``"curves"`` (y and x are lists, drawn on top of each other in
+        *color*, over *background*'s (x, y) traces in grey: e.g. Fit2's fit
+        curves over the data they fit, #715) or ``"line"`` (a trace, e.g.
+        an event template, #673).
         """
         if self.plot_widget is None:
             return
@@ -536,6 +546,8 @@ class ValuesPlot(QtWidgets.QWidget):
             )
         elif style == "waveforms":
             self._plot_waveforms(y, x)
+        elif style == "curves":
+            self._plot_curves(y, x, color or CURVES_COLOR, background or [])
         elif not _any_finite_point(x, y):
             pass  # e.g. a new Fit subfolder's FT_ array, all NaN: no points
             # (pyqtgraph warns "All-NaN slice" sizing them)
@@ -573,6 +585,30 @@ class ValuesPlot(QtWidgets.QWidget):
         # The column's kept range, or fitted (not a zoom of the last column)
         self._key = (style, xlabel, ylabel)
         self._apply_ranges()
+
+    def _plot_joined(self, ys, xs, color: str, width: float = 1):
+        """Traces *ys* against *xs* as one line in *color*, NaN between
+        them, drawn as segments: fast for thousands (a line each took
+        seconds, #530; a path of many pieces can crash Qt's stroker)."""
+        gap = np.array([np.nan])
+        pairs = [(np.asarray(x, float), np.asarray(y, float)) for x, y in zip(xs, ys)]
+        if not pairs:
+            return None
+        line = self.plot_widget.plot(
+            np.concatenate([part for x, _y in pairs for part in (x, gap)]),
+            np.concatenate([part for _x, y in pairs for part in (y, gap)]),
+            pen=pg.mkPen(color=color, width=width), connect="finite")
+        line.setClipToView(True)
+        line.curve.setSegmentedLineMode("on")
+        return line
+
+    def _plot_curves(self, ys, xs, color: str, background) -> None:
+        """Curves on top of each other in *color*, over the *background*
+        traces ((x, y) each) in grey: e.g. fits over their data (#715)."""
+        if background:
+            self._plot_joined([y for _x, y in background], [x for x, _y in background],
+                              BACKGROUND_COLOR)
+        self._plot_joined(ys, xs, color)
 
     def _plot_waveforms(self, ys, xs) -> None:
         """Traces on top of each other, in a rainbow, and their mean (NaNs
