@@ -23,7 +23,7 @@ from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_manager import NMManager
 from pyneuromatic.gui.context_views import ValuesPlot
-from pyneuromatic.gui.main_tab import ChannelArrays, PlotOptions, Selected, SelectionPlot
+from pyneuromatic.gui.main_tab import x_values
 from pyneuromatic.gui.plot_marks import SAVED_COLOR
 from pyneuromatic.gui.results_panel import (
     FIT_WINDOW_ARRAYS, ResultsPanel, note_fields, runs_text)
@@ -185,10 +185,17 @@ class FitTables(ResultsTables):
         return toolfolder.name
 
 
+def _scale_text(scale) -> str:
+    """An axis label from a scale: e.g. "Time (ms)", "Vm (mV)", "(mV)"."""
+    label, units = scale.label or "", scale.units or ""
+    return f"{label} ({units})".strip() if units else label
+
+
 class FitPlotView(QtWidgets.QWidget):
     """Fit2's plot in the Plot panel: an FT_ array's values (against its
-    epochs), or curves over their data (Fit_, Res_). Its title above, as
-    the Table's (e.g. "Fit_Exp_Record_A_All_0: Fit_ (5 fit curves)")."""
+    epochs), or curves over their data (Fit_, Res_), in one ValuesPlot
+    (#715), with the tool plots' ⋯ menu. Its title above, as the Table's
+    (e.g. "Fit_Exp_Record_A_All_0: Fit_ (5 fit curves)")."""
 
     EMPTY_TITLE = "Use Plot in Fit2"
 
@@ -199,32 +206,16 @@ class FitPlotView(QtWidgets.QWidget):
         self.title_label = QtWidgets.QLabel(self.EMPTY_TITLE, self)
         self.title_label.setWordWrap(True)
         layout.addWidget(self.title_label)
-        self.stack = QtWidgets.QStackedWidget(self)
-        self.values_plot = ValuesPlot(self.stack, empty_title="")
-        self.curves_plot = SelectionPlot(self.stack)
-        self.curves_plot.title_label.hide()  # the title is above, for both
-        self.stack.addWidget(self.values_plot)
-        self.stack.addWidget(self.curves_plot)
-        layout.addWidget(self.stack, stretch=1)
+        self.values_plot = ValuesPlot(self, empty_title="")
+        layout.addWidget(self.values_plot, stretch=1)
 
-    def currentWidget(self) -> QtWidgets.QWidget:
-        return self.stack.currentWidget()
-
-    def show_values(self, title, *values) -> None:
+    def show_values(self, title, *values, **options) -> None:
         self.title_label.setText(title)
-        self.values_plot.show_values("", *values)
-        self.stack.setCurrentWidget(self.values_plot)
-
-    def show_curves(self, selected: Selected, options: PlotOptions) -> None:
-        self.title_label.setText(selected.title)
-        self.curves_plot.show_selected(selected, options)
-        self.stack.setCurrentWidget(self.curves_plot)
+        self.values_plot.show_values("", *values, **options)
 
     def clear(self, title: str | None = None) -> None:
         self.title_label.setText(self.EMPTY_TITLE if title is None else title)
         self.values_plot.clear("")
-        self.curves_plot.clear()
-        self.stack.setCurrentWidget(self.values_plot)
 
 
 class Fit2Panel(ResultsPanel):
@@ -464,24 +455,31 @@ class Fit2Panel(ResultsPanel):
         y, x, xlabel, vs = self.x_values(toolfolder, toolfolder.data.get(name).nparray)
         return (self.title(name) + vs, y, x, xlabel, self._axis_label(name), "points")
 
-    def selected_curves(self) -> tuple[Selected, PlotOptions] | None:
+    def selected_curves(self) -> tuple | None:
         """The fit curves (over their data, with Plot with its data) or the
-        residuals, to draw: all the subfolder's, on top of each other."""
+        residuals, to draw: all the subfolder's, on top of each other, as
+        :meth:`ValuesPlot.show_values` arguments (#715): (title, ys, xs,
+        x label, y label, "curves", colour, background)."""
         name, toolfolder = self.selected_array(), self.toolfolder()
         if name not in (CURVES, RESIDUALS) or toolfolder is None:
             return None
         self._enable_plot_x(False)  # x: the data's
-        curves = per_trace(toolfolder, name)
+        curves = [c for c in per_trace(toolfolder, name)
+                  if c.nparray is not None and len(c.nparray)]
         if not curves:
             return None
         background = []
         if name == CURVES and self.data_action.isChecked():
-            background = [d for d in (self.fitted_data(curve_source(c))
-                                      for c in curves) if d is not None]
-        selected = Selected(self.title(name),
-                            [ChannelArrays(name, curves, background=background)])
+            for data in (self.fitted_data(curve_source(c)) for c in curves):
+                if data is not None and data.nparray is not None and len(data.nparray):
+                    y = np.asarray(data.nparray, dtype=float)
+                    background.append((x_values(data, y.size), y))
+        ys = [np.asarray(c.nparray, dtype=float) for c in curves]
+        xs = [x_values(c, y.size) for c, y in zip(curves, ys)]
+        first = curves[0]
         color = FIT_COLOR if name == CURVES else RESIDUAL_COLOR
-        return selected, PlotOptions(color=color, rainbow=False)
+        return (self.title(name), ys, xs, _scale_text(first.xscale),
+                f"{name} {_scale_text(first.yscale)}".strip(), "curves", color, background)
 
     def plot_selected(self) -> None:
         if self.selected_array() in (CURVES, RESIDUALS):

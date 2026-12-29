@@ -1588,7 +1588,7 @@ class FitToolTab(SelectionRunTab):
         """Draw the array chosen in Fit2 (the panel shown doesn't change)."""
         curves = self.fit2.selected_curves()
         if curves is not None:
-            self.plot_view.show_curves(*curves)
+            self.plot_view.show_values(*curves)
             return
         values = self.fit2.selected_plot()
         if values is None:
