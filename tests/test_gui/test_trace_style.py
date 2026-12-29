@@ -224,12 +224,19 @@ def _choose(menu, title, text):
     next(a for a in submenu.actions() if a.text() == text).trigger()
 
 
+def _channel(app):
+    return app.plot_widget.plot_channel()
+
+
 def test_right_click_a_trace_gives_its_style(shown):
+    """For this channel (#467): its own style, not Settings › Plot's."""
     menu = _right_click(shown, 4.5, 4.5)  # on the current trace (y = x)
-    assert _texts(menu) == ["Current Trace", "Colour...", "Line Width", "Line", "Symbol",
-                            "Symbol Size", "Default Style", "Trace Style..."]
+    assert _texts(menu) == ["Current Trace (Channel A)", "Colour...", "Line Width", "Line",
+                            "Symbol", "Symbol Size", "Use Default Style", "Set as Default",
+                            "Trace Style..."]
     _choose(menu, "Line Width", "3")
-    assert shown.settings.plot_trace_width == 3.0
+    assert _channel(shown).plot_style == {"plot_trace_width": 3.0}
+    assert shown.settings.plot_trace_width == 2.0  # the default: as it was
     assert _pen(_current(shown)).widthF() == 3.0
     menu = _right_click(shown, 4.5, 4.5)
     _choose(menu, "Line", "Dashed")
@@ -245,11 +252,23 @@ def test_right_click_a_trace_gives_its_style(shown):
 def test_trace_menu_colour_default_and_settings(shown, monkeypatch):
     shown.plot_widget._choose_color = lambda initial: "#c62828"
     next(a for a in _right_click(shown, 4.5, 4.5).actions() if a.text() == "Colour...").trigger()
-    assert shown.settings.plot_trace_color == "#c62828"
+    assert _channel(shown).plot_style["plot_trace_color"] == "#c62828"
     assert _pen(_current(shown)).color().name() == "#c62828"
+    # Use Default Style: the channel's own gone, Settings › Plot's again
     next(a for a in _right_click(shown, 4.5, 4.5).actions()
-         if a.text() == "Default Style").trigger()
-    assert shown.settings.plot_trace_color == "#000000"
+         if a.text() == "Use Default Style").trigger()
+    assert _channel(shown).plot_style == {}
+    assert _pen(_current(shown)).color().name() == "#000000"
+    use_default = next(a for a in _right_click(shown, 4.5, 4.5).actions()
+                       if a.text() == "Use Default Style")
+    assert not use_default.isEnabled()  # nothing of its own
+    # Set as Default: the channel's style becomes Settings › Plot's
+    next(a for a in _right_click(shown, 4.5, 4.5).actions() if a.text() == "Colour...").trigger()
+    next(a for a in _right_click(shown, 4.5, 4.5).actions()
+         if a.text() == "Set as Default").trigger()
+    assert shown.settings.plot_trace_color == "#c62828"
+    assert _channel(shown).plot_style == {}
+    assert _pen(_current(shown)).color().name() == "#c62828"
     opened = []
     monkeypatch.setattr(shown, "open_settings", lambda page=None: opened.append(page))
     next(a for a in _right_click(shown, 4.5, 4.5).actions()
@@ -261,18 +280,18 @@ def test_right_click_an_overlay_trace(shown):
     shown.plot_widget.overlay_count.setValue(2)  # 3 shown, E0..E2: y = x + i
     shown.plot_widget.rescale()
     menu = _right_click(shown, 4.5, 6.5)  # on E2 (y = x + 2), an overlay
-    assert _texts(menu) == ["Overlay Traces", "Colour...", "Line Width",
-                            "Default Style", "Trace Style..."]
+    assert _texts(menu) == ["Overlay Traces (Channel A)", "Colour...", "Line Width",
+                            "Use Default Style", "Set as Default", "Trace Style..."]
     _choose(menu, "Line Width", "2")
-    assert shown.settings.plot_overlay_width == 2.0
+    assert _channel(shown).plot_style == {"plot_overlay_width": 2.0}
+    assert shown.settings.plot_overlay_width == 1.0
 
 
 def test_right_click_elsewhere_gives_the_plot_menu(shown):
     menu = _right_click(shown, 1.0, 8.0)  # far from the trace
     assert menu is shown.plot_widget.graph_menu
-    assert "Axes" in _texts(menu) and "Export..." in _texts(menu)
-    axes = next(a.menu() for a in menu.actions() if a.text() == "Axes")
-    assert "View All" in [a.text() for a in axes.actions()]
+    assert "Export..." in _texts(menu)
+    assert "Axes" not in _texts(menu)  # not pyqtgraph's axis menu (#467)
 
 
 def test_the_axes_give_the_plot_menu(shown):

@@ -25,7 +25,8 @@ except ImportError:  # pragma: no cover - optional GUI dependency
     pg = None
 
 from pyneuromatic.core.nm_group import group_name
-from pyneuromatic.core.nm_channel import NMChannel
+from pyneuromatic.core.nm_channel import (PLOT_RANGE_KEYS, PLOT_STYLE_KEYS, NMChannel,
+                                          check_plot_style)
 from pyneuromatic.core.nm_data import is_all_data
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_folder import NMFolder
@@ -50,6 +51,7 @@ from pyneuromatic.gui.history_panel import HistoryPanel
 from pyneuromatic.gui.plot_marks import MarkOverlay
 from pyneuromatic.gui.plot_levels import LevelOverlay
 from pyneuromatic.gui.plot_ranges import RangeOverlay
+from pyneuromatic.gui.range_dialog import RangeDialog
 from pyneuromatic.gui.settings_dialog import LINE_LABELS, SettingsDialog
 from pyneuromatic.gui.membership import set_item_group
 from pyneuromatic.gui.selection_model import (
@@ -526,10 +528,39 @@ class PlotPanel(QtWidgets.QWidget):
 
         # Graph functions, in a ⋯ menu at the plot's upper-left corner
         self.graph_menu = QtWidgets.QMenu("Graph", self)
+        self.graph_menu.setToolTipsVisible(True)
+        # The axes' scale first (#467): Rescale, and this channel's (or the
+        # Data plot's) ranges, auto (ticked) or kept
+        self.rescale_action = self.graph_menu.addAction("Rescale")
+        self.rescale_action.setToolTip("Fit the axes to the data (a range kept: to it)")
+        self.auto_range_action = self.graph_menu.addAction("Auto Range")
+        self.auto_range_action.setCheckable(True)
+        self.auto_range_action.setChecked(True)  # by default: the data fitted
+        self.keep_range_action = self.graph_menu.addAction("Keep This Range")
+        self.keep_range_action.setToolTip(
+            "Keep the X and Y ranges shown for this channel, as you step through epochs")
+        self.set_range_action = self.graph_menu.addAction("Set Range...")
+        self.set_range_action.setToolTip("Type this channel's X and Y ranges (or auto)")
+        self.graph_menu.addSeparator()
         self.grid_action = self.graph_menu.addAction("Grid")
         self.grid_action.setCheckable(True)
-        self.rescale_action = self.graph_menu.addAction("Rescale")
-        self.rescale_action.setToolTip("Fit the axes to the data")
+        # The current trace with a band of its spread, as Main2's: ± its
+        # Stdv_ (or Var_) or SEM_ array, if its folder has one (#571)
+        self.spread_actions: dict[str, QtGui.QAction] = {}
+        for kind, label in SPREAD_KINDS.items():
+            action = self.graph_menu.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip(
+                f"Plot the current trace ± its {label[7:]} with a shaded band: "
+                f"the {label[7:]}_ array named after it in its folder (e.g. "
+                f"{label[7:]}_Avg_RecordA for Avg_RecordA)")
+            action.toggled.connect(lambda on, k=kind: self._on_spread_toggled(k, on))
+            self.spread_actions[kind] = action
+        self.trace_style_action = self.graph_menu.addAction("Trace Style...")
+        self.trace_style_action.setToolTip(
+            "Colour, line and symbols of the traces (opens Settings at Plot)")
+        self.trace_style_action.triggered.connect(self.trace_style_requested)
+        self.graph_menu.addSeparator()
         # The chosen tool's X ranges (e.g. a Stats window) and Y levels (e.g.
         # its level): draggable, locked or hidden
         self.ranges_menu = self.graph_menu.addMenu("Tool Ranges && Levels")  # shows "&"
@@ -554,22 +585,6 @@ class PlotPanel(QtWidgets.QWidget):
         self.measures_action.setToolTip(
             "Show what the chosen tool measures on the trace (e.g. the Stats "
             "window's mean, or its max point)")
-        # The current trace with a band of its spread, as Main2's: ± its
-        # Stdv_ (or Var_) or SEM_ array, if its folder has one (#571)
-        self.spread_actions: dict[str, QtGui.QAction] = {}
-        for kind, label in SPREAD_KINDS.items():
-            action = self.graph_menu.addAction(label)
-            action.setCheckable(True)
-            action.setToolTip(
-                f"Plot the current trace ± its {label[7:]} with a shaded band: "
-                f"the {label[7:]}_ array named after it in its folder (e.g. "
-                f"{label[7:]}_Avg_RecordA for Avg_RecordA)")
-            action.toggled.connect(lambda on, k=kind: self._on_spread_toggled(k, on))
-            self.spread_actions[kind] = action
-        self.trace_style_action = self.graph_menu.addAction("Trace Style...")
-        self.trace_style_action.setToolTip(
-            "Colour, line and symbols of the traces (opens Settings at Plot)")
-        self.trace_style_action.triggered.connect(self.trace_style_requested)
         self.graph_menu.addSeparator()
         self.transform_action = self.graph_menu.addAction(MENU_TEXT)
         self.transform_action.setToolTip(
@@ -593,6 +608,10 @@ class PlotPanel(QtWidgets.QWidget):
         self._last_selection: dict = {}
         self.current_trace = None
         self._trace_style = dict(TRACE_STYLE_DEFAULTS)  # until set_trace_style
+        # The Data plot's settings (#467): one for every array outside a data
+        # series, kept for the session (a channel's are on the channel)
+        self._data_plot_style: dict = {}
+        self._ranges_applied = None  # (whose, x range, y range) last applied
         self._run_display = False  # showing a tool run's epochs (#468)
         self.shown_trace = None  # the current trace, as plotted (trace_drawn)
         # The contiguous epochs drawn either side of it (#691), as plotted
@@ -621,12 +640,21 @@ class PlotPanel(QtWidgets.QWidget):
         self.grid_action.toggled.connect(self._show_grid)
         self.measures_action.toggled.connect(self._show_measures)
         self.rescale_action.triggered.connect(self.rescale)
+        self.keep_range_action.triggered.connect(lambda _checked=False: self.keep_range())
+        self.set_range_action.triggered.connect(lambda _checked=False: self.set_range())
+        # Ticked: the kept ranges forgotten; unticked: the range shown kept
+        self.auto_range_action.triggered.connect(
+            lambda checked: self.auto_range() if checked else self.keep_range())
+        self.graph_menu.aboutToShow.connect(self._update_range_actions)
         self.transform_action.triggered.connect(self.edit_transforms)
 
         if pg is not None:
             self.plot_widget = pg.PlotWidget(self)
             for axis in ("left", "bottom"):  # units as they are: msec, not "kmsec"
                 self.plot_widget.getAxis(axis).enableAutoSIPrefix(False)
+            # No pyqtgraph "A" (auto-range) button: the Plot menu's Rescale and
+            # Auto Range do that, and keep a channel's range (#467)
+            self.plot_widget.getPlotItem().hideButtons()
             # A pane above it for a tool's residuals (e.g. Fit's, #589): a
             # quarter of the height, its x the trace's; shown only with some
             self.residuals_widget = pg.PlotWidget(self)
@@ -1000,9 +1028,10 @@ class PlotPanel(QtWidgets.QWidget):
             self.plot_widget.showGrid(x=show, y=show, alpha=0.3)
 
     def rescale(self) -> None:
-        """Fit the axes to the plotted data again (after zooming or panning)."""
+        """Fit the axes to the plotted data again (after zooming or panning);
+        an axis with a range kept (#467): back to it."""
         if self.plot_widget is not None:
-            self.plot_widget.enableAutoRange()
+            self._apply_ranges(force=True)
 
     def show_x_view(self, xbgn: float, xend: float) -> None:
         """Show x from *xbgn* to *xend*, y fitted to the trace shown there
@@ -1256,6 +1285,8 @@ class PlotPanel(QtWidgets.QWidget):
         self.mark_overlay.set_data(shown)  # measured as plotted (transformed)
         self.mark_overlay.redraw()
         self.shown_trace = shown
+        self._apply_ranges()  # a channel's kept ranges (#467), when it changed
+        self._update_range_actions()
         self.trace_drawn.emit(shown)
         if error:
             shown = self.overlay_status_label.text()
@@ -1336,7 +1367,7 @@ class PlotPanel(QtWidgets.QWidget):
         clear = pg.mkPen((0, 0, 0, 0))  # no outline: only the band
         upper = pg.PlotCurveItem(x, y + error, pen=clear)
         lower = pg.PlotCurveItem(x, y - error, pen=clear)
-        color = _style_color(self._trace_style["plot_trace_color"],
+        color = _style_color(self.plot_style()["plot_trace_color"],
                              TRACE_STYLE_DEFAULTS["plot_trace_color"])
         color.setAlpha(70)
         band = pg.FillBetweenItem(upper, lower, brush=pg.mkBrush(color))
@@ -1356,12 +1387,11 @@ class PlotPanel(QtWidgets.QWidget):
 
     def _build_plot_right_click(self) -> None:
         """Right-click a trace: its style. Elsewhere, the axes too: the Plot
-        menu (as ⋯), which gets pyqtgraph's axis controls and Export."""
+        menu (as ⋯), with Export. Not pyqtgraph's own axis menu (View All,
+        X/Y axis): it changed the range around a channel's kept range
+        (#467); Rescale, Auto Range and Set Range... do that."""
         view_box = self.plot_widget.getPlotItem().getViewBox()
-        self.axes_menu = view_box.menu  # View All, X Axis, Y Axis, Mouse Mode
-        self.axes_menu.setTitle("Axes")
         self.graph_menu.addSeparator()
-        self.graph_menu.addMenu(self.axes_menu)
         self.export_action = self.graph_menu.addAction("Export...")
         self.export_action.setToolTip("Save the plot as an image (PNG, SVG...) or its data (CSV)")
         self.export_action.triggered.connect(self._export_plot)
@@ -1519,7 +1549,8 @@ class PlotPanel(QtWidgets.QWidget):
         """The style of the current trace, or of the overlay traces."""
         prefix = "plot_trace_" if current else "plot_overlay_"
         menu = QtWidgets.QMenu(self)
-        header = menu.addAction("Current Trace" if current else "Overlay Traces")
+        header = menu.addAction(f"{'Current Trace' if current else 'Overlay Traces'} "
+                                f"({self.plot_owner_text()})")
         header.setEnabled(False)
         menu.addAction("Colour...").triggered.connect(
             lambda: self._pick_trace_color(prefix + "color"))
@@ -1530,8 +1561,13 @@ class PlotPanel(QtWidgets.QWidget):
                               {name: name.capitalize() for name in TRACE_SYMBOLS})
             self._choice_menu(menu, "Symbol Size", "plot_trace_symbol_size", self.SYMBOL_SIZES)
         menu.addSeparator()
-        menu.addAction("Default Style").triggered.connect(
-            lambda: self.trace_style_set.emit(dict(TRACE_STYLE_DEFAULTS)))
+        # This channel's style back to Settings › Plot's, or made the default (#467)
+        use_default = menu.addAction("Use Default Style")
+        use_default.setEnabled(any(k in PLOT_STYLE_KEYS for k in self.plot_overrides()))
+        use_default.triggered.connect(lambda: self.clear_plot_style(PLOT_STYLE_KEYS))
+        set_default = menu.addAction("Set as Default")
+        set_default.setToolTip("This style for every channel and plot (Settings › Plot)")
+        set_default.triggered.connect(self.set_style_as_default)
         menu.addAction("Trace Style...").triggered.connect(self.trace_style_requested)
         self._trace_menu = menu  # kept while it shows
         return menu
@@ -1539,7 +1575,7 @@ class PlotPanel(QtWidgets.QWidget):
     def _choice_menu(self, menu: QtWidgets.QMenu, title: str, key: str, values,
                      labels: dict | None = None) -> QtWidgets.QMenu:
         """A submenu of *values* for setting *key*, the current one checked."""
-        current = self._trace_style[key]
+        current = self.plot_style()[key]
         values = list(values)
         if labels is None and current not in values:  # e.g. a width typed in Settings
             values = sorted(values + [current])
@@ -1549,8 +1585,8 @@ class PlotPanel(QtWidgets.QWidget):
             action = submenu.addAction(labels[value] if labels else f"{value:g}")
             action.setCheckable(True)
             action.setChecked(value == current)
-            action.triggered.connect(
-                lambda _checked=False, v=value: self.trace_style_set.emit({key: v}))
+            action.triggered.connect(  # for this channel (#467)
+                lambda _checked=False, v=value: self.set_plot_style({key: v}))
             group.addAction(action)
         return submenu
 
@@ -1560,9 +1596,140 @@ class PlotPanel(QtWidgets.QWidget):
         return color.name() if color.isValid() else None
 
     def _pick_trace_color(self, key: str) -> None:
-        color = self._choose_color(self._trace_style[key])
+        color = self._choose_color(self.plot_style()[key])
         if color is not None:
-            self.trace_style_set.emit({key: color})
+            self.set_plot_style({key: color})
+
+    # --- each channel's plot settings (#467) --------------------------------------
+
+    def plot_channel(self):
+        """The channel whose plot settings apply (the series' channel shown),
+        or None for the Data plot."""
+        if self._trace_mode == "dataseries" and isinstance(self._trace_channel, NMChannel):
+            return self._trace_channel
+        return None
+
+    def plot_owner_text(self) -> str:
+        """Whose settings: "Channel A Vm", or "Data"."""
+        channel = self.plot_channel()
+        return f"Channel {channel.title}" if channel is not None else "Data"
+
+    def plot_overrides(self) -> dict:
+        """The plot settings set for this channel (or the Data plot)."""
+        channel = self.plot_channel()
+        return channel.plot_style if channel is not None else dict(self._data_plot_style)
+
+    def plot_style(self) -> dict:
+        """The trace style drawn: Settings › Plot's, with this channel's (or
+        the Data plot's) own on top."""
+        style = dict(self._trace_style)
+        style.update({k: v for k, v in self.plot_overrides().items() if k in PLOT_STYLE_KEYS})
+        return style
+
+    def set_plot_style(self, values: dict) -> None:
+        """Set this channel's (or the Data plot's) plot settings, e.g.
+        {"plot_trace_width": 3}; None for one: back to the default. A
+        channel's: a command."""
+        channel = self.plot_channel()
+        if channel is not None:
+            channel.set_plot_style(**values)
+        else:
+            for key, value in check_plot_style(values).items():
+                if value is None:
+                    self._data_plot_style.pop(key, None)
+                else:
+                    self._data_plot_style[key] = value
+        self._render_current_traces()
+        if any(k in PLOT_RANGE_KEYS for k in values):
+            self._apply_ranges(force=True)
+        self._update_range_actions()
+
+    def clear_plot_style(self, keys) -> None:
+        """These settings of this channel back to the defaults."""
+        keys = [k for k in keys if k in self.plot_overrides()]
+        if keys:
+            self.set_plot_style({k: None for k in keys})
+
+    def set_style_as_default(self) -> None:
+        """Set as Default: this channel's trace style becomes Settings ›
+        Plot's (for every channel and plot), and its own is cleared."""
+        style = self.plot_style()
+        self.trace_style_set.emit({k: style[k] for k in PLOT_STYLE_KEYS})
+        self.clear_plot_style(PLOT_STYLE_KEYS)
+
+    # Axis ranges
+
+    def kept_ranges(self) -> tuple:
+        """(x range, y range) kept for this channel, each (min, max) or None."""
+        overrides = self.plot_overrides()
+        return overrides.get("plot_xrange"), overrides.get("plot_yrange")
+
+    def _apply_ranges(self, force: bool = False) -> None:
+        """This channel's kept ranges on the axes, or auto-range: when the
+        channel (or its ranges) changed, or *force* (Rescale), so a zoom of
+        your own stays while stepping through epochs."""
+        if self.plot_widget is None:
+            return
+        channel = self.plot_channel()
+        whose = id(channel) if channel is not None else "data"
+        x_range, y_range = self.kept_ranges()
+        state = (whose, x_range, y_range)
+        if not force and state == self._ranges_applied:
+            return
+        self._ranges_applied = state
+        view = self.plot_widget.getPlotItem().getViewBox()
+        if x_range is not None:
+            view.setXRange(*x_range, padding=0)
+        else:
+            view.enableAutoRange(axis=view.XAxis)
+        if y_range is not None:
+            view.setYRange(*y_range, padding=0)
+        else:
+            view.enableAutoRange(axis=view.YAxis)
+
+    def keep_range(self) -> None:
+        """Keep This Range: the X and Y ranges shown, for this channel."""
+        if self.plot_widget is None:
+            return
+        (x0, x1), (y0, y1) = self.plot_widget.getPlotItem().getViewBox().viewRange()
+        self.set_plot_style({"plot_xrange": (x0, x1), "plot_yrange": (y0, y1)})
+
+    def set_range(self) -> None:
+        """Set Range...: this channel's X and Y ranges typed (or auto)."""
+        if self.plot_widget is None:
+            return
+        shown = self.plot_widget.getPlotItem().getViewBox().viewRange()
+        answer = self._ask_ranges(self.kept_ranges(), shown, self.plot_owner_text())
+        if answer is not None:
+            self.set_plot_style({"plot_xrange": answer[0], "plot_yrange": answer[1]})
+
+    def _ask_ranges(self, kept, shown, owner) -> tuple | None:
+        """The Set Range dialog (replaced in tests): (x range, y range), each
+        (min, max) or None for auto; None if cancelled."""
+        dialog = RangeDialog(kept, shown, owner, self)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return dialog.ranges()
+
+    def auto_range(self) -> None:
+        """Auto Range: this channel's kept ranges forgotten."""
+        self.clear_plot_style(PLOT_RANGE_KEYS)
+        self._apply_ranges(force=True)
+
+    def _update_range_actions(self) -> None:
+        """Auto Range ticked while neither axis has a range kept; its tooltip
+        says which is kept (e.g. "Y kept: -90 to 40")."""
+        x_range, y_range = self.kept_ranges()
+        self.auto_range_action.setChecked(x_range is None and y_range is None)
+        owner = self.plot_owner_text()
+        kept = [f"{axis} kept: {r[0]:.6g} to {r[1]:.6g}"
+                for axis, r in (("X", x_range), ("Y", y_range)) if r is not None]
+        self.auto_range_action.setToolTip(
+            f"{owner}: " + ("; ".join(kept) + ". Tick to fit the data again" if kept
+                            else "the axes fit the data. Untick to keep the range shown"))
+        self.keep_range_action.setToolTip(
+            f"{owner}: keep the X and Y ranges shown, as you step through epochs")
+        self.set_range_action.setToolTip(f"{owner}: type the X and Y ranges (or auto)")
 
     # --- trace style (Settings › Plot, #465) ---------------------------------
 
@@ -1578,7 +1745,7 @@ class PlotPanel(QtWidgets.QWidget):
 
     def _current_style(self) -> dict:
         """pyqtgraph plot() arguments for the current trace."""
-        style = self._trace_style
+        style = self.plot_style()
         color = _style_color(style["plot_trace_color"], TRACE_STYLE_DEFAULTS["plot_trace_color"])
         line = style["plot_trace_line"]
         symbol = style["plot_trace_symbol"]
@@ -1593,7 +1760,7 @@ class PlotPanel(QtWidgets.QWidget):
 
     def _overlay_style(self) -> dict:
         """pyqtgraph plot() arguments for an overlay trace (behind the current)."""
-        style = self._trace_style
+        style = self.plot_style()
         color = _style_color(style["plot_overlay_color"],
                              TRACE_STYLE_DEFAULTS["plot_overlay_color"])
         color.setAlpha(150)

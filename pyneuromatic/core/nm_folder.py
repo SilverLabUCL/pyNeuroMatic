@@ -1741,6 +1741,8 @@ class NMFolder(NMObject):
                 channel.transform = [t.to_dict() for t in source.transform]
             if channel is not None and source is not None and source.own_label:
                 channel._label_set(source.own_label)  # its label too (#413)
+            if channel is not None and source is not None and source.plot_style:
+                channel._plot_style_set(source.plot_style)  # its plot settings (#467)
         for entry in src.notes:
             ds.notes._entries.append(dict(entry))
 
@@ -1901,6 +1903,7 @@ class NMFolder(NMObject):
                 yscale=channel.yscale.to_dict(),
                 transform=[t.to_dict() for t in channel.transform],
                 label=channel.own_label), quiet=True)
+            moved.channels[channel.name]._plot_style_set(channel.plot_style)  # #467
         for epoch in ds.epochs.values():
             moved.epochs._add(NMEpoch(parent=moved, name=epoch.name, number=epoch.number),
                               quiet=True)

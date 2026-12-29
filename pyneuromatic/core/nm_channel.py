@@ -20,6 +20,7 @@ Paper: https://doi.org/10.3389/fninf.2018.00014
 """
 from __future__ import annotations
 import copy
+import math
 
 from typing import TYPE_CHECKING
 
@@ -61,6 +62,47 @@ Ch B  B0  B1  B2...
 """
 
 
+# A channel's plot settings (#467): its trace style (Settings › Plot's keys)
+# and axis ranges, each overriding Settings › Plot's default (none: the
+# default, and auto-range)
+PLOT_STYLE_KEYS = ("plot_trace_color", "plot_trace_width", "plot_trace_line",
+                   "plot_trace_symbol", "plot_trace_symbol_size",
+                   "plot_overlay_color", "plot_overlay_width")
+PLOT_RANGE_KEYS = ("plot_xrange", "plot_yrange")
+PLOT_KEYS = PLOT_STYLE_KEYS + PLOT_RANGE_KEYS
+
+
+def check_plot_style(values: dict) -> dict:
+    """*values* (plot settings) checked: style values as Settings › Plot
+    takes them, ranges as (min, max) with min < max; None (back to the
+    default) kept. Returns them, ranges as tuples of floats.
+
+    Raises:
+        KeyError: An unknown setting.
+        TypeError, ValueError: A bad value.
+    """
+    from pyneuromatic.core.nm_settings import NMSettings
+    settings = NMSettings()
+    checked = {}
+    for key, value in values.items():
+        if key not in PLOT_KEYS:
+            raise KeyError("unknown plot setting '%s'; one of %s" % (key, ", ".join(PLOT_KEYS)))
+        if value is None:
+            checked[key] = None
+        elif key in PLOT_RANGE_KEYS:
+            try:
+                lo, hi = (float(v) for v in value)
+            except (TypeError, ValueError):
+                raise TypeError("%s: expected (min, max), got %r" % (key, value)) from None
+            if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+                raise ValueError("%s: min must be less than max, both numbers, got (%g, %g)"
+                                 % (key, lo, hi))
+            checked[key] = (lo, hi)
+        else:
+            checked[key] = settings._validate(key, value)
+    return checked
+
+
 class NMChannel(NMObject):
     """
     NM Channel class.
@@ -93,6 +135,7 @@ class NMChannel(NMObject):
     ) -> None:
         super().__init__(parent=parent, name=name)
         self.__label = ""  # e.g. "Vm" (#413); "": its arrays' y label
+        self.__plot_style: dict = {}  # its plot settings (#467): overrides only
         if label:
             self._label_set(label)
 
@@ -123,6 +166,8 @@ class NMChannel(NMObject):
         if self.__yscale != other.yscale:
             return False
         if self.own_label != other.own_label:
+            return False
+        if self.plot_style != other.plot_style:
             return False
         if [t.to_dict() for t in self.__transform] != [
             t.to_dict() for t in other.transform
@@ -199,7 +244,55 @@ class NMChannel(NMObject):
         k.update({"yscale": self.__yscale.to_dict()})
         k.update({"transform": [t.to_dict() for t in self.__transform]})
         k.update({"label": self.own_label})
+        k.update({"plot_style": self.plot_style})
         return k
+
+    # --- plot settings (#467) ---------------------------------------------------
+
+    @property
+    def plot_style(self) -> dict:
+        """Its plot settings, those set (a copy): its trace style (keys as
+        Settings › Plot's, e.g. ``plot_trace_color``) and axis ranges
+        (``plot_xrange``, ``plot_yrange``: (min, max)). Any not set:
+        Settings › Plot's default, and auto-range."""
+        return dict(getattr(self, "_NMChannel__plot_style", None) or {})
+
+    def _plot_style_set(self, values: dict) -> dict:
+        checked = check_plot_style(values)
+        style = self.plot_style
+        for key, value in checked.items():
+            if value is None:
+                style.pop(key, None)
+            else:
+                style[key] = value
+        self.__plot_style = style
+        return checked
+
+    @nmch.records_command
+    def set_plot_style(self, quiet: bool = nmc.QUIET, **values) -> None:
+        """Set its plot settings, e.g. ``set_plot_style(plot_trace_color=
+        "#c62828", plot_yrange=(-90, 40))``; None for one: back to the
+        default (auto-range for a range). They don't change the arrays, so
+        a locked series' channels can be set too.
+
+        Raises:
+            KeyError: An unknown setting.
+            TypeError, ValueError: A bad value.
+        """
+        checked = self._plot_style_set(values)
+        args = ", ".join("%s=%r" % kv for kv in checked.items())
+        series = self._parent
+        path = getattr(series, "_nm_obj_path", None)
+        if path is not None and nmch.get_command_history().enabled:
+            nmch.add_nm_command("%s.channels[%r].set_plot_style(%s)" % (path, self.name, args))
+        else:
+            nmh.history("set plot style %s" % args, path=self.history_path, quiet=quiet)
+
+    def clear_plot_style(self, keys=None) -> None:
+        """Its plot settings (*keys*; all if None) back to the defaults."""
+        keys = list(self.plot_style) if keys is None else [k for k in keys if k in PLOT_KEYS]
+        if keys:
+            self.set_plot_style(**{k: None for k in keys})
 
     # --- the label (#413) -----------------------------------------------------
 
