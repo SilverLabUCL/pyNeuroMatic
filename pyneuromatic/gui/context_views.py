@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - optional GUI dependency
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.gui import list_order, table_format
-from pyneuromatic.gui.range_dialog import RangeDialog
+from pyneuromatic.gui.plot_menu import PlotMenu, RangeRow
 from pyneuromatic.gui.transform_dialog import MARK, MARK_COLOR, steps_tooltip
 from pyneuromatic.gui.selection_model import (
     epoch_scope_label,
@@ -315,11 +315,11 @@ def _whole_number_axis():
 class ValuesPlot(QtWidgets.QWidget):
     """Plot of values that are not traces, e.g. a Stats results column.
 
-    Its ⋯ menu (and right-click), as the main Plot's (#467): Rescale, Auto
-    Range, Keep This Range, Set Range..., Grid, Export.... A range is kept
-    for each column plotted (its kind and axis labels, e.g. the points of
-    "EV_amp (mV)" against "event"), for the session; the other columns
-    fit their data."""
+    Its ⋯ menu (and right-click), shared with Main2's (:class:`PlotMenu`,
+    #467): Rescale, Auto Range, Keep This Range, Set Range..., Grid,
+    Export.... A range is kept for each column plotted (its kind and axis
+    labels, e.g. the points of "EV_amp (mV)" against "event"), for the
+    session; the other columns fit their data."""
 
     EMPTY_TITLE = "Use Plot or Histogram in Stats2"
 
@@ -331,7 +331,19 @@ class ValuesPlot(QtWidgets.QWidget):
         # (kind, x label, y label) -> (x range, y range), each (min, max) or None
         self._kept: dict[tuple, tuple] = {}
         self._key: tuple | None = None  # the column plotted
-        self._build_menu()
+        self.plot_menu = PlotMenu(
+            self, self._rows,
+            export_item=lambda: self.plot_widget.getPlotItem(),
+            scene=lambda: self.plot_widget.scene(),
+            plot_items=lambda: [] if self.plot_widget is None else [self.plot_widget.getPlotItem()])
+        self.plot_menu.ask_ranges = lambda *args: self._ask_ranges(*args)
+        self.plot_menu.popup = lambda menu, pos: self._popup(menu, pos)
+        menu = self.plot_menu
+        self.graph_menu = menu.menu
+        self.rescale_action, self.auto_range_action = menu.rescale_action, menu.auto_range_action
+        self.keep_range_action, self.set_range_action = (menu.keep_range_action,
+                                                         menu.set_range_action)
+        self.grid_action, self.export_action = menu.grid_action, menu.export_action
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         if pg is not None:
@@ -341,18 +353,8 @@ class ValuesPlot(QtWidgets.QWidget):
             self.plot_widget.setBackground("w")
             self.plot_widget.setTitle(self.EMPTY_TITLE)
             plot_item = self.plot_widget.getPlotItem()
-            # Not pyqtgraph's "A" button or axis menu: the ⋯ menu's ranges
-            plot_item.hideButtons()
-            plot_item.getViewBox().raiseContextMenu = self._on_right_click
-            self.graph_button = QtWidgets.QToolButton(self.plot_widget)
-            self.graph_button.setText("⋯")
-            self.graph_button.setToolTip("Graph functions")
-            self.graph_button.setAutoRaise(True)
-            self.graph_button.setStyleSheet(
-                "QToolButton::menu-indicator { image: none; width: 0px; }")
-            self.graph_button.setMenu(self.graph_menu)
-            self.graph_button.setPopupMode(
-                QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu.attach(plot_item)  # not pyqtgraph's "A" button or axis menu
+            self.graph_button = menu.button(self.plot_widget)
             self.graph_button.move(2, 2)
             top = 2 + self.graph_button.sizeHint().height() + 4
             plot_item.setContentsMargins(0, max(22, top), 4, 0)  # below the ⋯
@@ -363,54 +365,25 @@ class ValuesPlot(QtWidgets.QWidget):
             label = QtWidgets.QLabel("Install pyqtgraph to enable plots.", self)
             label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(label)
-        self._update_range_actions()
+        menu.update_actions()
 
     # --- the ⋯ menu (#467) ----------------------------------------------------
 
-    def _build_menu(self) -> None:
-        self.graph_menu = QtWidgets.QMenu("Graph", self)
-        self.graph_menu.setToolTipsVisible(True)
-        self.rescale_action = self.graph_menu.addAction("Rescale")
-        self.rescale_action.setToolTip("Fit the axes to the data (a range kept: to it)")
-        self.rescale_action.triggered.connect(lambda _checked=False: self.rescale())
-        self.auto_range_action = self.graph_menu.addAction("Auto Range")
-        self.auto_range_action.setCheckable(True)
-        self.auto_range_action.setChecked(True)
-        # Ticked: the kept ranges forgotten; unticked: the range shown kept
-        self.auto_range_action.triggered.connect(
-            lambda checked: self.auto_range() if checked else self.keep_range())
-        self.keep_range_action = self.graph_menu.addAction("Keep This Range")
-        self.keep_range_action.triggered.connect(lambda _checked=False: self.keep_range())
-        self.set_range_action = self.graph_menu.addAction("Set Range...")
-        self.set_range_action.triggered.connect(lambda _checked=False: self.set_range())
-        self.graph_menu.addSeparator()
-        self.grid_action = self.graph_menu.addAction("Grid")
-        self.grid_action.setCheckable(True)
-        self.grid_action.toggled.connect(self._show_grid)
-        self.graph_menu.addSeparator()
-        self.export_action = self.graph_menu.addAction("Export...")
-        self.export_action.setToolTip(
-            "Save the plot as an image (PNG, SVG...) or its data (CSV)")
-        self.export_action.triggered.connect(lambda _checked=False: self._export_plot())
-        self.graph_menu.aboutToShow.connect(self._update_range_actions)
-
-    def _on_right_click(self, event) -> None:
-        self._popup(self.graph_menu, event.screenPos().toPoint())
+    def _rows(self) -> list:
+        """The column plotted, as the menu's one row; none if nothing is."""
+        if self._key is None or self.plot_widget is None:
+            return []
+        plot_item = self.plot_widget.getPlotItem()
+        return [RangeRow(self.owner_text(), plot_item.getViewBox(), self.kept_ranges,
+                         self._set_kept, plot_item)]
 
     def _popup(self, menu: QtWidgets.QMenu, pos: QtCore.QPoint) -> None:
         """Show *menu* at *pos* (replaced in tests)."""
         menu.popup(pos)
 
-    def _show_grid(self, show: bool) -> None:
-        if self.plot_widget is not None:
-            self.plot_widget.showGrid(x=show, y=show, alpha=0.3)
-
-    def _export_plot(self) -> None:
-        if self.plot_widget is None:
-            return
-        scene = self.plot_widget.scene()
-        scene.contextMenuItem = self.plot_widget.getPlotItem()
-        scene.showExportDialog()
+    def _ask_ranges(self, kept, shown, owner) -> tuple | None:
+        """The Set Range dialog (replaced in tests)."""
+        return PlotMenu.ask_ranges(self.plot_menu, kept, shown, owner)
 
     def owner_text(self) -> str:
         """The column plotted, e.g. "Points: EV_amp (mV) vs event"; "" if none."""
@@ -430,78 +403,18 @@ class ValuesPlot(QtWidgets.QWidget):
             self._kept.pop(self._key, None)
         else:
             self._kept[self._key] = (x_range, y_range)
-        self._apply_ranges()
-
-    def _apply_ranges(self) -> None:
-        """The column's kept ranges on the axes; auto-range for one not kept."""
-        if self.plot_widget is None:
-            return
-        view = self.plot_widget.getPlotItem().getViewBox()
-        x_range, y_range = self.kept_ranges()
-        if x_range is not None:
-            view.setXRange(*x_range, padding=0)
-        else:
-            view.enableAutoRange(axis=view.XAxis)
-        if y_range is not None:
-            view.setYRange(*y_range, padding=0)
-        else:
-            view.enableAutoRange(axis=view.YAxis)
-        self._update_range_actions()
 
     def rescale(self) -> None:
-        """Fit the axes to the data again (after zooming or panning); an axis
-        with a range kept: back to it."""
-        self._apply_ranges()
+        self.plot_menu.rescale()
 
     def keep_range(self) -> None:
-        """Keep This Range: the X and Y ranges shown, for this column."""
-        if self.plot_widget is None or self._key is None:
-            return
-        (x0, x1), (y0, y1) = self.plot_widget.getPlotItem().getViewBox().viewRange()
-        self._set_kept((x0, x1), (y0, y1))
+        self.plot_menu.keep_range()
 
     def set_range(self) -> None:
-        """Set Range...: this column's X and Y ranges typed (or auto)."""
-        if self.plot_widget is None or self._key is None:
-            return
-        shown = self.plot_widget.getPlotItem().getViewBox().viewRange()
-        answer = self._ask_ranges(self.kept_ranges(), shown, self.owner_text())
-        if answer is not None:
-            self._set_kept(*answer)
-
-    def _ask_ranges(self, kept, shown, owner) -> tuple | None:
-        """The Set Range dialog (replaced in tests): (x range, y range), each
-        (min, max) or None for auto; None if cancelled."""
-        dialog = RangeDialog(kept, shown, owner, self)
-        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-            return None
-        return dialog.ranges()
+        self.plot_menu.set_range()
 
     def auto_range(self) -> None:
-        """Auto Range: this column's kept ranges forgotten."""
-        self._set_kept(None, None)
-
-    def _update_range_actions(self) -> None:
-        """Auto Range ticked while the column has no range kept; the range
-        items off with nothing plotted."""
-        plotted = self._key is not None and self.plot_widget is not None
-        for action in (self.rescale_action, self.auto_range_action,
-                       self.keep_range_action, self.set_range_action):
-            action.setEnabled(plotted)
-        x_range, y_range = self.kept_ranges()
-        self.auto_range_action.setChecked(x_range is None and y_range is None)
-        if not plotted:
-            self.auto_range_action.setToolTip("Nothing plotted")
-            return
-        owner = self.owner_text()
-        kept = [f"{axis} kept: {r[0]:.6g} to {r[1]:.6g}"
-                for axis, r in (("X", x_range), ("Y", y_range)) if r is not None]
-        self.auto_range_action.setToolTip(
-            f"{owner}: " + ("; ".join(kept) + ". Tick to fit the data again" if kept
-                            else "the axes fit the data. Untick to keep the range shown"))
-        self.keep_range_action.setToolTip(
-            f"{owner}: keep the X and Y ranges shown, whenever this is plotted")
-        self.set_range_action.setToolTip(f"{owner}: type the X and Y ranges (or auto)")
+        self.plot_menu.auto_range()
 
     # --- plotting --------------------------------------------------------------
 
@@ -584,7 +497,7 @@ class ValuesPlot(QtWidgets.QWidget):
         self.plot_widget.setTitle(title)
         # The column's kept range, or fitted (not a zoom of the last column)
         self._key = (style, xlabel, ylabel)
-        self._apply_ranges()
+        self.plot_menu.apply_ranges()
 
     def _plot_joined(self, ys, xs, color: str, width: float = 1):
         """Traces *ys* against *xs* as one line in *color*, NaN between
@@ -649,7 +562,7 @@ class ValuesPlot(QtWidgets.QWidget):
         self.plot_widget.setLabel("left", "")
         self.plot_widget.setTitle(self.EMPTY_TITLE if title is None else title)
         self._key = None
-        self._update_range_actions()
+        self.plot_menu.update_actions()
 
 
 def _is_number(text: str) -> bool:
