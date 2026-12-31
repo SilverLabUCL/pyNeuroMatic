@@ -30,6 +30,7 @@ from pyneuromatic.core.nm_params import BOOLEAN, CHOICE, COLOR, NUMBER, NMParam,
 from pyneuromatic.gui import list_order
 from pyneuromatic.gui.param_form import ParamForm, XScale
 from pyneuromatic.gui.plot_levels import PlotLevel
+from pyneuromatic.gui.plot_menu import PlotMenu, RangeRow
 from pyneuromatic.gui.plot_ranges import PlotRange
 from pyneuromatic.gui.notes_view import notes_owner
 from pyneuromatic.gui.results_panel import ResultsPanel
@@ -181,7 +182,12 @@ def _draw_as_segments(item) -> None:
 class SelectionPlot(QtWidgets.QWidget):
     """Main2's plot: a plot per channel, one above another, sharing x; each
     channel's epochs overlaid (or offset), in one colour or a rainbow, drawn
-    as few lines (fast for many epochs)."""
+    as few lines (fast for many epochs).
+
+    Its ⋯ menu (beside the title, and on right-click), as the tool plots'
+    (:class:`PlotMenu`, #467). A channel's row uses the channel's kept range
+    (its plot settings, shared with the main Plot); a row without one (an
+    output, or Data) keeps its own, by its label, for the session."""
 
     EMPTY_TITLE = "Use Plot in Main2 to plot the selection"
 
@@ -191,8 +197,20 @@ class SelectionPlot(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.title_label = QtWidgets.QLabel(self.EMPTY_TITLE, self)
         self.title_label.setWordWrap(True)
-        layout.addWidget(self.title_label)
         self.plots: list = []  # pg.PlotItem, a channel each
+        self._groups: list[ChannelArrays] = []  # each plot's
+        self._session_kept: dict[str, tuple] = {}  # a row without a channel's
+        self.plot_menu = PlotMenu(
+            self, self._rows,
+            export_item=lambda: self.graphics.ci if self.graphics is not None else None,
+            scene=lambda: self.graphics.scene(), plot_items=lambda: list(self.plots))
+        self.graph_menu = self.plot_menu.menu
+        header = QtWidgets.QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        self.graph_button = self.plot_menu.button(self)
+        header.addWidget(self.graph_button)
+        header.addWidget(self.title_label, stretch=1)
+        layout.addLayout(header)
         self.options = PlotOptions()
         self.background_color = "#c3ced3"  # Settings › Plot's overlay color, lighter
         if pg is not None:
@@ -247,6 +265,7 @@ class SelectionPlot(QtWidgets.QWidget):
             return
         self.graphics.clear()
         self.plots = []
+        self._groups = []
         groups = [g for g in selected.groups if g.arrays]
         for row, group in enumerate(groups):
             plot = self.graphics.addPlot(row=row, col=0)
@@ -254,6 +273,7 @@ class SelectionPlot(QtWidgets.QWidget):
                 plot.getAxis(axis).enableAutoSIPrefix(False)
             if self.plots:
                 plot.setXLink(self.plots[0])
+            self.plot_menu.attach(plot, row)  # its ⋯ menu, for this row
             if group.background:  # e.g. an average's epochs, behind it
                 xs, ys = [], []
                 for data in group.background:
@@ -296,6 +316,37 @@ class SelectionPlot(QtWidgets.QWidget):
             else:
                 plot.getAxis("bottom").setStyle(showValues=False)
             self.plots.append(plot)
+            self._groups.append(group)
+        self.plot_menu.apply_ranges()  # each row's kept range, or fitted
+
+    # --- the ⋯ menu (#467) ----------------------------------------------------
+
+    def _rows(self) -> list:
+        """A row per plot: its channel's kept range, or (an output, Data)
+        its own for the session, by its label."""
+        rows = []
+        for plot, group in zip(self.plots, self._groups):
+            channel = group.channel
+            if isinstance(channel, NMChannel):
+                rows.append(RangeRow(
+                    f"Channel {channel.title}", plot.getViewBox(),
+                    lambda c=channel: (c.plot_style.get("plot_xrange"),
+                                       c.plot_style.get("plot_yrange")),
+                    lambda x, y, c=channel: c.set_plot_style(plot_xrange=x, plot_yrange=y),
+                    plot))
+            else:
+                rows.append(RangeRow(
+                    group.label, plot.getViewBox(),
+                    lambda k=group.label: self._session_kept.get(k, (None, None)),
+                    lambda x, y, k=group.label: self._keep_session(k, x, y),
+                    plot))
+        return rows
+
+    def _keep_session(self, label: str, x_range, y_range) -> None:
+        if x_range is None and y_range is None:
+            self._session_kept.pop(label, None)
+        else:
+            self._session_kept[label] = (x_range, y_range)
 
     def _array_colors(self, group: ChannelArrays) -> list[str]:
         """Each of *group*'s arrays' colour, when each is its own line (a
@@ -339,6 +390,8 @@ class SelectionPlot(QtWidgets.QWidget):
         if self.graphics is not None:
             self.graphics.clear()
         self.plots = []
+        self._groups = []
+        self.plot_menu.update_actions()
 
 
 class _SelectionTableModel(ChannelTableModel):
