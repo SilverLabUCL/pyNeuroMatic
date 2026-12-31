@@ -136,8 +136,8 @@ def test_graph_menu(app):
         pytest.skip("needs pyqtgraph")
     menu = panel.graph_button.menu()
     texts = [a.text() for a in menu.actions() if a.text()]
-    assert texts == ["Rescale", "Auto Range", "Keep This Range", "Set Range...",
-                     "Grid", "Plot ± Stdv", "Plot ± SEM", "Trace Style...",
+    assert texts == ["Plot Settings...", "Rescale", "Auto Range", "Keep This Range", "Set Range...",
+                     "Grid", "Plot ± Stdv", "Plot ± SEM",
                      "Tool Ranges && Levels", "Tool Measures",
                      "Filter && Transform...", "Export..."]  # shows "&"
     groups = [[]]  # between the dividers
@@ -146,8 +146,9 @@ def test_graph_menu(app):
             groups.append([])
         else:
             groups[-1].append(action.text())
-    assert groups[2] == ["Tool Ranges && Levels", "Tool Measures"]
-    assert groups[1][-1] == "Trace Style..."
+    assert groups[0] == ["Plot Settings..."]  # first, on its own
+    assert groups[3] == ["Tool Ranges && Levels", "Tool Measures"]
+    assert groups[2][-1] == "Plot ± SEM"
     assert panel.overlay_count.isEnabled() and panel.overlay_count.value() == 0
     panel.overlay_count.setValue(2)
     assert panel.overlay_status_label.text() == "Showing 3 of 6 traces"  # and the current

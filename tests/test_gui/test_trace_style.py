@@ -131,10 +131,11 @@ def test_default_style_button(app):
     assert _pen(_current(app)).widthF() == 2.0
 
 
-def test_trace_style_opens_settings_at_plot(app, monkeypatch):
+def test_plot_settings_defaults_open_settings_at_plot(app, monkeypatch):
+    """Plot Settings...' Settings › Plot... button: the defaults (#467)."""
     opened = []
     monkeypatch.setattr(app, "open_settings", lambda page=None: opened.append(page))
-    app.plot_widget.trace_style_action.trigger()
+    assert app.plot_widget._open_plot_defaults()["plot_trace_color"] == "#000000"
     assert opened == ["Plot"]
 
 
@@ -233,7 +234,7 @@ def test_right_click_a_trace_gives_its_style(shown):
     menu = _right_click(shown, 4.5, 4.5)  # on the current trace (y = x)
     assert _texts(menu) == ["Current Trace (Channel A)", "Colour...", "Line Width", "Line",
                             "Symbol", "Symbol Size", "Use Default Style", "Set as Default",
-                            "Trace Style..."]
+                            "Plot Settings..."]
     _choose(menu, "Line Width", "3")
     assert _channel(shown).plot_style == {"plot_trace_width": 3.0}
     assert shown.settings.plot_trace_width == 2.0  # the default: as it was
@@ -269,11 +270,12 @@ def test_trace_menu_colour_default_and_settings(shown, monkeypatch):
     assert shown.settings.plot_trace_color == "#c62828"
     assert _channel(shown).plot_style == {}
     assert _pen(_current(shown)).color().name() == "#c62828"
-    opened = []
-    monkeypatch.setattr(shown, "open_settings", lambda page=None: opened.append(page))
+    asked = []
+    monkeypatch.setattr(shown.plot_widget, "_ask_plot_settings",
+                        lambda *args: asked.append(args[0]))
     next(a for a in _right_click(shown, 4.5, 4.5).actions()
-         if a.text() == "Trace Style...").trigger()
-    assert opened == ["Plot"]
+         if a.text() == "Plot Settings...").trigger()
+    assert asked == ["Channel A"]
 
 
 def test_right_click_an_overlay_trace(shown):
@@ -281,7 +283,7 @@ def test_right_click_an_overlay_trace(shown):
     shown.plot_widget.rescale()
     menu = _right_click(shown, 4.5, 6.5)  # on E2 (y = x + 2), an overlay
     assert _texts(menu) == ["Overlay Traces (Channel A)", "Colour...", "Line Width",
-                            "Use Default Style", "Set as Default", "Trace Style..."]
+                            "Use Default Style", "Set as Default", "Plot Settings..."]
     _choose(menu, "Line Width", "2")
     assert _channel(shown).plot_style == {"plot_overlay_width": 2.0}
     assert shown.settings.plot_overlay_width == 1.0
