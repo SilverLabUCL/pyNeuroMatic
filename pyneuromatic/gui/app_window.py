@@ -51,6 +51,7 @@ from pyneuromatic.gui.history_panel import HistoryPanel
 from pyneuromatic.gui.plot_marks import MarkOverlay
 from pyneuromatic.gui.plot_levels import LevelOverlay
 from pyneuromatic.gui.plot_ranges import RangeOverlay
+from pyneuromatic.gui.plot_settings_dialog import PlotSettingsDialog
 from pyneuromatic.gui.range_dialog import RangeDialog
 from pyneuromatic.gui.settings_dialog import LINE_LABELS, SettingsDialog
 from pyneuromatic.gui.membership import set_item_group
@@ -331,7 +332,7 @@ class PlotPanel(QtWidgets.QWidget):
     notes_changed = QtCore.pyqtSignal()
     # A channel's filters or transforms changed (Filter & Transform...)
     transforms_changed = QtCore.pyqtSignal()
-    # Trace Style...: open Settings at its Plot page
+    # Settings › Plot... (in Plot Settings...): open Settings at its Plot page
     trace_style_requested = QtCore.pyqtSignal()
     # A trace style chosen by right-clicking a trace: {setting: value}
     trace_style_set = QtCore.pyqtSignal(dict)
@@ -529,7 +530,15 @@ class PlotPanel(QtWidgets.QWidget):
         # Graph functions, in a ⋯ menu at the plot's upper-left corner
         self.graph_menu = QtWidgets.QMenu("Graph", self)
         self.graph_menu.setToolTipsVisible(True)
-        # The axes' scale first (#467): Rescale, and this channel's (or the
+        # First: this channel's (or the Data plot's) settings in one place
+        # (#467); its Settings › Plot... button: the defaults, for every plot
+        self.plot_settings_action = self.graph_menu.addAction("Plot Settings...")
+        self.plot_settings_action.setToolTip(
+            "Trace style and axis ranges in one place, or Settings › Plot's defaults")
+        self.plot_settings_action.triggered.connect(
+            lambda _checked=False: self.edit_plot_settings())
+        self.graph_menu.addSeparator()
+        # The axes' scale next (#467): Rescale, and this channel's (or the
         # Data plot's) ranges, auto (ticked) or kept
         self.rescale_action = self.graph_menu.addAction("Rescale")
         self.rescale_action.setToolTip("Fit the axes to the data (a range kept: to it)")
@@ -556,10 +565,6 @@ class PlotPanel(QtWidgets.QWidget):
                 f"{label[7:]}_Avg_RecordA for Avg_RecordA)")
             action.toggled.connect(lambda on, k=kind: self._on_spread_toggled(k, on))
             self.spread_actions[kind] = action
-        self.trace_style_action = self.graph_menu.addAction("Trace Style...")
-        self.trace_style_action.setToolTip(
-            "Colour, line and symbols of the traces (opens Settings at Plot)")
-        self.trace_style_action.triggered.connect(self.trace_style_requested)
         self.graph_menu.addSeparator()
         # The chosen tool's X ranges (e.g. a Stats window) and Y levels (e.g.
         # its level): draggable, locked or hidden
@@ -1568,7 +1573,8 @@ class PlotPanel(QtWidgets.QWidget):
         set_default = menu.addAction("Set as Default")
         set_default.setToolTip("This style for every channel and plot (Settings › Plot)")
         set_default.triggered.connect(self.set_style_as_default)
-        menu.addAction("Trace Style...").triggered.connect(self.trace_style_requested)
+        menu.addAction("Plot Settings...").triggered.connect(
+            lambda _checked=False: self.edit_plot_settings())
         self._trace_menu = menu  # kept while it shows
         return menu
 
@@ -1657,6 +1663,35 @@ class PlotPanel(QtWidgets.QWidget):
         self.trace_style_set.emit({k: style[k] for k in PLOT_STYLE_KEYS})
         self.clear_plot_style(PLOT_STYLE_KEYS)
 
+    def edit_plot_settings(self) -> None:
+        """Plot Settings...: this channel's (or the Data plot's) settings in
+        one dialog; OK sets those changed, as one command."""
+        if self.plot_widget is None:
+            return
+        overrides = self.plot_overrides()
+        shown = self.plot_widget.getPlotItem().getViewBox().viewRange()
+        values = self._ask_plot_settings(self.plot_owner_text(), dict(self._trace_style),
+                                         overrides, shown)
+        if values is None:
+            return
+        changes = {k: v for k, v in values.items() if v != overrides.get(k)}
+        if changes:
+            self.set_plot_style(changes)
+
+    def _open_plot_defaults(self) -> dict:
+        """Settings › Plot (from Plot Settings...), then its trace style."""
+        self.trace_style_requested.emit()
+        return dict(self._trace_style)
+
+    def _ask_plot_settings(self, owner, defaults, overrides, shown) -> dict | None:
+        """The Plot Settings dialog (replaced in tests): every setting, None
+        for a default; None if cancelled."""
+        dialog = PlotSettingsDialog(owner, defaults, overrides, shown,
+                                    open_defaults=self._open_plot_defaults, parent=self)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return dialog.values()
+
     # Axis ranges
 
     def kept_ranges(self) -> tuple:
@@ -1730,6 +1765,8 @@ class PlotPanel(QtWidgets.QWidget):
         self.keep_range_action.setToolTip(
             f"{owner}: keep the X and Y ranges shown, as you step through epochs")
         self.set_range_action.setToolTip(f"{owner}: type the X and Y ranges (or auto)")
+        self.plot_settings_action.setToolTip(
+            f"{owner}: trace style and axis ranges in one place, or Settings › Plot's defaults")
 
     # --- trace style (Settings › Plot, #465) ---------------------------------
 
