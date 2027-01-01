@@ -1,7 +1,7 @@
-"""The Plot's Plot Settings... dialog (#467): a channel's (or the Data
-plot's) settings in one place: its current and overlay trace style and its
-X and Y ranges. Each row is its own, or ticked "Default" ("Auto" for a
-range): Settings › Plot's value, shown greyed."""
+"""The Plot Settings... dialog (#467): a channel's (or the Data plot's, or a
+tool plot's) settings in one place: its current and overlay trace style and
+its X and Y ranges. Each row is its own, or ticked "Default" ("Auto" for a
+range): Settings › Plot's value (a tool plot's: its own look), shown greyed."""
 from __future__ import annotations
 
 import math
@@ -13,6 +13,7 @@ from pyneuromatic.core.nm_channel import PLOT_RANGE_KEYS, PLOT_STYLE_KEYS
 from pyneuromatic.core.nm_settings import TRACE_LINES, TRACE_SYMBOLS, NMSettings
 from pyneuromatic.gui.settings_dialog import LINE_LABELS
 
+DEFAULTS_NAME = "Settings › Plot"  # where the defaults come from (a tool plot's: its own look)
 SYMBOL_LABELS = {name: name.capitalize() for name in TRACE_SYMBOLS}
 
 # (group title, [(key, row label)]) as Settings › Plot's page
@@ -40,11 +41,18 @@ class PlotSettingsDialog(QtWidgets.QDialog):
     settings (style keys and "plot_xrange"/"plot_yrange"); *shown*: the
     ranges on the axes now ((x0, x1), (y0, y1)), filling an auto range's
     fields. *open_defaults*, if given: opens Settings › Plot and returns its
-    trace style after (the greyed defaults shown again)."""
+    trace style after (the greyed defaults shown again).
+
+    A tool plot's (#467): *defaults_name*, where its defaults come from (e.g.
+    "Stats2 plot's own look"); *overlay_title*, what its overlay style draws;
+    *style_shown* False: its ranges alone (no trace style to set)."""
 
     def __init__(self, owner: str, defaults: dict, overrides: dict, shown,
                  open_defaults: Callable[[], dict] | None = None,
-                 parent: QtWidgets.QWidget | None = None) -> None:
+                 parent: QtWidgets.QWidget | None = None,
+                 defaults_name: str = DEFAULTS_NAME,
+                 overlay_title: str = "Overlay traces",
+                 style_shown: bool = True) -> None:
         super().__init__(parent)
         self.setWindowTitle("Plot Settings")
         self._defaults = dict(defaults)
@@ -60,16 +68,21 @@ class PlotSettingsDialog(QtWidgets.QDialog):
         title.setFont(font)
         layout.addWidget(title)
         layout.addWidget(QtWidgets.QLabel(
-            "Set defaults via Settings › Plot", self))
+            "Set defaults via Settings › Plot" if defaults_name == DEFAULTS_NAME
+            else f"Default: {defaults_name}", self))
 
         schema = NMSettings._schema
-        for group_title, rows in STYLE_GROUPS:
+        self._style_keys = PLOT_STYLE_KEYS if style_shown else ()
+        groups = STYLE_GROUPS if style_shown else ()
+        for group_title, rows in groups:
+            if group_title == STYLE_GROUPS[1][0]:
+                group_title = overlay_title
             box = QtWidgets.QGroupBox(group_title, self)
             form = QtWidgets.QFormLayout(box)
             for key, label in rows:
                 control = self._control(key, schema[key], box)
                 default = QtWidgets.QCheckBox("Default", box)
-                default.setToolTip("Settings › Plot")
+                default.setToolTip(defaults_name)
                 default.setChecked(key not in overrides)
                 default.toggled.connect(lambda _on, k=key: self._show(k))
                 row = QtWidgets.QHBoxLayout()
@@ -118,7 +131,7 @@ class PlotSettingsDialog(QtWidgets.QDialog):
         buttons_row = QtWidgets.QHBoxLayout()
         self.all_defaults_button = QtWidgets.QPushButton("Use All Defaults", self)
         self.all_defaults_button.setAutoDefault(False)
-        self.all_defaults_button.setToolTip("Use defaults (Settings › Plot) and auto ranges")
+        self.all_defaults_button.setToolTip(f"Use defaults ({defaults_name}) and auto ranges")
         self.all_defaults_button.clicked.connect(self.use_all_defaults)
         buttons_row.addWidget(self.all_defaults_button)
         self.defaults_button = None
@@ -197,7 +210,7 @@ class PlotSettingsDialog(QtWidgets.QDialog):
         if self._open_defaults is None:
             return
         self._defaults = dict(self._open_defaults())
-        for key in PLOT_STYLE_KEYS:
+        for key in self._style_keys:
             self._show(key)
 
     # --- the answer --------------------------------------------------------------
@@ -209,7 +222,7 @@ class PlotSettingsDialog(QtWidgets.QDialog):
             ValueError: A range's min or max that isn't a number, or min >= max.
         """
         result = {}
-        for key in PLOT_STYLE_KEYS:
+        for key in self._style_keys:
             result[key] = None if self.default_boxes[key].isChecked() else self._values[key]
         for key, axis in zip(PLOT_RANGE_KEYS, "XY"):
             if self.default_boxes[key].isChecked():

@@ -152,6 +152,7 @@ class SpikeToolTab(SelectionRunTab):
 
         # In the app window: Spike2's plots and its tables
         self.plot_view = ValuesPlot(empty_title="Use Plot or Raster in Spike2")
+        self.plot_view.set_style_owner(self._tool, "Spike2")  # its trace style (#467)
         self.table_view = self.spike2.tables
         self.spike2.results_changed.connect(self.results_changed)
         self.spike2.plot_requested.connect(self._show_plot_values)

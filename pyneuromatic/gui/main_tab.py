@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from pyneuromatic.core.nm_channel import NMChannel
+from pyneuromatic.core.nm_channel import PLOT_STYLE_KEYS, NMChannel
 from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.core.nm_manager import NMManager
@@ -32,6 +32,7 @@ from pyneuromatic.gui.param_form import ParamForm, XScale
 from pyneuromatic.gui.plot_levels import PlotLevel
 from pyneuromatic.gui.plot_menu import PlotMenu, RangeRow
 from pyneuromatic.gui.plot_ranges import PlotRange
+from pyneuromatic.gui.plot_style import line_pen, symbol_kwargs
 from pyneuromatic.gui.notes_view import notes_owner
 from pyneuromatic.gui.results_panel import ResultsPanel
 from pyneuromatic.gui.selection_model import epoch_scope_label, scoped_epoch_names
@@ -187,7 +188,9 @@ class SelectionPlot(QtWidgets.QWidget):
     Its ⋯ menu (beside the title, and on right-click), as the tool plots'
     (:class:`PlotMenu`, #467). A channel's row uses the channel's kept range
     (its plot settings, shared with the main Plot); a row without one (an
-    output, or Data) keeps its own, by its label, for the session."""
+    output, or Data) keeps its own, by its label, for the session. A
+    channel's own trace style draws its epochs: its line, width and symbol,
+    and its colour unless they're in a rainbow."""
 
     EMPTY_TITLE = "Use Plot in Main2 to plot the selection"
 
@@ -250,8 +253,8 @@ class SelectionPlot(QtWidgets.QWidget):
             fraction = (c + 0.5) / colors if colors > 1 else 0.0
             if options.reverse_colors:  # violet first, red last
                 fraction = 1.0 - fraction if colors > 1 else 1.0
-            color = (rainbow_color(fraction).name()
-                     if options.rainbow else options.color)
+            color = (rainbow_color(fraction).name() if options.rainbow
+                     else self._channel_style(group).get("plot_trace_color", options.color))
             lines.append((np.concatenate(xs), np.concatenate(ys), color))
         return lines
 
@@ -274,6 +277,7 @@ class SelectionPlot(QtWidgets.QWidget):
             if self.plots:
                 plot.setXLink(self.plots[0])
             self.plot_menu.attach(plot, row)  # its ⋯ menu, for this row
+            style = self._channel_style(group)  # its channel's own (#467)
             if group.background:  # e.g. an average's epochs, behind it
                 xs, ys = [], []
                 for data in group.background:
@@ -282,8 +286,11 @@ class SelectionPlot(QtWidgets.QWidget):
                         xs += [x_values(data, y.size), [np.nan]]
                         ys += [np.asarray(y, dtype=float), [np.nan]]
                 if xs:
+                    behind = (light(style["plot_overlay_color"])
+                              if "plot_overlay_color" in style else self.background_color)
                     back = plot.plot(np.concatenate(xs), np.concatenate(ys),
-                                     pen=pg.mkPen(self.background_color, width=1),
+                                     pen=pg.mkPen(behind,
+                                                  width=style.get("plot_overlay_width", 1.0)),
                                      connect="finite")
                     back.setClipToView(True)
                     _draw_as_segments(back)
@@ -297,13 +304,13 @@ class SelectionPlot(QtWidgets.QWidget):
                     if y is None or not y.size:
                         continue
                     curve = plot.plot(x_values(data, y.size), np.asarray(y, dtype=float),
-                                      pen=pg.mkPen(color, width=1), connect="finite",
-                                      name=data.name if row == 0 else None)
+                                      connect="finite", name=data.name if row == 0 else None,
+                                      **self._trace_kwargs(style, color))
                     curve.setClipToView(True)
                     _draw_as_segments(curve)
             else:
                 for x, y, color in self._lines(group):
-                    curve = plot.plot(x, y, pen=pg.mkPen(color, width=1), connect="finite")
+                    curve = plot.plot(x, y, connect="finite", **self._trace_kwargs(style, color))
                     curve.setClipToView(True)
                     _draw_as_segments(curve)
             first = group.arrays[0]
@@ -342,6 +349,28 @@ class SelectionPlot(QtWidgets.QWidget):
                     plot))
         return rows
 
+    # --- a channel's trace style (#467) ----------------------------------------
+
+    @staticmethod
+    def _channel_style(group: ChannelArrays) -> dict:
+        """*group*'s channel's own trace style (its plot settings; none: {}).
+        Main2 draws the channel's epochs with it; where it sets none, as
+        Plot... says (one colour or a rainbow), 1 wide."""
+        channel = group.channel
+        if not isinstance(channel, NMChannel):
+            return {}
+        return {k: v for k, v in channel.plot_style.items() if k in PLOT_STYLE_KEYS}
+
+    @staticmethod
+    def _trace_kwargs(style: dict, color: str) -> dict:
+        """pyqtgraph plot() arguments for a line in *color*, as *style* says."""
+        line = style.get("plot_trace_line", "solid")
+        symbol = style.get("plot_trace_symbol", "none")
+        if line == "none" and symbol == "none":
+            symbol = "circle"  # neither: the trace would not be seen
+        return {"pen": line_pen(color, style.get("plot_trace_width", 1.0), line),
+                **symbol_kwargs(color, symbol, style.get("plot_trace_symbol_size", 6.0))}
+
     def _keep_session(self, label: str, x_range, y_range) -> None:
         if x_range is None and y_range is None:
             self._session_kept.pop(label, None)
@@ -354,7 +383,7 @@ class SelectionPlot(QtWidgets.QWidget):
         options = getattr(self, "_drawn_options", None) or self.options
         n = len(group.arrays)
         if not group.legend or n < 2 or not options.rainbow:
-            return [options.color] * n
+            return [self._channel_style(group).get("plot_trace_color", options.color)] * n
         fractions = [(i + 0.5) / n for i in range(n)]
         if options.reverse_colors:
             fractions = [1.0 - f for f in fractions]

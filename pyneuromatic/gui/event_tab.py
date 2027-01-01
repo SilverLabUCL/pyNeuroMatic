@@ -265,6 +265,7 @@ class EventToolTab(SelectionRunTab):
 
         # In the app window: Event2's plots and its tables (#666), as Spike2's
         self.plot_view = ValuesPlot(empty_title="Use Plot or Raster in Event2")
+        self.plot_view.set_style_owner(self._tool, "Event2")  # its trace style (#467)
         self.table_view = self.event2.tables
         self.event2.results_changed.connect(self.results_changed)
         # A subfolder renamed, copied or deleted in Event2: Event1's list too

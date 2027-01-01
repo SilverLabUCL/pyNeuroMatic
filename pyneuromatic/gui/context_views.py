@@ -23,6 +23,7 @@ from pyneuromatic.core.nm_data import NMData
 from pyneuromatic.core.nm_dataseries import NMDataSeries
 from pyneuromatic.gui import list_order, table_format
 from pyneuromatic.gui.plot_menu import PlotMenu, RangeRow
+from pyneuromatic.gui.plot_style import line_pen, style_color, symbol_kwargs
 from pyneuromatic.gui.transform_dialog import MARK, MARK_COLOR, steps_tooltip
 from pyneuromatic.gui.selection_model import (
     epoch_scope_label,
@@ -37,6 +38,24 @@ DATA_VIEW = "Data"
 # the traces behind them (e.g. the data a fit fits; Main2's background)
 CURVES_COLOR = "#000000"
 BACKGROUND_COLOR = "#c3ced3"
+
+# A tool plot's own look (#467): its trace style where its tool sets none
+# (keys as Settings › Plot's). Points: symbols in the trace colour, joined by
+# a line in the overlay's; each kind's own differences below
+VALUES_STYLE = {
+    "plot_trace_color": "#2563eb", "plot_trace_width": 1.0, "plot_trace_line": "solid",
+    "plot_trace_symbol": "circle", "plot_trace_symbol_size": 6.0,
+    "plot_overlay_color": "#78909c", "plot_overlay_width": 1.0,
+}
+KIND_STYLES = {
+    "histogram": {"plot_trace_symbol": "none"},  # its bars: the trace colour, see-through
+    "raster": {"plot_trace_symbol": "none", "plot_trace_symbol_size": 12.0},  # ticks
+    "line": {"plot_trace_width": 2.0, "plot_trace_symbol": "none"},  # e.g. a template
+    "waveforms": {"plot_trace_color": "#000000", "plot_trace_width": 2.0,  # their mean
+                  "plot_trace_symbol": "none"},
+    "curves": {"plot_trace_color": CURVES_COLOR, "plot_trace_symbol": "none",
+               "plot_overlay_color": BACKGROUND_COLOR},  # behind: the data fitted
+}
 
 # Rainbow: epochs coloured red to violet in order, in at most this many
 # colours, each drawn as one line (fast for thousands of epochs)
@@ -331,11 +350,15 @@ class ValuesPlot(QtWidgets.QWidget):
         # (kind, x label, y label) -> (x range, y range), each (min, max) or None
         self._kept: dict[tuple, tuple] = {}
         self._key: tuple | None = None  # the column plotted
+        self._shown: tuple | None = None  # show_values' arguments, to draw again
+        self._style_owner = None  # whose trace style: a tool (e.g. nm.stats), or none
+        self._style_title = ""  # e.g. "Stats2"
         self.plot_menu = PlotMenu(
             self, self._rows,
             export_item=lambda: self.plot_widget.getPlotItem(),
             scene=lambda: self.plot_widget.scene(),
-            plot_items=lambda: [] if self.plot_widget is None else [self.plot_widget.getPlotItem()])
+            plot_items=lambda: [] if self.plot_widget is None else [self.plot_widget.getPlotItem()],
+            edit_settings=lambda: self.edit_plot_settings())
         self.plot_menu.ask_ranges = lambda *args: self._ask_ranges(*args)
         self.plot_menu.popup = lambda menu, pos: self._popup(menu, pos)
         menu = self.plot_menu
@@ -344,6 +367,7 @@ class ValuesPlot(QtWidgets.QWidget):
         self.keep_range_action, self.set_range_action = (menu.keep_range_action,
                                                          menu.set_range_action)
         self.grid_action, self.export_action = menu.grid_action, menu.export_action
+        self.plot_settings_action = menu.settings_action
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         if pg is not None:
@@ -416,6 +440,79 @@ class ValuesPlot(QtWidgets.QWidget):
     def auto_range(self) -> None:
         self.plot_menu.auto_range()
 
+    # --- its trace style (#467) ---------------------------------------------------
+
+    def set_style_owner(self, owner, title: str) -> None:
+        """Draw with *owner*'s trace style (a tool, e.g. nm.stats: its
+        ``plot_style`` and ``set_plot_style``), *title* e.g. "Stats2"; set
+        with Plot Settings... (none: the plot's own look, not set there)."""
+        self._style_owner, self._style_title = owner, title
+        self.redraw()
+
+    def style_overrides(self) -> dict:
+        """The trace style its tool sets (none: {})."""
+        owner = self._style_owner
+        return dict(owner.plot_style) if owner is not None else {}
+
+    def style_defaults(self, kind: str | None = None, color: str | None = None) -> dict:
+        """The plot's own look for *kind* (default: the kind plotted), where
+        its tool sets none; *color*: a "curves" plot's own colour."""
+        if kind is None:
+            kind = self._key[0] if self._key is not None else "points"
+            if color is None and self._shown is not None:
+                color = self._shown[6]
+        style = dict(VALUES_STYLE)
+        style.update(KIND_STYLES.get(kind, {}))
+        if kind == "curves" and color:
+            style["plot_trace_color"] = color
+        return style
+
+    def plot_style(self, kind: str | None = None, color: str | None = None) -> dict:
+        """The trace style drawn: the plot's own look, its tool's on top."""
+        style = self.style_defaults(kind, color)
+        style.update(self.style_overrides())
+        return style
+
+    def redraw(self) -> None:
+        """What's plotted, drawn again (e.g. its style changed)."""
+        if self._shown is not None:
+            self.show_values(*self._shown)
+
+    def edit_plot_settings(self) -> None:
+        """Plot Settings...: its tool's trace style (Default: the plot's
+        own look) and the column's ranges (kept for the session), in one
+        dialog; the style changed: a command."""
+        if self._key is None or self.plot_widget is None:
+            return
+        overrides = self.style_overrides()
+        x_kept, y_kept = self.kept_ranges()
+        current = dict(overrides, plot_xrange=x_kept, plot_yrange=y_kept)
+        current = {k: v for k, v in current.items() if v is not None}
+        shown = self.plot_widget.getPlotItem().getViewBox().viewRange()
+        values = self._ask_plot_settings(self.owner_text(), self.style_defaults(), current, shown)
+        if values is None:
+            return
+        ranges = (values.pop("plot_xrange", None), values.pop("plot_yrange", None))
+        changes = {k: v for k, v in values.items() if v != overrides.get(k)}
+        if changes and self._style_owner is not None:
+            self._style_owner.set_plot_style(**changes)
+        self._set_kept(*ranges)
+        self.redraw()
+
+    def _ask_plot_settings(self, owner, defaults, overrides, shown) -> dict | None:
+        """The Plot Settings dialog (replaced in tests): every setting, None
+        for a default; None if cancelled."""
+        from pyneuromatic.gui.plot_settings_dialog import PlotSettingsDialog
+
+        dialog = PlotSettingsDialog(
+            owner, defaults, overrides, shown, parent=self,
+            defaults_name=f"{self._style_title or 'The'} plot's own look",
+            overlay_title="Lines joining points, traces behind",
+            style_shown=self._style_owner is not None)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return dialog.values()
+
     # --- plotting --------------------------------------------------------------
 
     def show_values(
@@ -442,55 +539,69 @@ class ValuesPlot(QtWidgets.QWidget):
         """
         if self.plot_widget is None:
             return
+        self._shown = (title, y, x, xlabel, ylabel, style, color, background)
         self.plot_widget.clear()
         # A histogram's x is its bin edges; points are at whole numbers (a row
         # index or epoch number)
         self.x_axis.whole_numbers = style == "points" and _whole_numbers(x, len(y))
         self.x_axis.picture = None  # redraw the ticks
         self.x_axis.update()
+        look = self.plot_style(style, color)  # its own, its tool's on top (#467)
+        trace = style_color(look["plot_trace_color"], VALUES_STYLE["plot_trace_color"])
+        width, line = look["plot_trace_width"], look["plot_trace_line"]
         if style == "histogram":
+            fill = QtGui.QColor(trace)
+            fill.setAlpha(110)
             self.plot_widget.plot(
                 x,
                 y,
                 stepMode="center",
                 fillLevel=0,
-                brush=pg.mkBrush("#93c5fd"),
-                pen=pg.mkPen(color="#2563eb", width=1),
+                brush=pg.mkBrush(fill),
+                pen=line_pen(trace, width, line),
             )
         elif style == "waveforms":
-            self._plot_waveforms(y, x)
+            self._plot_waveforms(y, x, line_pen(trace, width, line))
         elif style == "curves":
-            self._plot_curves(y, x, color or CURVES_COLOR, background or [])
+            behind = style_color(look["plot_overlay_color"], BACKGROUND_COLOR)
+            self._plot_curves(y, x, trace, background or [], width,
+                              behind, look["plot_overlay_width"])
         elif not _any_finite_point(x, y):
             pass  # e.g. a new Fit subfolder's FT_ array, all NaN: no points
             # (pyqtgraph warns "All-NaN slice" sizing them)
         elif style == "line":  # a trace, e.g. an event template (#673)
             if x is None:
                 x = list(range(len(y)))
-            self.plot_widget.plot(x, y, pen=pg.mkPen(color="#2563eb", width=2))
+            self.plot_widget.plot(x, y, pen=line_pen(trace, width, line),
+                                  **symbol_kwargs(trace, look["plot_trace_symbol"],
+                                                  look["plot_trace_symbol_size"]))
         elif style == "raster":
             self.plot_widget.plot(
                 x,
                 y,
                 pen=None,
                 symbol=_tick_symbol(),
-                symbolSize=12,
+                symbolSize=look["plot_trace_symbol_size"],
                 # A line 1 pixel wide (pyqtgraph's "|" is a rectangle)
-                symbolPen=pg.mkPen(color="#2563eb", width=1, cosmetic=True),
+                symbolPen=pg.mkPen(color=trace, width=width, cosmetic=True),
                 symbolBrush=None,
             )
         else:
             if x is None:
                 x = list(range(len(y)))
+            symbol = look["plot_trace_symbol"]
+            if symbol == "none" and line == "none":
+                symbol = "circle"  # neither: the points would not be seen
+            joining = style_color(look["plot_overlay_color"], VALUES_STYLE["plot_overlay_color"])
+            marks = symbol_kwargs(trace, symbol, look["plot_trace_symbol_size"])
+            if marks:
+                marks["symbolPen"] = None  # filled, no outline (as before #467)
             self.plot_widget.plot(
                 x,
                 y,
-                pen=pg.mkPen(color="#78909c", width=1),
-                symbol="o",
-                symbolSize=6,
-                symbolBrush=pg.mkBrush("#2563eb"),
-                symbolPen=None,
+                pen=line_pen(joining, look["plot_overlay_width"], line),
                 connect="finite",
+                **marks,
             )
         self.plot_widget.setLabel("bottom", xlabel)
         self.plot_widget.setLabel("left", ylabel)
@@ -515,17 +626,19 @@ class ValuesPlot(QtWidgets.QWidget):
         line.curve.setSegmentedLineMode("on")
         return line
 
-    def _plot_curves(self, ys, xs, color: str, background) -> None:
+    def _plot_curves(self, ys, xs, color, background, width: float = 1,
+                     behind=BACKGROUND_COLOR, behind_width: float = 1) -> None:
         """Curves on top of each other in *color*, over the *background*
-        traces ((x, y) each) in grey: e.g. fits over their data (#715)."""
+        traces ((x, y) each) in *behind* (grey): e.g. fits over their data (#715)."""
         if background:
             self._plot_joined([y for _x, y in background], [x for x, _y in background],
-                              BACKGROUND_COLOR)
-        self._plot_joined(ys, xs, color)
+                              behind, behind_width)
+        self._plot_joined(ys, xs, color, width)
 
-    def _plot_waveforms(self, ys, xs) -> None:
+    def _plot_waveforms(self, ys, xs, mean_pen=None) -> None:
         """Traces on top of each other, in a rainbow, and their mean (NaNs
-        left out) if they share their x values, in black."""
+        left out) if they share their x values, with *mean_pen* (the
+        style's trace line; None, e.g. its line "none": no mean)."""
         # In a rainbow, in order (red first), a line per colour, NaN between
         # the traces: thousands of spikes draw at once (a line each took
         # seconds, #530); drawn as segments (a path of many pieces can crash
@@ -546,11 +659,11 @@ class ValuesPlot(QtWidgets.QWidget):
             line.curve.setSegmentedLineMode("on")
         same_x = len(ys) > 1 and all(
             len(x) == len(xs[0]) and np.allclose(x, xs[0], equal_nan=True) for x in xs)
-        if same_x:
+        if same_x and mean_pen is not None:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN points
                 mean = np.nanmean(np.vstack(ys), axis=0)
-            self.plot_widget.plot(xs[0], mean, pen=pg.mkPen(color="#000000", width=2),
+            self.plot_widget.plot(xs[0], mean, pen=mean_pen,
                                   connect="finite")  # black: over the rainbow
 
     def clear(self, title: str | None = None) -> None:
@@ -562,6 +675,7 @@ class ValuesPlot(QtWidgets.QWidget):
         self.plot_widget.setLabel("left", "")
         self.plot_widget.setTitle(self.EMPTY_TITLE if title is None else title)
         self._key = None
+        self._shown = None
         self.plot_menu.update_actions()
 
 

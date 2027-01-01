@@ -1,5 +1,5 @@
 """Tool plots' ⋯ menu (#467): Stats2, Spike2, Event2 and Fit2's plot of
-values, with Rescale, Auto Range, Keep This Range, Set Range..., Grid and
+values, with Plot Settings... (test_tool_plot_styles), Rescale, Auto Range, Keep This Range, Set Range..., Grid and
 Export..., as the main Plot's. A range is kept for each column plotted
 (its kind and axis labels), for the session; no pyqtgraph "A" button or
 axis menu."""
@@ -43,8 +43,8 @@ def _texts(menu):
 
 
 def test_the_menu(plot):
-    assert _texts(plot.graph_menu) == ["Rescale", "Auto Range", "Keep This Range",
-                                       "Set Range...", "Grid", "Export..."]
+    assert _texts(plot.graph_menu) == ["Plot Settings...", "Rescale", "Auto Range",
+                                       "Keep This Range", "Set Range...", "Grid", "Export..."]
     assert plot.graph_button.menu() is plot.graph_menu
     # nothing plotted: no range to keep
     assert not plot.keep_range_action.isEnabled()

@@ -379,6 +379,7 @@ class FitToolTab(SelectionRunTab):
 
         # In the app window: Fit2's plots and its tables
         self.plot_view = FitPlotView()
+        self.plot_view.values_plot.set_style_owner(self._tool, "Fit2")  # its trace style (#467)
         self.table_view = self.fit2.tables
         self.fit2.results_changed.connect(self.results_changed)
         self.fit2.plot_requested.connect(self._show_plot_values)

@@ -553,6 +553,7 @@ class StatsToolTab(SelectionRunTab):
 
         # In the app window: Stats2's plots and its tables
         self.plot_view = ValuesPlot()
+        self.plot_view.set_style_owner(self._tool, "Stats2")  # its trace style (#467)
         self.table_view = self.stats2.tables
         self.stats2.results_changed.connect(self.results_changed)
         self.stats2.plot_requested.connect(self._show_plot_values)
