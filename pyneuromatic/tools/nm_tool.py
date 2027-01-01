@@ -33,7 +33,7 @@ from pyneuromatic.core.nm_object import NMObject
 from pyneuromatic.core.nm_folder import NMFolder
 from pyneuromatic.core.nm_data import ALL_DATA, NMData, is_all_data, nm_ref
 from pyneuromatic.core.nm_dataseries import NMDataSeries
-from pyneuromatic.core.nm_channel import NMChannel
+from pyneuromatic.core.nm_channel import PLOT_STYLE_KEYS, NMChannel, check_plot_style
 from pyneuromatic.core.nm_epoch import NMEpoch
 from pyneuromatic.core.nm_manager import HIERARCHY_SELECT_KEYS
 from pyneuromatic.tools.nm_tool_config import NMToolConfig
@@ -177,6 +177,7 @@ class NMTool:
         self.progress: Callable[[int, int], bool] | None = None
         self._stopped: tuple[int, int] | None = None
         self._omitted: list[str] = []  # left out during the run (omit_last)
+        self._plot_style: dict = {}  # its plot's trace style, those set (#467)
 
     @property
     def name(self) -> str:
@@ -309,6 +310,50 @@ class NMTool:
             raise ValueError("xend cannot be NaN")
         self._xend = float(value)
         nmch.add_nm_command("%s.xend = %r" % (self._name, self._xend))
+
+    # --- its plot's trace style (#467) -------------------------------------------
+
+    @property
+    def plot_style(self) -> dict:
+        """Its plot's trace style, those set (a copy), keys as Settings ›
+        Plot's (e.g. ``plot_trace_color``); any not set: the plot's own look
+        (e.g. Stats2's blue points)."""
+        return dict(getattr(self, "_plot_style", None) or {})
+
+    @nmch.records_command
+    def set_plot_style(self, quiet: bool = nmc.QUIET, **values) -> None:
+        """Set its plot's trace style, e.g. ``set_plot_style(plot_trace_color=
+        "#c62828")``; None for one: back to the plot's own look.
+
+        Raises:
+            KeyError: An unknown setting (a range too: a tool plot keeps
+                them for each column it plots, for the session).
+            TypeError, ValueError: A bad value.
+        """
+        for key in values:
+            if key not in PLOT_STYLE_KEYS:
+                raise KeyError("unknown plot style '%s'; one of %s"
+                               % (key, ", ".join(PLOT_STYLE_KEYS)))
+        checked = check_plot_style(values)
+        style = self.plot_style
+        for key, value in checked.items():
+            if value is None:
+                style.pop(key, None)
+            else:
+                style[key] = value
+        self._plot_style = style
+        args = ", ".join("%s=%r" % kv for kv in checked.items())
+        if nmch.get_command_history().enabled:
+            nmch.add_nm_command("%s.set_plot_style(%s)" % (self._name, args))
+        else:
+            nmh.history("set plot style %s" % args, path=self._name, quiet=quiet)
+
+    def clear_plot_style(self, keys=None) -> None:
+        """Its plot's trace style (*keys*; all if None) back to the plot's own look."""
+        keys = list(self.plot_style) if keys is None else [k for k in keys if k in PLOT_STYLE_KEYS]
+        keys = [k for k in keys if k in self.plot_style]
+        if keys:
+            self.set_plot_style(**{k: None for k in keys})
 
     # Read-only convenience properties for accessing selection
     @property

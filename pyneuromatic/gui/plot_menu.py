@@ -1,5 +1,5 @@
 """A plot's ⋯ menu (#467), shared by the tool plots (ValuesPlot) and
-Main2's (SelectionPlot): Rescale, Auto Range, Keep This Range, Set
+Main2's (SelectionPlot): [Plot Settings... |] Rescale, Auto Range, Keep This Range, Set
 Range... | Grid | Export..., in place of pyqtgraph's "A" button and axis
 menu.
 
@@ -40,12 +40,14 @@ class PlotMenu(QtCore.QObject):
     """The ⋯ menu of a plot whose rows are *rows*() (top first; [] with
     nothing plotted). *export_item*() is what Export... saves with nothing
     right-clicked (e.g. the whole stack); *plot_items*() the pyqtgraph plot
-    items, for Grid (plotted or not)."""
+    items, for Grid (plotted or not); *edit_settings*, if given: Plot
+    Settings..., first (as the main Plot's)."""
 
     def __init__(self, parent: QtWidgets.QWidget, rows: Callable[[], list],
                  export_item: Callable[[], object] | None = None,
                  scene: Callable[[], object] | None = None,
-                 plot_items: Callable[[], list] | None = None) -> None:
+                 plot_items: Callable[[], list] | None = None,
+                 edit_settings: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self._parent = parent
         self._rows = rows
@@ -56,6 +58,12 @@ class PlotMenu(QtCore.QObject):
         self._clicked: list | None = None  # the row right-clicked, while its menu shows
         self.menu = QtWidgets.QMenu("Graph", parent)
         self.menu.setToolTipsVisible(True)
+        self.settings_action = None  # Plot Settings..., if *edit_settings* given
+        if edit_settings is not None:
+            self.settings_action = self.menu.addAction("Plot Settings...")
+            self.settings_action.setToolTip("Trace style and axes ranges in one place")
+            self.settings_action.triggered.connect(lambda _checked=False: edit_settings())
+            self.menu.addSeparator()
         self.rescale_action = self.menu.addAction("Rescale")
         self.rescale_action.setToolTip("Fit the axes to the data (a range kept: to it)")
         self.rescale_action.triggered.connect(lambda _checked=False: self.rescale())
@@ -191,9 +199,10 @@ class PlotMenu(QtCore.QObject):
         """Auto Range ticked while no row acted on has a range kept; the
         range items off with nothing plotted; the tooltips say whose."""
         rows = self.acting_rows()
-        for action in (self.rescale_action, self.auto_range_action,
+        for action in (self.settings_action, self.rescale_action, self.auto_range_action,
                        self.keep_range_action, self.set_range_action):
-            action.setEnabled(bool(rows))
+            if action is not None:
+                action.setEnabled(bool(rows))
         kept = [(row, row.kept()) for row in rows]
         self.auto_range_action.setChecked(all(k == (None, None) for _r, k in kept))
         if not rows:

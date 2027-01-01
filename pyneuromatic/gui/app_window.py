@@ -52,6 +52,7 @@ from pyneuromatic.gui.plot_marks import MarkOverlay
 from pyneuromatic.gui.plot_levels import LevelOverlay
 from pyneuromatic.gui.plot_ranges import RangeOverlay
 from pyneuromatic.gui.plot_settings_dialog import PlotSettingsDialog
+from pyneuromatic.gui.plot_style import PEN_STYLES, SYMBOLS, style_color
 from pyneuromatic.gui.range_dialog import RangeDialog
 from pyneuromatic.gui.settings_dialog import LINE_LABELS, SettingsDialog
 from pyneuromatic.gui.membership import set_item_group
@@ -304,21 +305,7 @@ class _PlaceholderToolWidget(QtWidgets.QWidget):
 # and whether to draw the contiguous epochs either side (#691)
 TRACE_STYLE_DEFAULTS = {key: spec["default"] for key, spec in NMSettings._schema.items()
                         if key.startswith(("plot_trace_", "plot_overlay_", "plot_contiguous"))}
-_PEN_STYLES = {
-    "solid": QtCore.Qt.PenStyle.SolidLine,
-    "dash": QtCore.Qt.PenStyle.DashLine,
-    "dot": QtCore.Qt.PenStyle.DotLine,
-    "dash-dot": QtCore.Qt.PenStyle.DashDotLine,
-}
-_SYMBOLS = {"circle": "o", "square": "s", "triangle": "t", "diamond": "d",
-            "plus": "+", "cross": "x", "star": "star"}
-
-
-def _style_color(name: str, default: str) -> QtGui.QColor:
-    """*name* as a colour, or *default* if it isn't one (e.g. a typo in the
-    settings file)."""
-    color = QtGui.QColor(name)
-    return color if color.isValid() else QtGui.QColor(default)
+_PEN_STYLES, _SYMBOLS, _style_color = PEN_STYLES, SYMBOLS, style_color  # plot_style's
 
 
 class PlotPanel(QtWidgets.QWidget):
