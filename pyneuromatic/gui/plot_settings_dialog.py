@@ -67,9 +67,10 @@ class PlotSettingsDialog(QtWidgets.QDialog):
         font.setBold(True)
         title.setFont(font)
         layout.addWidget(title)
-        layout.addWidget(QtWidgets.QLabel(
-            "Set defaults via Settings › Plot" if defaults_name == DEFAULTS_NAME
-            else f"Default: {defaults_name}", self))
+        if style_shown:  # its ranges alone: no defaults to say where from
+            layout.addWidget(QtWidgets.QLabel(
+                "Set defaults via Settings › Plot" if defaults_name == DEFAULTS_NAME
+                else f"Default: {defaults_name}", self))
 
         schema = NMSettings._schema
         self._style_keys = PLOT_STYLE_KEYS if style_shown else ()
@@ -131,7 +132,9 @@ class PlotSettingsDialog(QtWidgets.QDialog):
         buttons_row = QtWidgets.QHBoxLayout()
         self.all_defaults_button = QtWidgets.QPushButton("Use All Defaults", self)
         self.all_defaults_button.setAutoDefault(False)
-        self.all_defaults_button.setToolTip(f"Use defaults ({defaults_name}) and auto ranges")
+        self.all_defaults_button.setToolTip(
+            f"Use defaults ({defaults_name}) and auto ranges" if style_shown
+            else "Auto ranges")
         self.all_defaults_button.clicked.connect(self.use_all_defaults)
         buttons_row.addWidget(self.all_defaults_button)
         self.defaults_button = None

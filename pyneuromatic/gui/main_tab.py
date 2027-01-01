@@ -206,8 +206,11 @@ class SelectionPlot(QtWidgets.QWidget):
         self.plot_menu = PlotMenu(
             self, self._rows,
             export_item=lambda: self.graphics.ci if self.graphics is not None else None,
-            scene=lambda: self.graphics.scene(), plot_items=lambda: list(self.plots))
+            scene=lambda: self.graphics.scene(), plot_items=lambda: list(self.plots),
+            edit_settings=lambda: self.edit_plot_settings())
         self.graph_menu = self.plot_menu.menu
+        self.plot_settings_action = self.plot_menu.settings_action
+        self.settings = None  # the app's (Settings › Plot: a channel's defaults)
         header = QtWidgets.QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         self.graph_button = self.plot_menu.button(self)
@@ -370,6 +373,61 @@ class SelectionPlot(QtWidgets.QWidget):
             symbol = "circle"  # neither: the trace would not be seen
         return {"pen": line_pen(color, style.get("plot_trace_width", 1.0), line),
                 **symbol_kwargs(color, symbol, style.get("plot_trace_symbol_size", 6.0))}
+
+    # --- Plot Settings... (#467) ---------------------------------------------------
+
+    def trace_defaults(self) -> dict:
+        """Settings › Plot's trace style: a channel's defaults, as on the Plot."""
+        from pyneuromatic.core.nm_settings import NMSettings
+
+        settings = self.settings if self.settings is not None else NMSettings()
+        return {key: getattr(settings, key) for key in PLOT_STYLE_KEYS}
+
+    def edit_plot_settings(self) -> None:
+        """Plot Settings...: a channel's settings (its trace style and
+        ranges, as the Plot's dialog: one command); a row without a channel
+        (an output, Data), its ranges for the session. The row right-clicked,
+        or (from ⋯) each row, a dialog each; Cancel stops."""
+        indices = self.plot_menu.acting_indices(len(self.plots))
+        changed = False
+        for i in indices:
+            plot, group = self.plots[i], self._groups[i]
+            shown = plot.getViewBox().viewRange()
+            channel = group.channel
+            if isinstance(channel, NMChannel):
+                overrides = channel.plot_style
+                values = self._ask_plot_settings(f"Channel {channel.title}",
+                                                 self.trace_defaults(), overrides, shown, True)
+                if values is None:
+                    break
+                changes = {k: v for k, v in values.items() if v != overrides.get(k)}
+                if changes:
+                    channel.set_plot_style(**changes)
+                    changed = True
+            else:
+                x_kept, y_kept = self._session_kept.get(group.label, (None, None))
+                kept = {k: v for k, v in (("plot_xrange", x_kept), ("plot_yrange", y_kept))
+                        if v is not None}
+                values = self._ask_plot_settings(group.label, {}, kept, shown, False)
+                if values is None:
+                    break
+                self._keep_session(group.label, values.get("plot_xrange"),
+                                   values.get("plot_yrange"))
+                changed = True
+        if changed and self.shown is not None:
+            self.show_selected(self.shown, self._drawn_options)  # its style, its ranges
+
+    def _ask_plot_settings(self, owner, defaults, overrides, shown,
+                           style_shown: bool) -> dict | None:
+        """The Plot Settings dialog (replaced in tests): every setting, None
+        for a default; None if cancelled."""
+        from pyneuromatic.gui.plot_settings_dialog import PlotSettingsDialog
+
+        dialog = PlotSettingsDialog(owner, defaults, overrides, shown, parent=self,
+                                    style_shown=style_shown)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return dialog.values()
 
     def _keep_session(self, label: str, x_range, y_range) -> None:
         if x_range is None and y_range is None:
@@ -1196,6 +1254,7 @@ class MainToolTab(SelectionRunTab):
 
     def set_settings(self, settings) -> None:
         super().set_settings(settings)
+        self.plot_view.settings = settings  # Plot Settings...: a channel's defaults
         # One color starts as the Plot's trace color (Settings › Plot); an
         # average's data behind it, in the overlay color
         self.plot_view.options.color = getattr(settings, "plot_trace_color", "#000000")
