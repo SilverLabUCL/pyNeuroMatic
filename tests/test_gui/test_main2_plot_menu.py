@@ -1,5 +1,5 @@
 """Main2's plot's ⋯ menu (#467), shared with the tool plots (PlotMenu):
-Rescale, Auto Range, Keep This Range, Set Range..., Grid, Export...; no
+Plot Settings... (a channel's, as the Plot's), Rescale, Auto Range, Keep This Range, Set Range..., Grid, Export...; no
 pyqtgraph "A" button or axis menu. A channel's row uses the channel's kept
 range (its plot settings, as the main Plot's); a row without a channel (an
 output, Data) keeps its own for the session. X is shared by the rows."""
@@ -68,8 +68,8 @@ def _right_click(plot, row):
 
 def test_the_menu_and_no_pyqtgraph_controls(plot, series):
     texts = [a.text() for a in plot.graph_menu.actions() if a.text()]
-    assert texts == ["Rescale", "Auto Range", "Keep This Range", "Set Range...",
-                     "Grid", "Export..."]
+    assert texts == ["Plot Settings...", "Rescale", "Auto Range", "Keep This Range",
+                     "Set Range...", "Grid", "Export..."]
     assert plot.graph_button.menu() is plot.graph_menu
     plot.graph_menu.aboutToShow.emit()
     assert not plot.plot_menu.keep_range_action.isEnabled()  # nothing plotted
@@ -146,3 +146,70 @@ def test_grid_on_every_row_and_kept_when_replotted(plot, series):
     assert all(item.ctrl.xGridCheck.isChecked() for item in plot.plots)
     _show(plot, series)
     assert all(item.ctrl.xGridCheck.isChecked() for item in plot.plots)
+
+
+def test_plot_settings_a_channels_as_the_plots(plot, series):
+    """Right-click B's row: B's settings (Settings › Plot's defaults), one
+    command; its style and range drawn."""
+    series.channels["B"].set_plot_style(plot_trace_width=2.0)
+    _show(plot, series)
+    asked = []
+
+    def ask(owner, defaults, overrides, shown, style_shown):
+        asked.append((owner, defaults, overrides, style_shown))
+        return {"plot_trace_color": "#c62828", "plot_trace_width": 2.0,
+                "plot_xrange": None, "plot_yrange": (0.0, 100.0)}
+
+    plot._ask_plot_settings = ask
+    _right_click(plot, 1)
+    plot.plot_settings_action.trigger()
+    owner, defaults, overrides, style_shown = asked[0]
+    assert owner == "Channel B" and style_shown
+    assert defaults["plot_trace_color"] == "#000000"  # Settings › Plot's
+    assert overrides == {"plot_trace_width": 2.0}
+    assert series.channels["B"].plot_style == {
+        "plot_trace_color": "#c62828", "plot_trace_width": 2.0, "plot_yrange": (0.0, 100.0)}
+    assert series.channels["A"].plot_style == {}  # B's row only
+    assert _y(plot, 1) == (0.0, 100.0)
+    pen = plot.plots[1].listDataItems()[0].opts["pen"]
+    assert pen.widthF() == 2.0  # its width (its colour: the rainbow's, Plot...'s default)
+
+
+def test_plot_settings_from_the_button_each_row_cancel_stops(plot, series):
+    _show(plot, series)
+    owners = []
+
+    def ask(owner, defaults, overrides, shown, style_shown):
+        owners.append(owner)
+        return None  # cancelled
+
+    plot._ask_plot_settings = ask
+    plot.plot_settings_action.trigger()
+    assert owners == ["Channel A"]  # Cancel: not B's
+    assert series.channels["A"].plot_style == {} == series.channels["B"].plot_style
+
+
+def test_plot_settings_a_row_without_a_channel_its_ranges(plot, series):
+    _show(plot, series, with_channels=False)
+    asked = []
+
+    def ask(owner, defaults, overrides, shown, style_shown):
+        asked.append((owner, style_shown))
+        return {"plot_xrange": None, "plot_yrange": (-80.0, -60.0)}
+
+    plot._ask_plot_settings = ask
+    _right_click(plot, 0)
+    plot.plot_settings_action.trigger()
+    assert asked == [("A", False)]  # no trace style: ranges alone
+    assert _y(plot, 0) == (-80.0, -60.0)
+    assert series.channels["A"].plot_style == {}
+
+
+def test_the_dialog_with_ranges_alone(qtbot):
+    from pyneuromatic.gui.plot_settings_dialog import PlotSettingsDialog
+
+    dialog = PlotSettingsDialog("Avg_RecordA", {}, {}, ((0.0, 1.0), (0.0, 1.0)),
+                                style_shown=False)
+    qtbot.addWidget(dialog)
+    assert [b.title() for b in dialog.findChildren(QtWidgets.QGroupBox)] == ["Axes"]
+    assert dialog.values() == {"plot_xrange": None, "plot_yrange": None}

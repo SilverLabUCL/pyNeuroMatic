@@ -130,9 +130,16 @@ class PlotMenu(QtCore.QObject):
     def acting_rows(self) -> list:
         """The rows the range items act on: the one right-clicked, or all."""
         rows = self._rows()
+        return [rows[i] for i in self.acting_indices(len(rows))]
+
+    def acting_indices(self, n: int | None = None) -> list[int]:
+        """The numbers (top first) of the rows acted on, of *n* rows (None:
+        as many as there are): the one right-clicked, or all."""
+        if n is None:
+            n = len(self._rows())
         if self._clicked is not None:
-            return [rows[i] for i in self._clicked if i < len(rows)]
-        return rows
+            return [i for i in self._clicked if i < n]
+        return list(range(n))
 
     # --- ranges -----------------------------------------------------------------
 
